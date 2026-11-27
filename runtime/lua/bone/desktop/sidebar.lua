@@ -83,7 +83,7 @@ end
 --- | "none", ... }, and the things they stand for (`items`: a chat page's
 --- bone.chats.list rows, or the processes), which the keyboard moves over.
 --- `fresh` (a new search, project or page) starts at the first chat.
-local function compute(fresh)
+local function compute_rows(fresh)
   chats.note_running()
   local key = not fresh and key_of(st.items[st.sel])
   -- A header stays selected only where the keyboard moved to it.
@@ -130,7 +130,7 @@ local function compute(fresh)
         rows[#rows + 1] = {
           kind = "card", item = i, id = id, pinned = chats.pinned[id], section = r.section,
           title = r.session.title or "Untitled", meta = table.concat(meta, " · "),
-          status = chats.status(id, r.at),
+          at = r.at, status = chats.status(id, r.at),
         }
       end
     end
@@ -164,6 +164,23 @@ local function compute(fresh)
   st.window = chats.recent_window()
 end
 
+-- While the rows are made, bone.chats.busy answers from one pass
+-- over the agents instead of a pass for each chat it is asked about.
+local function compute(fresh)
+  local agents, live, tops = require("bone.agents"), chats.live, {}
+  for _, a in ipairs(agents.list()) do
+    if live[a.id] then
+      local top = agents.top(a.id)
+      if top ~= a.id then tops[top] = true end
+    end
+  end
+  local slow = chats.busy
+  chats.busy = function(id) return (live[id] or tops[id]) and true or false end
+  local ok, err = pcall(compute_rows, fresh)
+  chats.busy = slow
+  if not ok then error(err, 0) end
+end
+
 -- The folders there are chats in, the most recently used first:
 -- { { cwd, name, count } }.
 local function projects()
@@ -193,19 +210,128 @@ local function take_keys()
   bone.gui.focus(st.page == "chats" and SEARCH or ID)
 end
 
-local function refresh()
+-- On a long-used machine there are thousands of chats: the whole
+-- list is a megabyte, their stats a query of most of a second, and each
+-- running chat sends an event for every message it writes. So the list is
+-- asked for once (again on reconnecting, or after a while), the stats once
+-- and then only for the chats changed since, the events patch both in
+-- place, and the rows are made again at most once per burst of them.
+local by_id = {} -- session_id -> its index in st.all
+local LIST_AGAIN = 300 -- seconds before the whole list is asked for again
+local asking, again = { list = false, stats = false }, false
+local list_at, stats_since = 0, nil
+
+local function index()
+  by_id = {}
+  for i, s in ipairs(st.all) do by_id[s.session_id] = i end
+end
+
+-- All the stats the first time; after that, those of the top-level chats
+-- written to since (a little before the newest seen: the core's clock).
+local function fetch_stats(done)
+  if not stats_since then
+    return chats.fetch_stats(function(stats)
+      if not stats then return done(false) end
+      local top = 0
+      for _, s in pairs(stats) do
+        if (tonumber(s.at) or 0) > top then top = tonumber(s.at) end
+      end
+      st.stats, stats_since = stats, math.max(0, top - 5)
+      done(true)
+    end)
+  end
+  local since = stats_since
+  bone.request("store/query", { sql = string.format([[
+    SELECT s.id, s.updated_at,
+           (SELECT coalesce(sum(input_tokens + output_tokens), 0) FROM usage
+            WHERE session_id = s.id OR session_id IN (SELECT id FROM sessions WHERE root = s.id)),
+           (SELECT count(*) FROM messages WHERE session_id = s.id AND role = 'user'),
+           (SELECT model FROM usage WHERE session_id = s.id ORDER BY at DESC, rowid DESC LIMIT 1)
+    FROM sessions s WHERE s.root IS NULL AND s.updated_at >= %d
+  ]], since) }, function(res, err)
+    if err or not res then return done(false) end
+    local top = since
+    for _, r in ipairs(res.rows or {}) do
+      local id, at = r[1], tonumber(r[2]) or 0
+      local old = st.stats[id]
+      st.stats[id] = { at = math.max(old and old.at or 0, at), tokens = r[3], turns = r[4], model = r[5] }
+      if at > top then top = at end
+    end
+    stats_since = math.max(since, top - 5)
+    done(true)
+  end)
+end
+
+local queued = false
+-- Make the rows again soon (after `ms`), once for all that changes by then.
+local function soon(ms)
+  if queued or not open then return end
+  queued = true
+  bone.defer(ms or 100, function()
+    queued = false
+    if open then compute() redraw() end
+  end)
+end
+
+-- Ask the core for what changed: the stats since last time; the whole list
+-- the first time, after reconnecting, after a while, or when `all` is true.
+local function refresh(all)
   if not open then return end
-  chats.fetch_list(function(all)
-    if all then st.all = all end
+  if (all == true or list_at == 0 or os.time() - list_at >= LIST_AGAIN) and not asking.list then
+    asking.list = true
+    chats.fetch_list(function(list)
+      asking.list = false
+      if list then st.all, list_at = list, os.time() index() end
+      st.loading = false
+      soon(0)
+    end)
+  elseif list_at > 0 then
     st.loading = false
-    compute()
-    redraw()
+  end
+  if asking.stats then again = true return end
+  asking.stats = true
+  fetch_stats(function(ok)
+    asking.stats = false
+    if ok then soon(0) end
+    if again then again = false refresh() end
   end)
-  chats.fetch_stats(function(stats)
-    if stats then st.stats = stats end
-    compute()
-    redraw()
-  end)
+end
+
+local later = false
+-- The stats again in a few seconds, once for every event until then.
+local function refresh_soon()
+  if later or not open then return end
+  later = true
+  bone.defer(3000, function() later = false refresh() end)
+end
+
+-- A session's info (session/changed, session/created): into the list, or
+-- to bone.agents for a sub-agent's.
+local function upsert(info)
+  if type(info) ~= "table" or not info.session_id or info.cwd == nil then return false end
+  if info.owner then require("bone.agents").add(info) return false end
+  local i = by_id[info.session_id]
+  if i then
+    st.all[i] = info
+  else
+    st.all[#st.all + 1] = info
+    by_id[info.session_id] = #st.all
+  end
+  return true
+end
+
+local function remove(id)
+  local i = id and by_id[id]
+  if not i then return end
+  table.remove(st.all, i)
+  index()
+end
+
+-- Chat `id` did something just now.
+local function touch(id)
+  if not (id and by_id[id]) then return end
+  local s = st.stats[id]
+  if s then s.at = math.max(s.at or 0, os.time()) else st.stats[id] = { at = os.time() } end
 end
 
 -- Open item `i`: a chat, or fold a section's header.
@@ -607,7 +733,18 @@ function M.content()
   for _, r in ipairs(st.rows) do
     if r.kind == "card" and r.status and r.status.state == "running" then running = true break end
   end
-  if running then compute() end
+  if running and os.time() ~= st.second then
+    st.second = os.time()
+    if st.page == "running" then
+      compute()
+    else
+      for _, r in ipairs(st.rows) do
+        if r.kind == "card" and r.id and r.status and r.status.state == "running" then
+          r.status = chats.status(r.id, r.at or 0)
+        end
+      end
+    end
+  end
   bone.gui.invalidate(running and 1000 or (60 - os.time() % 60) * 1000)
   local icons = require("bone.nodes.icons")
   local muted = group("Muted", "Dim")
@@ -729,14 +866,39 @@ M.close = close
 --- Whether it is open, and whether it has the keyboard.
 function M.is_open() return open end
 
-chats.watch(function(kind)
-  if not open then return end
-  if kind == "turn" or kind == "created" or kind == "updated" or kind == "deleted" then
-    refresh()
-  else
+-- The chats' events patch the list in place, closed or open; while
+-- it is open they make its rows again, once per burst.
+chats.watch(function(kind, ev)
+  ev = type(ev) == "table" and ev or {}
+  local id = ev.session_id
+  if kind == "updated" then
+    if ev.cwd ~= nil then upsert(ev) soon() return end -- session/changed
+    if not (id and by_id[id]) then return end -- a sub-agent's message
+    touch(id)
+    -- A first message gives a chat its title: ask for the list.
+    if not st.all[by_id[id]].title then list_at = 0 end
+    soon(2000)
+    refresh_soon()
+  elseif kind == "created" then
+    if not upsert(ev) and not ev.owner then list_at = 0 refresh_soon() end
+    soon()
+  elseif kind == "deleted" then
+    remove(id)
+    soon()
+  elseif kind == "turn" then
+    touch(id)
+    soon()
+    refresh_soon()
+  elseif open then
     compute()
     redraw()
   end
+end)
+
+bone.on("server/reconnected", function()
+  -- What changed while away is only in the list.
+  list_at = 0
+  refresh(true)
 end)
 
 return M
