@@ -72,10 +72,12 @@ function M.node()
   end
   if #all[ui.page] == 0 then ui.page = bg.filled()[1] or ui.page end
   local active = focused()
+  -- Rows keep to one line: the layout shrinks every item of a row that is
+  -- too narrow (a phone), and text that may wrap would wrap at each letter.
   local head = { direction = "row", gap = 18, padding = { 2, 0, 4, 0 }, align = "center" }
   local back = bg.back_label()
   if back then
-    head[#head + 1] = widgets.link(back, bg.back)
+    head[#head + 1] = widgets.link(back, bg.back, { wrap = false, text_overflow = "ellipsis", shrink = 1 })
   end
   for _, pg in ipairs(bg.PAGES) do
     local rows = all[pg[1]]
@@ -83,14 +85,15 @@ function M.node()
       local n = bg.running(rows)
       local name = pg[1]
       head[#head + 1] = widgets.press({
-        text = pg[2] .. " " .. (n > 0 and n or #rows), size = style.size.caption,
+        text = pg[2] .. " " .. (n > 0 and n or #rows), size = style.size.caption, wrap = false, shrink = 0,
         hl = ui.page == name and "StatusLine" or "Dim", bold = ui.page == name,
         role = "option", selected = ui.page == name, hover = { color = "StatusLine" },
       }, function() ui.page, ui.sel = name, 1 end, "option", false)
     end
   end
   head[#head + 1] = { grow = 1 }
-  head[#head + 1] = { text = active and "enter open · c cancel · esc" or "↓ to manage", hl = "Dim", size = style.size.small }
+  head[#head + 1] = { text = active and "enter open · c cancel · esc" or "↓ to manage", hl = "Dim", size = style.size.small,
+    wrap = false, text_overflow = "ellipsis", shrink = 1 }
   local out = { direction = "column", head }
   local rows = all[ui.page]
   ui.sel = math.max(1, math.min(ui.sel, #rows))
@@ -106,15 +109,18 @@ function M.node()
       direction = "row", gap = 8, align = "center", padding = { 3, 8, 3, 8 }, radius = style.radius.md,
       bg = on and "Selection" or nil, hover = { bg = "InputBackground" }, selected = on,
       transition = style.motion.slow,
-      { text = glyph[1], hl = glyph[2], size = style.size.caption },
+      { text = glyph[1], hl = glyph[2], size = style.size.caption, wrap = false, shrink = 0 },
     }, function() ui.sel = i; open(r) end, "option", false))
-    if r.name then line[#line + 1] = { text = r.name, hl = live and "Accent" or "Dim", size = style.size.caption } end
+    if r.name then
+      line[#line + 1] = { text = r.name, hl = live and "Accent" or "Dim", size = style.size.caption, wrap = false,
+        text_overflow = "ellipsis", shrink = 1, max_width = "30%", overflow = "hidden" }
+    end
     line[#line + 1] = { text = r.title or "", hl = live and "Normal" or "Dim", size = style.size.caption, wrap = false, text_overflow = "ellipsis", shrink = 1, max_width = "45%", overflow = "hidden" }
     if r.detail and r.detail ~= "" then
       line[#line + 1] = { text = r.detail, hl = "Dim", size = style.size.small, wrap = false, text_overflow = "ellipsis", shrink = 1, overflow = "hidden" }
     end
     line[#line + 1] = { grow = 1 }
-    line[#line + 1] = { text = time, hl = "Dim", size = style.size.small }
+    line[#line + 1] = { text = time, hl = "Dim", size = style.size.small, wrap = false, shrink = 0 }
     out[#out + 1] = line
   end
   return out
