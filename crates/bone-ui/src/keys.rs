@@ -1,7 +1,3 @@
-//! Keys and their names: `"ctrl+s"`, `"alt+enter"`, `"shift+tab"`,
-//! `"pageup"`, `"f5"`, `"wheelup"`, or a single character like `"?"`.
-//! Frontends convert their own key events to [`Key`].
-
 use bitflags::bitflags;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -23,11 +19,8 @@ pub enum KeyCode {
     End,
     PageUp,
     PageDown,
-    /// The mouse wheel, bound like keys.
     WheelUp,
     WheelDown,
-    /// A key with no name here (media keys, lone modifiers...): it never
-    /// matches a binding.
     Unknown,
 }
 
@@ -58,8 +51,6 @@ impl Key {
                 | KeyModifiers::ALT
                 | KeyModifiers::SHIFT
                 | KeyModifiers::SUPER);
-        // One canonical form per key: shift is folded into characters, and
-        // ctrl+letter is lowercase.
         match code {
             KeyCode::Char(c) => {
                 let c = if mods.contains(KeyModifiers::CONTROL) {
@@ -88,7 +79,6 @@ impl Key {
         Self::new(KeyCode::Char('c'), KeyModifiers::CONTROL)
     }
 
-    /// The character this key types, if any.
     pub fn text(&self) -> Option<char> {
         match self.code {
             KeyCode::Char(c) if self.mods.is_empty() => Some(c),
@@ -124,14 +114,12 @@ const ALIASES: &[(&str, &str)] = &[
     ("bs", "backspace"),
 ];
 
-/// Parse a key name like `"ctrl+shift+up"`.
 pub fn parse(s: &str) -> Result<Key, String> {
     let raw = s.trim();
     let lower = raw.to_ascii_lowercase();
     if lower.is_empty() {
         return Err("empty key".into());
     }
-    // `+` alone, or a trailing `+` as the key itself (`ctrl++`).
     let (mods_part, name) = match lower.strip_suffix("++") {
         Some(m) => (m, "+"),
         None if lower == "+" => ("", "+"),
@@ -160,7 +148,6 @@ pub fn parse(s: &str) -> Result<Key, String> {
     {
         KeyCode::F(n)
     } else if name.chars().count() == 1 {
-        // Keep the original case for plain characters (`"G"`, `"?"`).
         KeyCode::Char(raw.chars().last().unwrap())
     } else {
         return Err(format!("unknown key {s:?}"));
@@ -171,8 +158,6 @@ pub fn parse(s: &str) -> Result<Key, String> {
     Ok(Key::new(code, mods))
 }
 
-/// Parse a whitespace-separated key sequence, such as `"g g"` or
-/// `"ctrl+x enter"`.
 pub fn parse_sequence(s: &str) -> Result<Vec<Key>, String> {
     let sequence: Vec<Key> = s.split_whitespace().map(parse).collect::<Result<_, _>>()?;
     if sequence.is_empty() {
@@ -181,7 +166,6 @@ pub fn parse_sequence(s: &str) -> Result<Vec<Key>, String> {
     Ok(sequence)
 }
 
-/// The name of a key, as `parse` reads it.
 pub fn format(k: &Key) -> String {
     let name = match k.code {
         KeyCode::BackTab => "tab".to_owned(),
@@ -211,7 +195,6 @@ pub fn format(k: &Key) -> String {
 }
 
 #[cfg(test)]
-/// Format a key sequence using the canonical names accepted by `parse_sequence`.
 pub fn format_sequence(sequence: &[Key]) -> String {
     sequence.iter().map(format).collect::<Vec<_>>().join(" ")
 }

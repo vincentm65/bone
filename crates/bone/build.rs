@@ -1,6 +1,3 @@
-//! On Windows, bone.exe carries the app's icon (assets/icon.ico, made by
-//! scripts/icons.sh): Explorer, the taskbar and the window show it.
-
 fn main() {
     println!("cargo:rerun-if-changed=assets/icon.rc");
     println!("cargo:rerun-if-changed=assets/icon.ico");

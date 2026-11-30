@@ -1,8 +1,3 @@
-//! Text on GPUI: runs shaped by the window's text system (one line of one
-//! size at a time), then wrapped, aligned and cut here, so a text can mix
-//! sizes and the view knows where each character is. What is painted is a
-//! list of glyphs and the boxes under and over them.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -12,7 +7,6 @@ use super::geom::{Rect, vec2};
 use super::text::{Family, Job, Row, RunStyle, Shaped, Shaper};
 use crate::node::{Rgba, TextAlign};
 
-/// A glyph to paint: where its baseline starts, from the text's top left.
 #[derive(Clone, Debug)]
 pub struct Glyph {
     pub x: f32,
@@ -24,8 +18,6 @@ pub struct Glyph {
     pub color: Rgba,
 }
 
-/// A box with the text: a span's background (under the glyphs), or an
-/// underline or a strike (over them).
 #[derive(Clone, Debug)]
 pub struct Deco {
     pub rect: Rect,
@@ -33,14 +25,12 @@ pub struct Deco {
     pub under: bool,
 }
 
-/// What a [`Shaped`] keeps for GPUI to paint.
 #[derive(Default, Debug)]
 pub struct Laid {
     pub glyphs: Vec<Glyph>,
     pub decos: Vec<Deco>,
 }
 
-/// The families the window's fonts are known by.
 #[derive(Clone, Debug)]
 pub struct FontNames {
     pub mono: SharedString,
@@ -67,12 +57,10 @@ pub struct GpuiShaper {
     pub fonts: FontNames,
 }
 
-/// A character laid out on one line.
 struct Ch {
     w: f32,
     newline: bool,
     space: bool,
-    /// Its glyphs, from its left edge.
     glyphs: Vec<(f32, FontId, GlyphId, bool)>,
     run: usize,
     ascent: f32,
@@ -118,7 +106,6 @@ impl GpuiShaper {
         }
     }
 
-    /// One line of one run, as characters.
     fn line(&self, text: &str, st: &RunStyle, run: usize, out: &mut Vec<Ch>) {
         if text.is_empty() {
             return;
@@ -132,11 +119,7 @@ impl GpuiShaper {
             strikethrough: None,
         };
         let layout = self.text.layout_line(text, px(st.size), &[tr], None);
-        // The run's own font's metrics, not a fallback's: a row is as tall
-        // as `row_height` says, whatever glyphs it borrows.
         let (_, ascent, descent) = self.metrics(st);
-        // Where each char starts: the first glyph at its byte, else where
-        // the line says.
         let mut at: HashMap<usize, f32> = HashMap::new();
         let mut glyphs: Vec<(usize, f32, FontId, GlyphId, bool)> = Vec::new();
         for r in &layout.runs {
@@ -169,7 +152,6 @@ impl GpuiShaper {
                 descent,
             });
         }
-        // Each glyph to the char its byte is in.
         for (byte, x, font, id, emoji) in glyphs {
             let k = match starts.binary_search(&byte) {
                 Ok(k) => k,
@@ -179,10 +161,7 @@ impl GpuiShaper {
         }
     }
 
-    /// The height of a line of `st`, and its ascent and descent.
     fn metrics(&self, st: &RunStyle) -> (f32, f32, f32) {
-        // From a shaped line, as the glyphs are placed: the font's own
-        // figures can disagree with them.
         let tr = TextRun {
             len: 2,
             font: self.font(st),
@@ -220,8 +199,6 @@ impl Shaper for GpuiShaper {
                 first = false;
                 self.line(piece, st, k, &mut chars);
             }
-            // A chip's room at either end: its first glyph moves right by
-            // it, and the run is that much wider on both sides.
             if st.pad > 0.0 {
                 if let Some(a) = chars[begin..].iter().position(|c| !c.newline) {
                     for g in &mut chars[begin + a].glyphs {
@@ -236,7 +213,6 @@ impl Shaper for GpuiShaper {
         });
         let (base_h, base_a, base_d) = self.metrics(&base);
         let max_w = job.wrap.unwrap_or(f32::INFINITY).max(1.0);
-        // Rows as ranges of `chars`, and whether each ends at a newline.
         let mut rows: Vec<(usize, usize, bool)> = Vec::new();
         let (mut start, mut x, mut space) = (0, 0.0, None::<usize>);
         let mut i = 0;
@@ -270,7 +246,6 @@ impl Shaper for GpuiShaper {
             i += 1;
         }
         rows.push((start, chars.len(), false));
-        // One line cut short with "…".
         let mut ellipsis: Option<(f32, Vec<Ch>)> = None;
         if job.ellipsis
             && let Some(&(s, e, _)) = rows.first()
@@ -386,7 +361,6 @@ impl Shaper for GpuiShaper {
             out_rows.push(r);
             y += h;
         }
-        // Underlines and strikes merge with their neighbours: no seams.
         laid.decos = merge(std::mem::take(&mut laid.decos));
         Arc::new(Shaped {
             text: job.text,
@@ -410,7 +384,6 @@ impl Shaper for GpuiShaper {
     }
 }
 
-/// Boxes that touch on a line, of one color, as one.
 fn merge(decos: Vec<Deco>) -> Vec<Deco> {
     let mut out: Vec<Deco> = Vec::with_capacity(decos.len());
     for d in decos {

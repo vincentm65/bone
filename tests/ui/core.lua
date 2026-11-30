@@ -1,5 +1,3 @@
--- The core and the frontend: requests, background work, settings, the
--- session, the prompt, processes (shared ops in bone-ui).
 local listed, deferred, failed
 bone.request("session/list", {}, function(result, err)
   listed = { result = result, err = err }

@@ -1,13 +1,3 @@
-//! Sessions: transcripts kept in memory and appended to JSONL files.
-//!
-//! File layout: `<data_dir>/sessions/<session_id>.jsonl`, plus
-//! `<session_id>.queue.json` while messages wait in its queue. The first
-//! record is the session header; every later record is one transcript
-//! message, a summary the model gets in place of the transcript's older part
-//! (see `compact.rs`), a checkpoint that replaces the transcript before it
-//! (`bone.session.compact`; the earlier records stay in the file), or what
-//! changed about the session (its model, folder, title, pinned, archived).
-
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{File, OpenOptions};
@@ -27,8 +17,6 @@ use tokio_util::sync::CancellationToken;
 use crate::index::Index;
 
 const TITLE_CHARS: usize = 80;
-/// Sessions kept in memory; past this the least recently used idle ones are
-/// dropped, to load again from disk when next asked for.
 const MAX_LOADED: usize = 4;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -36,28 +24,17 @@ const MAX_LOADED: usize = 4;
 pub(crate) enum Record {
     Session(Header),
     Message(ChatMessage),
-    /// The transcript from here on starts as these messages.
     Compact(Vec<ChatMessage>),
-    /// From here on the model gets this summary in place of the
-    /// transcript's first messages; `null` sends the whole transcript again.
     Summary(Option<Summary>),
-    /// What one model call used. Not part of the transcript.
     Usage(UsageRecord),
-    /// The provider entry and model this session's turns use from here on.
     Model(Pin),
-    /// The working directory from here on (`session/cd`).
     Cwd(String),
-    /// What `session/set` changed: its title, pinned, archived.
     Title(String),
     Pinned(bool),
     Archived(bool),
-    /// When a turn ran. Not part of the transcript.
     Turn(TurnEnd),
 }
 
-/// A finished turn's times, with the transcript's length and user messages
-/// when it ended: the second numbers the turn, the first says whether a
-/// later checkpoint kept it.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct TurnEnd {
     pub messages: usize,
@@ -66,25 +43,18 @@ pub struct TurnEnd {
     pub timing: TurnTiming,
 }
 
-/// A provider entry (`None`: the env-configured one) and model.
 pub type Pin = (Option<String>, String);
 
-/// One line of a session file: a record and when it was written.
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Line {
     #[serde(flatten)]
     pub record: Record,
-    /// Unix seconds; missing in files from before it was kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<u64>,
-    /// On a tool result: when its call ran. Beside the record rather than in
-    /// it, so the transcript (and what providers get) stays as it was, and
-    /// older cores reading the file skip it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timing: Option<ToolTiming>,
 }
 
-/// Only a line's `timing`, read when it has one.
 #[derive(Deserialize)]
 struct TimingOf {
     timing: Option<ToolTiming>,
@@ -93,26 +63,19 @@ struct TimingOf {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UsageRecord {
     pub turn_id: TurnId,
-    /// The `bone.config.providers` entry, if the call went through one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
     pub model: String,
     pub input_tokens: u64,
     pub output_tokens: u64,
-    /// Input tokens served from the provider's cache, when it says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cached_tokens: Option<u64>,
-    /// Input context of the last model call, distinct from aggregate consumption.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_tokens: Option<u64>,
-    /// `None` for a turn; `"lua"` or `"client"` for a call made outside one
-    /// (then `turn_id` is 0).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
 }
 
-/// A summary standing in for the transcript's first `through` messages in
-/// what the model is sent. The transcript itself keeps them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Summary {
     pub through: usize,
@@ -124,10 +87,8 @@ pub(crate) struct Header {
     pub session_id: SessionId,
     pub cwd: String,
     pub created_at: u64,
-    /// Legacy ancestry, read from older session files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<SessionId>,
-    /// The session that started this one (a subagent's).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner: Option<SessionOwner>,
 }
@@ -135,65 +96,37 @@ pub(crate) struct Header {
 pub struct Session {
     pub info: SessionInfo,
     pub messages: Vec<ChatMessage>,
-    /// What the model gets in place of the transcript's older part.
     pub summary: Option<Summary>,
-    /// Characters per token in this session's last model call, to estimate
-    /// sizes; `None` until a reply reports its usage.
     pub chars_per_token: Option<f64>,
-    /// Replay mode used by the estimate and its learned ratio (not persisted).
     pub replays_reasoning: bool,
-    /// Characters of the tool definitions sent with the last model call:
-    /// the provider counts them in its usage, so estimates must too.
     pub tool_chars: usize,
-    /// A compaction is writing its summary.
     pub compacting: bool,
-    /// Counts `bone.session.compact` rewrites, which invalidate positions
-    /// in the transcript.
     pub generation: u64,
     pub active: Option<ActiveTurn>,
-    /// The last finished turn, for waiters whose turn/finished event lagged.
     pub last_outcome: Option<(TurnId, bone_proto::types::TurnOutcome)>,
-    /// The running turn is between model calls, where Lua may add to the
-    /// transcript or compact it (never between tool calls and results).
     pub safe_point: bool,
-    /// Messages waiting to be sent: steered into the running turn, or turns
-    /// of their own after it.
     pub queue: Vec<QueuedMessage>,
-    /// The queue waits (after a cancelled turn, or a restart).
     pub queue_paused: bool,
-    /// The runtime its turn runs on, until that turn's turn_end hooks end.
     pub(crate) turn_rt: Option<(TurnId, Arc<crate::runtime::Runtime>)>,
-    /// The model it is locked to; `None` until its first turn or change.
     pub model: Option<Pin>,
-    /// When its tool calls ran, by call id (those recorded with times).
     pub tool_times: BTreeMap<String, ToolTiming>,
-    /// When its finished turns ran, in order.
     pub turn_ends: Vec<TurnEnd>,
-    /// The client that last sent it a message (`bone-tui`, `bone-gui`…),
-    /// as the server names it; not kept.
     pub client: Option<String>,
-    /// Where the working directory changed, in transcript order.
     moves: Vec<Move>,
     next_turn: TurnId,
-    /// Where its records are appended; `None` for an incognito session,
-    /// which is kept in memory only.
     file: Option<File>,
     path: PathBuf,
     index: Option<Arc<Index>>,
-    /// Where the queue is kept.
     queue_path: PathBuf,
     queue_dirty: Cell<bool>,
 }
 
-/// A change of working directory before the transcript's message `at`.
 struct Move {
     at: usize,
     from: String,
     to: String,
 }
 
-/// Note a move to `to` before message `at`. Moves with no message between
-/// them are one, and one that ends where it started is none.
 fn moved(moves: &mut Vec<Move>, at: usize, from: &str, to: String) {
     let from = match moves.last() {
         Some(last) if last.at == at => moves.pop().unwrap().from,
@@ -204,11 +137,8 @@ fn moved(moves: &mut Vec<Move>, at: usize, from: &str, to: String) {
     }
 }
 
-/// The last queued message id given out.
 static QUEUE_ID: AtomicU64 = AtomicU64::new(0);
 
-/// An id for a queued message, past the last one and the clock (in
-/// microseconds): none is given out twice, across restarts too.
 fn queue_id() -> u64 {
     let clock = SystemTime::now().duration_since(UNIX_EPOCH);
     QUEUE_ID.fetch_max(clock.map_or(0, |d| d.as_micros() as u64), Ordering::Relaxed);
@@ -218,25 +148,18 @@ fn queue_id() -> u64 {
 pub struct ActiveTurn {
     pub turn_id: TurnId,
     pub cancel: CancellationToken,
-    /// The turn has decided to end; steer messages wait for the next one.
     pub closing: bool,
-    /// Messages sent after the turn was cancelled (they lead the queue).
-    /// Any at all and the queue goes on afterwards instead of pausing.
     pub after_cancel: usize,
-    /// When its user message was saved (Unix ms); `None` until then.
     pub started_at: Option<u64>,
 }
 
 impl Session {
-    /// A ratio learned without reasoning cannot estimate replayed reasoning,
-    /// or vice versa. Keep the mode even when no usage has been reported.
     pub(crate) fn set_replays_reasoning(&mut self, replays_reasoning: bool) {
         if self.replays_reasoning != replays_reasoning {
             self.chars_per_token = None;
             self.replays_reasoning = replays_reasoning;
         }
     }
-    /// Append `record` to the session's file; an incognito one has none.
     fn write(&mut self, record: Record, timing: Option<ToolTiming>) -> std::io::Result<()> {
         (self.file.as_mut()).map_or(Ok(()), |f| write_line(f, record, timing))
     }
@@ -245,8 +168,6 @@ impl Session {
         self.file.as_ref().map_or(Ok(()), File::sync_data)
     }
 
-    /// Append to the transcript and the file. A failed write is reported but
-    /// the in-memory transcript still advances so the turn can continue.
     pub fn push(&mut self, msg: ChatMessage) -> std::io::Result<()> {
         if self.info.title.is_none() {
             self.info.title = title_of(&msg);
@@ -257,7 +178,6 @@ impl Session {
         written
     }
 
-    /// `push` a tool result with when its call ran.
     pub fn push_timed(&mut self, msg: ChatMessage, timing: ToolTiming) -> std::io::Result<()> {
         if let ChatMessage::Tool { call_id, .. } = &msg {
             self.tool_times.insert(call_id.clone(), timing);
@@ -268,7 +188,6 @@ impl Session {
         written
     }
 
-    /// Keep when a turn ran (in the file, not the transcript).
     pub fn turn_ended(&mut self, timing: TurnTiming) -> std::io::Result<()> {
         let turn = (self.messages.iter())
             .filter(|m| matches!(m, ChatMessage::User { .. }))
@@ -284,21 +203,17 @@ impl Session {
         written
     }
 
-    /// Keep what a model call used (in the file, not the transcript).
     pub fn usage(&mut self, usage: UsageRecord) -> std::io::Result<()> {
         let written = self.write(Record::Usage(usage), None);
         self.reindex();
         written
     }
 
-    /// Lock the session to `model` (kept in the file).
     pub fn pin(&mut self, model: Pin) -> std::io::Result<()> {
         self.model = Some(model.clone());
         self.write(Record::Model(model), None)
     }
 
-    /// Change its title, pinned or archived (`None` keeps one): a record for
-    /// each that changes. Whether any did.
     pub fn set(
         &mut self,
         title: Option<&str>,
@@ -322,8 +237,6 @@ impl Session {
         Ok(changed)
     }
 
-    /// Move to `cwd` (nothing moves if the file write fails): tools run there
-    /// from the next turn on.
     pub fn cd(&mut self, cwd: String) -> std::io::Result<()> {
         self.write(Record::Cwd(cwd.clone()), None)?;
         self.sync()?;
@@ -338,7 +251,6 @@ impl Session {
         Ok(())
     }
 
-    /// Bring the index up to date with the file.
     fn reindex(&self) {
         if let Some(index) = &self.index
             && let Err(e) = index.sync(&self.info.session_id, &self.path)
@@ -347,7 +259,6 @@ impl Session {
         }
     }
 
-    /// Add to the in-memory queue; returns the message's id.
     pub fn enqueue_with_images(
         &mut self,
         text: String,
@@ -367,7 +278,6 @@ impl Session {
         id
     }
 
-    /// Take the steer messages out of the in-memory queue (in order).
     pub fn take_steer(&mut self) -> Vec<QueuedMessage> {
         let (steer, rest) = std::mem::take(&mut self.queue)
             .into_iter()
@@ -380,7 +290,6 @@ impl Session {
         self.queue.iter().any(|q| q.mode == QueueMode::Steer)
     }
 
-    /// Keep the queue on disk; an empty one is no file.
     pub fn save_queue(&self) -> std::io::Result<()> {
         if self.info.incognito {
             return Ok(());
@@ -394,8 +303,6 @@ impl Session {
         } else {
             let tmp = self.queue_path.with_extension("json.tmp");
             let text = serde_json::to_vec(&self.queue).map_err(std::io::Error::other)?;
-            // Flushed before the rename, or a crash can leave an empty file in
-            // place of the old queue.
             let mut f = File::create(&tmp)?;
             f.write_all(&text)?;
             f.sync_all()?;
@@ -405,11 +312,7 @@ impl Session {
         Ok(())
     }
 
-    /// Replace the transcript with `messages`, keeping the old records in
-    /// the file behind a checkpoint. A summary of the old transcript goes.
     pub fn compact(&mut self, messages: Vec<ChatMessage>) -> std::io::Result<()> {
-        // Everything after the checkpoint builds on it: make sure it is on
-        // disk, not only in the page cache, before going on.
         let written = self
             .write(Record::Compact(messages.clone()), None)
             .and_then(|()| self.sync());
@@ -417,15 +320,12 @@ impl Session {
         self.turn_ends.retain(|t| t.messages <= kept);
         self.messages = messages;
         self.summary = None;
-        // Their places in the old transcript mean nothing in this one.
         self.moves.clear();
         self.generation += 1;
         self.reindex();
         written
     }
 
-    /// Set (or clear) the summary the model gets in place of the
-    /// transcript's older part.
     pub fn summarize(&mut self, summary: Option<Summary>) -> std::io::Result<()> {
         let written = self
             .write(Record::Summary(summary.clone()), None)
@@ -434,15 +334,10 @@ impl Session {
         written
     }
 
-    /// The transcript as the model is sent it: the summary and a handoff of
-    /// the cut, then what the summary does not cover.
     pub fn context(&self) -> Vec<ChatMessage> {
         let summary = (self.summary.as_ref()).filter(|s| s.through <= self.messages.len());
         let through = summary.map_or(0, |s| s.through);
         let mut tail = self.messages[through..].to_vec();
-        // The first message sent from a new working directory says so: the
-        // paths before it were relative to the old one. (A move the summary
-        // covers is left to the system prompt, which names where it is now.)
         for m in self.moves.iter().filter(|m| m.at >= through) {
             let user = tail[m.at - through..].iter_mut().find_map(|msg| match msg {
                 ChatMessage::User { content, .. } => Some(content),
@@ -472,8 +367,6 @@ impl Session {
         crate::transcript::repair(messages)
     }
 
-    /// Whether Lua may change the transcript now: no turn, or a turn at a
-    /// safe point.
     pub fn writable(&self) -> bool {
         self.active.is_none() || self.safe_point
     }
@@ -488,14 +381,10 @@ pub type SessionHandle = Arc<Mutex<Session>>;
 
 pub struct SessionStore {
     dir: PathBuf,
-    /// With when each was last asked for.
     loaded: Mutex<HashMap<SessionId, (SessionHandle, u64)>>,
     tick: AtomicU64,
-    /// Held while a session loads from disk, so loads go one at a time.
     loading: Mutex<()>,
-    /// `None` when the index could not be opened; sessions work without.
     index: Option<Arc<Index>>,
-    /// Usage of model calls outside any session.
     usage_log: PathBuf,
     usage_lock: Mutex<()>,
 }
@@ -534,8 +423,6 @@ impl SessionStore {
         self.create_with(cwd, None, &[], None, None, false)
     }
 
-    /// A new session starting with messages, an optional summary and model.
-    /// An `incognito` one is never written to disk.
     pub(crate) fn create_with(
         &self,
         cwd: String,
@@ -593,18 +480,13 @@ impl SessionStore {
         Ok(self.keep(&id, session))
     }
 
-    /// The session from memory, or loaded from disk.
     pub fn get(&self, id: &str) -> Result<SessionHandle, SessionError> {
         if let Some(s) = self.held(id) {
             return Ok(s);
         }
-        // Ids are UUIDs; anything else could escape the sessions directory.
         if uuid::Uuid::parse_str(id).is_err() {
             return Err(SessionError::NotFound(id.to_owned()));
         }
-        // A second request loading the same session would take what the
-        // first has appended since for a torn tail and cut it off the file:
-        // it waits instead, and finds the session in memory.
         let _loading = self.loading.lock().unwrap();
         if let Some(s) = self.held(id) {
             return Ok(s);
@@ -628,12 +510,9 @@ impl SessionStore {
             Err(e) => return Err(e),
         };
         let file = OpenOptions::new().append(true).open(&path)?;
-        // Drop a torn tail so the next append starts on a fresh line.
         if file.metadata()?.len() > good_len {
             file.set_len(good_len)?;
         }
-        // Turn ids count every user message ever written (compacted ones
-        // too), so they stay unique across reloads.
         let session = self.open(info, messages, summary, model, users, Some(file));
         session.lock().unwrap().tool_times = tool_times;
         session.lock().unwrap().turn_ends = turn_ends;
@@ -641,7 +520,6 @@ impl SessionStore {
         Ok(self.keep(id, session))
     }
 
-    /// The session if it is in memory, marked as just used.
     fn held(&self, id: &str) -> Option<SessionHandle> {
         let mut loaded = self.loaded.lock().unwrap();
         let (s, used) = loaded.get_mut(id)?;
@@ -649,8 +527,6 @@ impl SessionStore {
         Some(s.clone())
     }
 
-    /// A session over its open `file`, with nothing running yet. A queue
-    /// left from before waits until resumed or added to.
     fn open(
         &self,
         info: SessionInfo,
@@ -669,9 +545,7 @@ impl SessionStore {
                 .and_then(|t| serde_json::from_str(&t).ok())
                 .unwrap_or_default(),
         };
-        // Nothing of an incognito session reaches the index either.
         let index = (!info.incognito).then(|| self.index.clone()).flatten();
-        // A clock set back must not give out an id still waiting here.
         let last = saved.iter().map(|q| q.id).max().unwrap_or(0);
         QUEUE_ID.fetch_max(last, Ordering::Relaxed);
         Arc::new(Mutex::new(Session {
@@ -703,10 +577,6 @@ impl SessionStore {
         }))
     }
 
-    /// Hold `session` in memory (or the one another caller loaded meanwhile)
-    /// and drop the least recently used idle ones past `MAX_LOADED`: those
-    /// nothing else holds, with no turn, queue, unsaved edits or compaction.
-    /// Incognito sessions stay: memory is the only place they are.
     fn keep(&self, id: &str, session: SessionHandle) -> SessionHandle {
         let mut loaded = self.loaded.lock().unwrap();
         let used = self.tick.fetch_add(1, Ordering::Relaxed);
@@ -735,7 +605,6 @@ impl SessionStore {
         session
     }
 
-    /// Remove a session from memory and disk.
     pub fn delete(&self, id: &str) -> Result<(), SessionError> {
         let incognito = self.get(id)?.lock().unwrap().info.incognito;
         self.loaded.lock().unwrap().remove(id);
@@ -750,9 +619,6 @@ impl SessionStore {
         Ok(())
     }
 
-    /// Keep what a model call outside a turn used: in its session's file
-    /// (at the turn running, if any), or in `usage.jsonl` without one.
-    /// Failures only cost the record.
     pub fn record_usage(&self, session: Option<&str>, mut usage: UsageRecord) {
         if let Some(s) = session.and_then(|id| self.get(id).ok()) {
             let mut s = s.lock().unwrap();
@@ -778,9 +644,6 @@ impl SessionStore {
         self.index.as_ref()
     }
 
-    /// Bring the index up to date with every session file (new, grown,
-    /// rewritten or gone). Cheap for files already indexed. Whether it
-    /// indexed anything new.
     pub fn catch_up(&self) -> bool {
         let Some(index) = &self.index else {
             return false;
@@ -802,7 +665,6 @@ impl SessionStore {
         grew
     }
 
-    /// Every session file, by id.
     fn files(&self) -> Vec<(SessionId, PathBuf)> {
         let entries = std::fs::read_dir(&self.dir).into_iter().flatten().flatten();
         (entries.map(|e| e.path()))
@@ -815,7 +677,6 @@ impl SessionStore {
         self.dir.join(format!("{id}.queue.json"))
     }
 
-    /// Running sessions are always held in memory; no disk reads are needed.
     pub fn active(&self) -> Vec<SessionId> {
         let sessions: Vec<_> = self
             .loaded
@@ -829,9 +690,6 @@ impl SessionStore {
             .filter_map(|(id, session)| session.lock().unwrap().active.is_some().then_some(id))
             .collect()
     }
-    /// Every session on disk, newest first: as held in memory, else as
-    /// indexed, else (not indexed yet, or no index) from the start of its
-    /// file. Unreadable files are skipped.
     pub fn list(&self) -> Result<Vec<SessionInfo>, SessionError> {
         let loaded = self.loaded.lock().unwrap().clone();
         let index = self.index.as_ref();
@@ -842,12 +700,10 @@ impl SessionStore {
                 None => (indexed.remove(&id)).or_else(|| read_file(&path, 1).ok().map(|l| l.info)),
             })
             .collect();
-        // Incognito sessions have no file: they are listed from memory.
         out.extend((loaded.values()).filter_map(|(s, _)| {
             let s = s.lock().unwrap();
             s.info.incognito.then(|| s.info.clone())
         }));
-        // UUIDv7 ids sort by creation time.
         out.sort_by(|a, b| b.session_id.cmp(&a.session_id));
         Ok(out)
     }
@@ -861,10 +717,7 @@ struct Loaded {
     info: SessionInfo,
     messages: Vec<ChatMessage>,
     summary: Option<Summary>,
-    /// Length of the file up to the last complete record. Shorter than the
-    /// file when a crash left a torn final line.
     good_len: u64,
-    /// User messages in the whole file, before checkpoints too.
     users: usize,
     model: Option<Pin>,
     tool_times: BTreeMap<String, ToolTiming>,
@@ -872,15 +725,11 @@ struct Loaded {
     moves: Vec<Move>,
 }
 
-/// Read a session file, stopping after `max_user` user messages (enough to
-/// get a title without parsing the whole transcript).
 fn read_file(path: &Path, max_user: usize) -> Result<Loaded, SessionError> {
     let corrupt = |why: String| SessionError::Corrupt(path.to_owned(), why);
     let mut reader = BufReader::new(File::open(path)?);
     let mut line = String::new();
     reader.read_line(&mut line)?;
-    // Timestamps are only needed by the index. Reading Record directly avoids
-    // buffering every message's JSON through Line's flattened fields.
     let header = match serde_json::from_str::<Record>(&line) {
         Ok(Record::Session(h)) => h,
         _ => return Err(corrupt("missing session header".into())),
@@ -904,12 +753,9 @@ fn read_file(path: &Path, max_user: usize) -> Result<Loaded, SessionError> {
         turn_ends: Vec::new(),
         moves: Vec::new(),
     };
-    // Bytes, not a String: a line of binary garbage must not fail the read.
     let mut buf = Vec::new();
     for n in 2.. {
         buf.clear();
-        // A final line without its newline is a torn write (crash
-        // mid-append), even if it parses: the next append would glue onto it.
         if reader.read_until(b'\n', &mut buf)? == 0 || buf.last() != Some(&b'\n') {
             break;
         }
@@ -955,13 +801,8 @@ fn read_file(path: &Path, max_user: usize) -> Result<Loaded, SessionError> {
             Ok(Record::Summary(summary)) => loaded.summary = summary,
             Ok(Record::Model(model)) => loaded.model = Some(model),
             Ok(Record::Session(_)) => return Err(corrupt(format!("second header at line {n}"))),
-            // Nor should one damaged line in the middle: skip it and keep
-            // the rest. The file is left as it is; tool calls it leaves
-            // unanswered are closed before the model sees them.
             Err(e) => {
                 eprintln!("bone: {}: skipped damaged line {n}: {e}", path.display());
-                // It may have been a user message: count it, since a gap in
-                // turn ids is harmless and a repeat is not.
                 loaded.users += 1;
             }
         }
@@ -969,12 +810,10 @@ fn read_file(path: &Path, max_user: usize) -> Result<Loaded, SessionError> {
     Ok(loaded)
 }
 
-/// How many messages two transcripts start with alike.
 fn same_start(a: &[ChatMessage], b: &[ChatMessage]) -> usize {
     a.iter().zip(b).take_while(|(x, y)| x == y).count()
 }
 
-/// What a `session/set` record says about the session.
 fn apply(info: &mut SessionInfo, record: &Record) {
     match record {
         Record::Title(t) => info.title = Some(t.clone()),
@@ -1098,13 +937,11 @@ mod tests {
             );
         }
 
-        // From disk: the whole transcript, and the summary for the model.
         let fresh = SessionStore::new(dir.path());
         let loaded = fresh.get(&id).unwrap();
         assert_eq!(loaded.lock().unwrap().messages.len(), 3);
         assert_eq!(loaded.lock().unwrap().context().len(), 2);
 
-        // A new session may be seeded with a transcript and summary.
         let seeded = {
             let s = loaded.lock().unwrap();
             fresh
@@ -1121,7 +958,6 @@ mod tests {
         assert_eq!(seeded.lock().unwrap().context().len(), 2);
         assert_eq!(seeded.lock().unwrap().info.parent, None);
 
-        // Clearing sends everything again; so does replacing the transcript.
         let mut s = loaded.lock().unwrap();
         s.summarize(None).unwrap();
         assert_eq!(s.context().len(), 3);
@@ -1275,13 +1111,11 @@ mod tests {
         let fresh = SessionStore::new(dir.path());
         let s = fresh.get(&id).unwrap();
         assert_eq!(s.lock().unwrap().messages, [user("one"), user("two")]);
-        // Nothing was cut off the file, and appending still works.
         assert_eq!(std::fs::metadata(&path).unwrap().len(), len);
         s.lock().unwrap().push(user("three")).unwrap();
         drop(s);
         let again = SessionStore::new(dir.path());
         assert_eq!(again.get(&id).unwrap().lock().unwrap().messages.len(), 3);
-        // The index read past it too.
         assert_eq!(
             rows(&again, "SELECT count(*) FROM messages"),
             [[serde_json::json!(3)]]
@@ -1390,7 +1224,6 @@ mod tests {
         };
         check(&store);
 
-        // The index is derived: without it, catching up rebuilds it.
         drop(store);
         drop(s);
         for f in ["index.db", "index.db-wal", "index.db-shm"] {
@@ -1400,7 +1233,6 @@ mod tests {
         store.catch_up();
         check(&store);
 
-        // A line still being written waits; a deleted session goes.
         let path = store.path(&id);
         let mut f = OpenOptions::new().append(true).open(&path).unwrap();
         f.write_all(br#"{"kind":"message","data":{"role":"user","content":"x"}"#)
@@ -1446,7 +1278,6 @@ mod tests {
     fn incognito_sessions_never_reach_disk() {
         let dir = tempfile::tempdir().unwrap();
         let store = SessionStore::new(dir.path());
-        // An ordinary session, so the directory and index exist.
         store.create("/plain".into()).unwrap();
         let s = (store.create_with("/w".into(), None, &[], None, None, true)).unwrap();
         let id = s.lock().unwrap().info.session_id.clone();
@@ -1478,7 +1309,6 @@ mod tests {
             assert_eq!(s.messages.len(), 1);
             assert_eq!(s.info.title.as_deref(), Some("secret title"));
         }
-        // Not evicted to make room: memory is the only place it is.
         for _ in 0..MAX_LOADED + 4 {
             store.create("/more".into()).unwrap();
         }
@@ -1487,7 +1317,6 @@ mod tests {
         let listed = store.list().unwrap();
         assert!(listed.iter().any(|i| i.session_id == id && i.incognito));
         assert!(!store.index().unwrap().sessions().unwrap().contains_key(&id));
-        // Nothing of it anywhere under the data dir: not its id, not its text.
         fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
             for e in std::fs::read_dir(dir).unwrap().flatten() {
                 let p = e.path();
@@ -1554,7 +1383,6 @@ mod tests {
         }
         let loaded = store.loaded.lock().unwrap();
         assert_eq!(loaded.len(), MAX_LOADED);
-        // Held elsewhere stays; the least recently used idle one went.
         assert!(loaded.contains_key(&held.lock().unwrap().info.session_id));
         assert!(!loaded.contains_key(&first_id));
         drop(loaded);
@@ -1562,8 +1390,6 @@ mod tests {
         assert_eq!(again.lock().unwrap().messages.len(), 1);
     }
 
-    /// Two requests load a session at once and one appends right away: the
-    /// other must not take that record for a torn tail and cut it off.
     #[test]
     fn concurrent_loads_keep_what_the_first_appends() {
         let dir = tempfile::tempdir().unwrap();

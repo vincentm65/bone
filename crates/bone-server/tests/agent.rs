@@ -1,6 +1,3 @@
-//! Full stack: client -> server -> core -> OpenAI-compatible HTTP provider,
-//! against a fake SSE server.
-
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -14,7 +11,6 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-/// Serve one canned SSE body per request, recording each request body.
 async fn fake_openai(bodies: Vec<String>) -> (String, Arc<Mutex<Vec<Value>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/v1", listener.local_addr().unwrap());
@@ -230,8 +226,6 @@ async fn lua_tool_and_hooks_over_http() {
         })
         .await
         .unwrap();
-    // The inline hook asks (over the protocol) before both calls;
-    // the client allows them, then the user's hook still refuses shell.
     let mut asked = Vec::new();
     loop {
         let e = next_event(&mut events).await;

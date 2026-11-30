@@ -1,25 +1,14 @@
-//! Panels: persistent areas that Lua owns, docked beside, above or below the
-//! chat (`bone.ui.panel`). Unlike windows they take space from the chat,
-//! keep their scroll position, can be hidden and shown again, and can take
-//! the keyboard. This is their state, sizing and docking; the ops are in
-//! `bone_ui::lua`, and frontends paint them.
-
 use serde_json::{Value as Json, json};
 
 use crate::keymap::Context;
 use crate::keys::Key;
 use crate::layout::Rect;
 
-/// The chat keeps at least this much room; a panel that does not fit is not
-/// drawn this frame.
 pub const MIN_CHAT_COLS: u16 = 20;
 pub const MIN_CHAT_ROWS: u16 = 3;
-/// Default size of a side panel, in columns.
 pub const SIDE_SIZE: u16 = 30;
-/// Default cap of an `auto` panel: columns for sides, rows for top/bottom.
 pub const SIDE_MAX: u16 = 40;
 pub const ROW_MAX: u16 = 10;
-/// Rows the wheel scrolls.
 pub const WHEEL_ROWS: i64 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,13 +39,10 @@ impl Dock {
         }
     }
 
-    /// Sized in columns (beside the chat) rather than rows.
     pub fn sideways(self) -> bool {
         matches!(self, Dock::Left | Dock::Right)
     }
 
-    /// Placement order: side panels take full-height columns first, then
-    /// top and bottom panels split what is left of the chat column.
     pub fn rank(self) -> u8 {
         match self {
             Dock::Left => 0,
@@ -69,15 +55,11 @@ impl Dock {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Size {
-    /// Columns or rows.
     Cells(u16),
-    /// A share of the room on that side, `0 < f < 1`.
     Fraction(f64),
-    /// Fit the content, up to `max`.
     Auto,
 }
 
-/// Final frame geometry shared by panel painting and hit testing.
 pub struct PanelPlacement {
     pub id: String,
     pub area: Rect,
@@ -88,42 +70,25 @@ pub struct PanelPlacement {
 pub struct Panel {
     pub id: String,
     pub dock: Dock,
-    /// Side panels may span the screen instead of just the chat viewport.
     pub full_height: bool,
-    /// Side panels draw a `WinSeparator` bar in the column next to the chat;
-    /// without it that column stays blank.
     pub separator: bool,
-    /// `None`: 30 columns beside the chat, `auto` above or below it.
     pub size: Option<Size>,
     pub max: Option<u16>,
-    /// Not drawn when it would get less than this.
     pub min: u16,
-    /// Lower is placed first (nearer the screen edge); ties go to the older.
     pub order: i32,
     pub seq: u64,
-    /// A fixed first row that does not scroll.
     pub title: Option<String>,
-    /// Callback id of the content: a function(ctx) or a fixed list of lines.
     pub content: u64,
     pub keys: Vec<(Key, u64)>,
     pub on_key: Option<u64>,
     pub on_close: Option<u64>,
     pub focusable: bool,
-    /// While focused, the `global` keymap context runs before its own keys
-    /// (moving between areas, the app's own keys). A terminal turns it off
-    /// to get every key.
     pub global_keys: bool,
-    /// Keymap context while focused; `None` is `panel`.
     pub context: Option<Context>,
     pub hidden: bool,
-    /// Keep the end in view as content grows (until scrolled away from it).
     pub follow: bool,
-    /// First visible content row.
     pub top: usize,
-    /// Pinned to the end: `follow` and not scrolled up.
     pub at_end: bool,
-    /// From the last frame: content rows, visible body rows, and where it was
-    /// drawn (`None` when it did not fit or is hidden).
     pub rows: usize,
     pub view: u16,
     pub area: Option<Rect>,
@@ -175,7 +140,6 @@ impl Panel {
         })
     }
 
-    /// The panel as Lua sees it (`info`, and the `panel/*` events).
     pub fn info(&self, focused: bool) -> Json {
         let size = match self.size() {
             Size::Cells(n) => json!(n),
@@ -206,7 +170,6 @@ impl Panel {
         v
     }
 
-    /// Scroll the content; clamped on the next draw.
     pub fn scroll_by(&mut self, by: i64) {
         let max_top = self.rows.saturating_sub(self.view as usize);
         self.top = (self.top as i64).saturating_add(by).max(0) as usize;
@@ -228,10 +191,6 @@ impl Panel {
     }
 }
 
-/// Split `room` for a panel docked at `dock` that wants `want` cells, leaving
-/// at least `keep` for the rest. Side panels also take a one-column
-/// separator. Returns the panel's rect and what is left, or `None` when
-/// fewer than `min` cells fit.
 pub fn split(room: Rect, dock: Dock, want: u16, min: u16, keep: u16) -> Option<(Rect, Rect)> {
     let sep = u16::from(dock.sideways());
     let total = if dock.sideways() {
@@ -285,8 +244,6 @@ pub fn split(room: Rect, dock: Dock, want: u16, min: u16, keep: u16) -> Option<(
     })
 }
 
-/// How many cells a panel wants, given the room on its side and (for
-/// `auto`) its content.
 pub fn wanted(size: Size, max: u16, room: u16, content: impl FnOnce() -> u16) -> u16 {
     match size {
         Size::Cells(n) => n,
@@ -327,7 +284,6 @@ mod tests {
             split(room, Dock::Bottom, 5, 1, 3),
             Some((r(0, 15, 100, 5), r(0, 0, 100, 15)))
         );
-        // Shrinks to leave the chat its minimum, and gives up below `min`.
         assert_eq!(
             split(room, Dock::Right, 90, 1, 20).map(|s| s.0.width),
             Some(79)

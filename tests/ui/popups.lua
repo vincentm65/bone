@@ -1,4 +1,3 @@
--- bone.ui.popup: Lua windows (shared ops; each frontend paints them).
 local events = {}
 for _, name in ipairs({ "panel/opened", "panel/updated", "panel/closed", "focus/changed" }) do
   bone.on(name, function(ev)

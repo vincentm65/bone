@@ -1,14 +1,8 @@
-//! Background work for Lua (`bone.system`, `bone.sleep`, `bone.http`), on
-//! both sides. The core runs it while a coroutine waits; the TUI runs it and
-//! then calls a callback. Dropping the future kills the process or request.
-
 use std::time::Duration;
 
 use serde_json::{Value as Json, json};
 use tokio::io::AsyncWriteExt;
 
-/// Run one wait spec: `{ system = cmd, cwd?, stdin?, timeout? }`,
-/// `{ sleep = ms }` or `{ http = { url, method?, headers?, body?, timeout? } }`.
 pub async fn run(spec: Json) -> Result<Json, String> {
     if let Some(cmd) = spec["system"].as_str() {
         return system(cmd, &spec).await;
@@ -23,12 +17,7 @@ pub async fn run(spec: Json) -> Result<Json, String> {
     Err(format!("unknown wait: {spec}"))
 }
 
-/// `{ code, stdout, stderr }`; on timeout the process and everything it
-/// started are killed and `timed_out = true` (code nil).
 async fn system(cmd: &str, spec: &Json) -> Result<Json, String> {
-    /// Kills the process group unless disarmed: a timeout or a dropped wait
-    /// takes the command's children with it, a normal exit leaves them (a
-    /// viewer started by `xdg-open` keeps running).
     struct Group(Option<u32>);
     impl Drop for Group {
         fn drop(&mut self) {
@@ -75,9 +64,6 @@ async fn system(cmd: &str, spec: &Json) -> Result<Json, String> {
     }))
 }
 
-/// Send `{ url, method?, headers?, body?, timeout? }` (a table body goes as
-/// JSON): the response, and `{ status, headers }` for Lua. Errors (no
-/// connection, timeout) are returned; HTTP error statuses are not.
 pub async fn send(req: &Json) -> Result<(reqwest::Response, Json), String> {
     let url = req["url"].as_str().ok_or("an HTTP request needs a url")?;
     let method = req["method"].as_str().unwrap_or("GET");
@@ -112,7 +98,6 @@ pub async fn send(req: &Json) -> Result<(reqwest::Response, Json), String> {
     Ok((res, meta))
 }
 
-/// `{ status, headers, body }`.
 async fn http(req: &Json) -> Result<Json, String> {
     let (res, mut out) = send(req).await?;
     let url = req["url"].as_str().unwrap_or_default();

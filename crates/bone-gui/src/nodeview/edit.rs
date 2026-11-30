@@ -1,9 +1,3 @@
-//! A text field: the prompt and the view's text inputs. Its text is edited
-//! with the keys and text left for it this frame, and the pointer places
-//! the cursor and selects; it paints itself: the text (or the placeholder),
-//! the selection, the blinking cursor, and the input method's text being
-//! composed.
-
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -15,31 +9,19 @@ use crate::node::{Corners, Rgba};
 
 use super::Fx;
 
-/// What a field keeps between frames besides its text.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct EditState {
-    /// How far the text is scrolled (down a multi-line field, along a
-    /// one-line one).
     pub scroll: f32,
-    /// The pointer went down here and is selecting.
     pub selecting: bool,
-    /// When the caret's blink cycle started: none while the field or the
-    /// window is without the keyboard, and afresh at each edit and at each
-    /// return of the keyboard. See [`CARET_PERIOD`].
     pub caret_at: Option<Instant>,
 }
 
-/// The caret's cycle, in milliseconds: lit for the first [`CARET_ON`] of
-/// each `CARET_PERIOD`, then away for the rest. A field that shows a caret
-/// asks to be drawn again at each edge of the cycle.
 const CARET_PERIOD: u64 = 1000;
 const CARET_ON: u64 = 500;
 
-/// Text with a cursor and a selection, in chars.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Field {
     pub text: String,
-    /// The other end of the selection (equal to `cursor`: none).
     pub anchor: usize,
     pub cursor: usize,
 }
@@ -96,7 +78,6 @@ impl Field {
             .map_or(self.text.len(), |(i, _)| i)
     }
 
-    /// Replace chars `a..b` with `with`; the cursor goes after it.
     pub fn replace(&mut self, a: usize, b: usize, with: &str) {
         let (a, b) = (a.min(b), a.max(b));
         let (ba, bb) = (self.byte(a), self.byte(b));
@@ -105,14 +86,12 @@ impl Field {
         self.anchor = self.cursor;
     }
 
-    /// Typing replaces the selection.
     pub fn insert(&mut self, s: &str) {
         let (a, b) = self.selection().unwrap_or((self.cursor, self.cursor));
         let s: String = s.chars().filter(|c| *c != '\r').collect();
         self.replace(a, b, &s);
     }
 
-    /// Delete the selection, if there is one.
     fn delete_selection(&mut self) -> bool {
         match self.selection() {
             Some((a, b)) => {
@@ -171,7 +150,6 @@ impl Field {
         i
     }
 
-    /// The word around char `at`.
     pub fn word_at(&self, at: usize) -> (usize, usize) {
         let chars = self.chars();
         if chars.is_empty() {
@@ -189,7 +167,6 @@ impl Field {
         (a, b)
     }
 
-    /// Move the cursor to `to`, the selection following with `extend`.
     fn go(&mut self, to: usize, extend: bool) {
         self.cursor = to.min(self.len());
         if !extend {
@@ -198,7 +175,6 @@ impl Field {
     }
 }
 
-/// How a field should look and behave.
 pub(crate) struct Look<'a> {
     pub style: RunStyle,
     pub placeholder: &'a str,
@@ -208,33 +184,23 @@ pub(crate) struct Look<'a> {
     pub password: bool,
     pub multiline: bool,
     pub read_only: bool,
-    /// Enter is a newline (else it is left for submitting).
     pub enter_newline: bool,
-    /// Styles over char ranges: `(from, to, style)`, later ones winning.
     pub marks: Vec<(usize, usize, RunStyle)>,
-    /// Text drawn after the cursor when it ends its line.
     pub ghost: Option<(String, Rgba)>,
 }
 
-/// What happened to a field this frame.
 #[derive(Default)]
 pub(crate) struct Outcome {
     pub changed: bool,
-    /// Enter (or ctrl+enter in a many-line field) was pressed.
     pub submitted: bool,
-    /// Esc or tab: it gives up the keyboard.
     pub escaped: bool,
     pub tabbed: Option<bool>,
-    /// The pointer went down on it.
     pub pressed: bool,
     pub clicked: bool,
-    /// The cursor or selection moved.
     pub moved: bool,
 }
 
 impl crate::Gui {
-    /// Edit and paint field `key` in `area`, cut to `clip`; with `focused`
-    /// it takes this frame's keys and text.
     #[allow(clippy::too_many_arguments)]
     pub(in crate::nodeview) fn field_ui(
         &mut self,
@@ -254,8 +220,6 @@ impl crate::Gui {
             }
         }
         let visible = area.intersect(clip);
-        // A read-only field leaves the pointer to the node around it (a
-        // tiled chat's draft focuses that chat when pressed).
         let resp = if look.read_only {
             Default::default()
         } else {
@@ -264,8 +228,6 @@ impl crate::Gui {
         if resp.hovered {
             fx.out.cursor = Cursor::Text;
         }
-        // The input method's text goes to the focused field only, and never
-        // shows in clear in a password field.
         let preedit = if focused && !look.password { self.view.preedit.clone() } else { String::new() };
         let shaped = self.field_shape(fx, f, look, area.width(), &preedit);
         let state = self.view.edits.entry(key.to_owned()).or_default();
@@ -301,7 +263,6 @@ impl crate::Gui {
         }
         out.clicked = resp.clicked;
         out.moved = (f.anchor, f.cursor) != before;
-        // Keep the cursor in view.
         let (c, line) = shaped.cursor_pos(f.cursor.min(shaped.char_count()));
         if look.multiline {
             let h = area.height();
@@ -322,7 +283,6 @@ impl crate::Gui {
         }
         let at = origin(state);
         let inside = visible;
-        // The selection, under the text.
         if let Some((a, b)) = f.selection() {
             for r in shaped.range_rects(a, b) {
                 fx.paint(
@@ -364,11 +324,8 @@ impl crate::Gui {
         if focused {
             let shown = f.cursor + preedit.chars().count();
             let (c, line) = shaped.cursor_pos(shown.min(shaped.char_count()));
-            // A thin caret, and at a line's start it stands just before the
-            // first glyph (the placeholder's too), not over it.
             let lead = if c.x < 0.5 { -1.5 } else { 0.0 };
             let caret = Rect::from_min_size(at + c.to_vec2() + vec2(lead, 0.0), vec2(1.5, line));
-            // Ghost text when the cursor ends its line.
             if let Some((ghost, color)) = &look.ghost
                 && !ghost.is_empty()
                 && f.selection().is_none()
@@ -387,13 +344,6 @@ impl crate::Gui {
                     inside,
                 );
             }
-            // The caret blinks. Its cycle starts afresh with every edit,
-            // move, press and composed character, so it is lit while typing.
-            // A window without the keyboard shows no caret at all and asks
-            // for no frames: the frame the focus change itself draws is what
-            // wipes the half-blink the timer left standing, and the cycle
-            // starts afresh on the next frame that has the keyboard, so the
-            // caret is there the moment focus comes back.
             let typing = out.changed || out.moved || out.pressed || !preedit.is_empty();
             let blind = !fx.input.focused;
             if typing || blind {
@@ -410,8 +360,6 @@ impl crate::Gui {
                 phase < CARET_ON
             };
             if lit {
-                // At a line's start the caret stands just left of the
-                // field's area, which would cut it away whole.
                 let room = Rect::from_min_max(inside.min - vec2(1.5, 0.0), inside.max);
                 fx.paint(
                     Shape::Rect {
@@ -429,8 +377,6 @@ impl crate::Gui {
         out
     }
 
-    /// The field's text laid out as it is drawn: the password hidden, the
-    /// marks over it, and the input method's text at the cursor.
     fn field_shape(&self, fx: &Fx, f: &Field, look: &Look, width: f32, preedit: &str) -> Arc<Shaped> {
         let text: String = if look.password {
             "•".repeat(f.len())
@@ -446,7 +392,6 @@ impl crate::Gui {
             align: crate::node::TextAlign::Left,
             box_width: None,
         };
-        // The style of each char: a mark's, or the field's.
         let chars: Vec<char> = text.chars().collect();
         let mut style_of: Vec<usize> = vec![usize::MAX; chars.len()];
         for (k, (a, b, _)) in look.marks.iter().enumerate() {
@@ -550,7 +495,6 @@ impl crate::Gui {
                 f.go(to, shift);
             }
             Key::ArrowUp | Key::ArrowDown if look.multiline => {
-                // The same column a line up or down.
                 let start = f.line_start(f.cursor);
                 let col = f.cursor - start;
                 let to = if key == Key::ArrowUp {

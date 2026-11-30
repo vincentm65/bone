@@ -1,19 +1,3 @@
-//! An MCP (Model Context Protocol) client: tools from MCP servers.
-//!
-//! Nothing here runs unless core Lua configures a server (`bone.mcp.add`).
-//! The [`McpManager`] lives as long as the core, across reloads: applying a
-//! new configuration stops servers that went away or changed, starts new
-//! ones, and leaves the rest running. Each server is supervised: connect,
-//! `initialize`, list its tools, follow `tools/list_changed`, and restart
-//! with backoff if it dies.
-//!
-//! Transports: stdio (a child process speaking newline-delimited JSON-RPC,
-//! in its own process group) and Streamable HTTP (each message POSTed; the
-//! answer comes back as JSON or as server-sent events).
-//!
-//! Its tools join every model request as `<server>_<tool>` and run through
-//! the same hooks as other tools.
-
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -31,23 +15,15 @@ pub mod oauth;
 use oauth::AUTH_REQUIRED;
 
 const PROTOCOL_VERSION: &str = "2025-06-18";
-/// A tool call's default limit; `timeout` (ms) in the server's config
-/// changes it.
 const CALL_TIMEOUT: Duration = Duration::from_secs(120);
-/// Connecting, `initialize` and the first tool list.
 const START_TIMEOUT: Duration = Duration::from_secs(30);
-/// Restarts after a crash before giving up (until the next reload).
 const MAX_RESTARTS: u32 = 5;
-/// Lines of a stdio server's stderr kept for error messages.
 const STDERR_LINES: usize = 20;
-/// How the error starts when an HTTP server no longer knows the session.
 const SESSION_LOST: &str = "the server ended the session";
 
-/// One server, as `bone.mcp.add` describes it.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct ServerConfig {
     pub name: String,
-    /// stdio: the program and its arguments.
     #[serde(default)]
     pub command: Option<String>,
     #[serde(default)]
@@ -56,34 +32,25 @@ pub struct ServerConfig {
     pub env: BTreeMap<String, String>,
     #[serde(default)]
     pub cwd: Option<String>,
-    /// Streamable HTTP: the endpoint.
     #[serde(default)]
     pub url: Option<String>,
     #[serde(default)]
     pub headers: BTreeMap<String, String>,
-    /// Only these tools (by the server's names); `None` is all of them.
     #[serde(default)]
     pub allow: Option<Vec<String>>,
     #[serde(default)]
     pub deny: Vec<String>,
-    /// Start on first use instead of at once.
     #[serde(default)]
     pub lazy: bool,
-    /// Start only when asked (`bone.mcp.start`) or called (`bone.mcp.call`),
-    /// not for the next turn: for a plugin that knows the tools already.
     #[serde(default)]
     pub on_call: bool,
-    /// Per-call limit in ms.
     #[serde(default)]
     pub timeout: Option<u64>,
-    /// OAuth: a client registered by hand, for servers that do not allow
-    /// registering one on the fly.
     #[serde(default)]
     pub client_id: Option<String>,
 }
 
 impl ServerConfig {
-    /// From Lua, where empty lists arrive as `{}`.
     pub fn from_lua_json(mut v: Value) -> Result<Self, String> {
         for k in ["args", "allow", "deny"] {
             if let Some(x) = v.get(k) {
@@ -114,7 +81,6 @@ impl ServerConfig {
     }
 }
 
-/// A tool as the server describes it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RemoteTool {
     pub name: String,
@@ -123,8 +89,6 @@ pub struct RemoteTool {
     pub annotations: Value,
 }
 
-/// The name the model sees: `<server>_<tool>`, in the characters tool
-/// names allow, at most 64 long.
 pub fn tool_name(server: &str, tool: &str) -> String {
     let mut n: String = format!("{server}_{tool}")
         .chars()
@@ -140,9 +104,6 @@ pub fn tool_name(server: &str, tool: &str) -> String {
     n
 }
 
-// ---- connections -----------------------------------------------------------
-
-/// What a connection tells its supervisor.
 #[derive(Debug, PartialEq)]
 pub enum ConnEvent {
     ToolsChanged,
@@ -151,19 +112,14 @@ pub enum ConnEvent {
 
 type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>>;
 
-/// A connection speaking newline-delimited JSON-RPC: a child's stdio, or
-/// (tests) anything readable and writable.
 pub struct LineConn {
     out: mpsc::UnboundedSender<String>,
     pending: Pending,
     next: AtomicU64,
-    /// Keeps the process (group) alive while the connection is.
     _process: Option<ProcessGuard>,
 }
 
 impl LineConn {
-    /// Run the connection over `reader`/`writer`. Returns it and the events
-    /// its supervisor should watch.
     pub fn new(
         reader: impl AsyncRead + Unpin + Send + 'static,
         writer: impl AsyncWrite + Unpin + Send + 'static,
@@ -193,7 +149,7 @@ impl LineConn {
                     Err(e) => break format!("reading from the server: {e}"),
                 };
                 let Ok(msg) = serde_json::from_str::<Value>(&line) else {
-                    continue; // not JSON-RPC (a log line); ignore it
+                    continue;
                 };
                 handle_incoming(msg, &pending2, &ev_tx, |reply| {
                     let _ = replies.send(reply.to_string());
@@ -224,7 +180,6 @@ impl LineConn {
             self.pending.lock().unwrap().remove(&id);
             return Err("the server is gone".into());
         }
-        // If the caller gives up, tell the server.
         let mut guard = CancelOnDrop {
             conn: self,
             id,
@@ -261,7 +216,6 @@ impl Drop for CancelOnDrop<'_> {
     }
 }
 
-/// A response, a request from the server, or a notification.
 fn handle_incoming(
     msg: Value,
     pending: &Pending,
@@ -291,8 +245,6 @@ fn handle_incoming(
             let _ = events.send(ConnEvent::ToolsChanged);
         }
         Some(method) => {
-            // A request from the server: bone offers no client features
-            // besides answering pings.
             let Some(id) = id else { return };
             reply(if method == "ping" {
                 json!({ "jsonrpc": "2.0", "id": id, "result": {} })
@@ -303,7 +255,6 @@ fn handle_incoming(
     }
 }
 
-/// Kills a stdio server's whole process group when the connection goes.
 struct ProcessGuard {
     _child: tokio::process::Child,
     pgid: Option<u32>,
@@ -317,10 +268,8 @@ impl Drop for ProcessGuard {
     }
 }
 
-/// Streamable HTTP: every message is a POST.
 pub struct HttpConn {
     http: reqwest::Client,
-    /// The server's name, for its saved sign-in.
     name: String,
     url: String,
     headers: BTreeMap<String, String>,
@@ -351,7 +300,6 @@ impl HttpConn {
         b
     }
 
-    /// The config carries its own `Authorization` header.
     fn has_own_auth(&self) -> bool {
         self.headers
             .keys()
@@ -362,7 +310,6 @@ impl HttpConn {
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
         let body = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
         if !self.has_own_auth() && oauth::needs_refresh(&self.name, &self.url) {
-            // Expired (or nearly): a failure here shows up as a 401 below.
             let _ = oauth::refresh(&self.name, &self.url, None).await;
         }
         let sent = oauth::access_token(&self.name, &self.url);
@@ -376,7 +323,6 @@ impl HttpConn {
                 "{AUTH_REQUIRED}: the server rejected the Authorization header in its config (HTTP 401)"
             ));
         }
-        // One refresh and retry before asking the user to sign in again.
         if denied(&res)
             && oauth::refresh(&self.name, &self.url, sent.as_deref())
                 .await
@@ -398,7 +344,6 @@ impl HttpConn {
         if !res.status().is_success() {
             let status = res.status();
             if in_session && status == reqwest::StatusCode::NOT_FOUND {
-                // It restarted, or let the session expire: connect anew.
                 let _ = self.events.send(ConnEvent::Closed(SESSION_LOST.into()));
                 return Err(format!("{SESSION_LOST} (HTTP 404)"));
             }
@@ -413,7 +358,6 @@ impl HttpConn {
         let pending: Pending = Default::default();
         let (tx, mut rx) = oneshot::channel();
         pending.lock().unwrap().insert(id, tx);
-        // A server request (a ping) is answered with a post of its own.
         let reply = |r: Value| drop(tokio::spawn(self.post(&r).send()));
         let handle = |msg: Value| handle_incoming(msg, &pending, &self.events, reply);
         if !sse {
@@ -470,7 +414,6 @@ impl Conn {
         }
     }
 
-    /// Handshake, as the protocol requires before anything else.
     async fn initialize(&self) -> Result<(), String> {
         self.request(
             "initialize",
@@ -515,7 +458,6 @@ impl Conn {
         }
     }
 
-    /// The tool's result as text for the model, and whether it is an error.
     async fn call_tool(&self, name: &str, args: Value) -> Result<(String, bool), String> {
         let r = self
             .request("tools/call", json!({ "name": name, "arguments": args }))
@@ -524,8 +466,6 @@ impl Conn {
     }
 }
 
-/// An MCP tool result as text: its text parts, a note for each other part,
-/// or the structured content when there is no text.
 fn result_text(r: &Value) -> String {
     let mut parts = Vec::new();
     for c in r["content"].as_array().into_iter().flatten() {
@@ -553,7 +493,6 @@ fn result_text(r: &Value) -> String {
     parts.join("\n")
 }
 
-/// Opens a connection for a server (tests replace it).
 pub type Connector = Arc<
     dyn Fn(
             &ServerConfig,
@@ -563,7 +502,6 @@ pub type Connector = Arc<
         + Sync,
 >;
 
-/// The real connector: spawn the command, or connect over HTTP.
 pub fn connect(
     config: &ServerConfig,
 ) -> BoxFuture<'static, Result<(Conn, mpsc::UnboundedReceiver<ConnEvent>), String>> {
@@ -600,7 +538,6 @@ pub fn connect(
             .map_err(|e| format!("cannot run {program}: {e}"))?;
         let stdin = child.stdin.take().ok_or("no stdin")?;
         let stdout = child.stdout.take().ok_or("no stdout")?;
-        // Keep the end of stderr for error messages.
         let tail: Arc<Mutex<VecDeque<String>>> = Default::default();
         if let Some(err) = child.stderr.take() {
             let tail = tail.clone();
@@ -621,13 +558,11 @@ pub fn connect(
             _child: child,
             pgid,
         });
-        // Closing reports what the server last said on stderr.
         let (tx, rx) = mpsc::unbounded_channel();
         tokio::spawn(async move {
             while let Some(ev) = events.recv().await {
                 let ev = match ev {
                     ConnEvent::Closed(why) => {
-                        // Give the stderr reader a moment to catch up.
                         tokio::time::sleep(Duration::from_millis(50)).await;
                         let t = tail.lock().unwrap();
                         match t.back() {
@@ -644,15 +579,11 @@ pub fn connect(
     })
 }
 
-// ---- servers -----------------------------------------------------------------
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Status {
-    /// Not started yet (lazy).
     Idle,
     Starting,
     Ready,
-    /// The server wants a (new) sign-in; waits for `mcp/auth` or a reconnect.
     Auth,
     Failed,
 }
@@ -683,9 +614,7 @@ struct Server {
     task: Mutex<Option<tokio::task::AbortHandle>>,
 }
 
-/// A sign-in that is waiting for the browser.
 struct PendingAuth {
-    /// Pasted redirect addresses or codes.
     paste: mpsc::UnboundedSender<String>,
     task: tokio::task::AbortHandle,
 }
@@ -708,7 +637,6 @@ impl Server {
 }
 
 impl Server {
-    /// Stop supervising; the connection (and process) goes with the task.
     fn stop(&self) {
         if let Some(t) = self.task.lock().unwrap().take() {
             t.abort();
@@ -716,7 +644,6 @@ impl Server {
     }
 }
 
-/// Supervise one server: connect, list tools, follow changes, restart.
 async fn supervise(server: Arc<Server>, connector: Connector) {
     let mut restarts = 0;
     loop {
@@ -746,12 +673,9 @@ async fn supervise(server: Arc<Server>, connector: Connector) {
                             }
                         }
                         Some(ConnEvent::Closed(why)) => break why,
-                        // HTTP has no event stream: stay as is.
                         None => std::future::pending::<()>().await,
                     }
                 };
-                // Up a minute: a fresh budget. One that dies right after
-                // starting, every time, runs it out instead of looping.
                 if up.elapsed() > Duration::from_secs(60) {
                     restarts = 0;
                 }
@@ -760,7 +684,6 @@ async fn supervise(server: Arc<Server>, connector: Connector) {
             Err(why) => why,
         };
         if why.starts_with(AUTH_REQUIRED) {
-            // Retrying cannot help: wait to be signed in (or reconnected).
             server.set(|s| {
                 s.conn = None;
                 s.tools.clear();
@@ -784,13 +707,10 @@ async fn supervise(server: Arc<Server>, connector: Connector) {
         if give_up {
             return;
         }
-        // 1, 2, 4, 8, 16 seconds.
         tokio::time::sleep(Duration::from_secs(1u64 << (restarts - 1).min(4))).await;
     }
 }
 
-/// One line, without its line ending; bytes that are not UTF-8 are replaced
-/// rather than ending the stream as `lines()` would.
 async fn next_line(r: &mut (impl AsyncBufReadExt + Unpin)) -> std::io::Result<Option<String>> {
     let mut b = Vec::new();
     if r.read_until(b'\n', &mut b).await? == 0 {
@@ -799,7 +719,6 @@ async fn next_line(r: &mut (impl AsyncBufReadExt + Unpin)) -> std::io::Result<Op
     Ok(Some(String::from_utf8_lossy(&b).trim_end_matches(['\n', '\r']).to_owned()))
 }
 
-/// Every configured server, for the life of the core.
 pub struct McpManager {
     servers: Mutex<BTreeMap<String, Arc<Server>>>,
     connector: Mutex<Connector>,
@@ -817,21 +736,17 @@ impl Default for McpManager {
 }
 
 impl McpManager {
-    /// Use `connector` to open connections (tests).
     #[cfg(test)]
     pub fn set_connector(&self, connector: Connector) {
         *self.connector.lock().unwrap() = connector;
     }
 
-    /// Switch to `configs`: stop servers that are gone or changed, start new
-    /// ones (unless lazy), keep the rest.
     pub fn apply(&self, configs: Vec<ServerConfig>) {
         let mut servers = self.servers.lock().unwrap();
         servers.retain(|name, s| {
             let keep = configs.iter().any(|c| &c.name == name && *c == s.config);
             if !keep {
                 s.stop();
-                // A sign-in finishing later would start the stopped server.
                 self.auths.lock().unwrap().remove(name);
             }
             keep
@@ -872,7 +787,6 @@ impl McpManager {
             .ok_or_else(|| format!("no MCP server {name}"))
     }
 
-    /// Start a server that has not been started yet (`bone.mcp.start`).
     pub fn wake(&self, name: &str) -> Result<(), String> {
         let server = self.server(name)?;
         if server.status() == Status::Idle {
@@ -881,8 +795,6 @@ impl McpManager {
         Ok(())
     }
 
-    /// Drop the server's connection and start it again now, with a fresh
-    /// restart budget.
     pub fn reconnect(&self, name: &str) -> Result<(), String> {
         let server = self.server(name)?;
         let connector = self.connector.lock().unwrap().clone();
@@ -890,9 +802,6 @@ impl McpManager {
         Ok(())
     }
 
-    /// Begin signing in to an HTTP server. The address goes to the user's
-    /// browser; the server reconnects by itself once the browser comes back
-    /// here or `auth_code` is given what it was redirected to.
     pub async fn auth_begin(&self, name: &str) -> Result<(String, String), String> {
         let server = self.server(name)?;
         let url = server
@@ -900,7 +809,6 @@ impl McpManager {
             .url
             .clone()
             .ok_or_else(|| format!("{name} is a stdio server; it has no sign-in"))?;
-        // Discovery is several requests; bound them together too.
         let start = oauth::Flow::start(name, &url, server.config.client_id.clone());
         let mut flow = tokio::time::timeout(Duration::from_secs(60), start)
             .await
@@ -949,7 +857,6 @@ impl McpManager {
         Ok((shown, redirect))
     }
 
-    /// Finish a sign-in from the address the browser was redirected to.
     pub fn auth_code(&self, name: &str, pasted: &str) -> Result<(), String> {
         let auths = self.auths.lock().unwrap();
         let pending = auths
@@ -961,7 +868,6 @@ impl McpManager {
             .map_err(|_| "that sign-in is over; start a new one".to_owned())
     }
 
-    /// Forget the sign-in and disconnect.
     pub fn sign_out(&self, name: &str) -> Result<(), String> {
         let server = self.server(name)?;
         self.auths.lock().unwrap().remove(name);
@@ -979,10 +885,6 @@ impl McpManager {
         self.servers.lock().unwrap().is_empty()
     }
 
-    /// Start lazy servers (but those that start `on_call`) and wait (up to
-    /// `limit`) for those starting for the first time. A server that failed
-    /// and is waiting to restart is not waited for: its tools are just
-    /// missing until it is back.
     pub async fn ensure_ready(&self, limit: Duration) {
         let servers = self.all();
         for s in &servers {
@@ -1007,7 +909,6 @@ impl McpManager {
         .await;
     }
 
-    /// The tools of every ready server, as the model sees them.
     pub fn tool_specs(&self) -> Vec<ToolSpec> {
         let mut out = Vec::new();
         for s in self.all() {
@@ -1026,7 +927,6 @@ impl McpManager {
         out
     }
 
-    /// The tool the model calls `name`, if a ready server has it.
     pub fn tool(&self, name: &str) -> Option<Arc<dyn Tool>> {
         for s in self.all() {
             let st = s.state.lock().unwrap();
@@ -1051,7 +951,6 @@ impl McpManager {
         None
     }
 
-    /// `{ server, annotations }` of an MCP tool, for hooks.
     pub fn describe(&self, name: &str) -> Option<Value> {
         for s in self.all() {
             let st = s.state.lock().unwrap();
@@ -1068,7 +967,6 @@ impl McpManager {
         None
     }
 
-    /// Call a server's tool by its own name (`bone.mcp.call`).
     pub async fn call(
         &self,
         server: &str,
@@ -1080,7 +978,6 @@ impl McpManager {
         call_on(&server, tool, args).await
     }
 
-    /// Every server: `{ name, state, error, tools }`.
     pub fn list(&self) -> Vec<bone_proto::methods::McpServerInfo> {
         self.all()
             .iter()
@@ -1126,12 +1023,9 @@ impl McpManager {
     }
 }
 
-/// Wait (briefly) for the server, then call its tool; once more on a new
-/// connection when the server had dropped the session.
 async fn call_on(server: &Server, tool: &str, args: Value) -> Result<(String, bool), String> {
     let mut lost: Option<Arc<Conn>> = None;
     loop {
-        // Ready, and not on the connection that just failed.
         let conn = tokio::time::timeout(START_TIMEOUT, async {
             loop {
                 let changed = server.changed.notified();
@@ -1170,8 +1064,6 @@ async fn call_on(server: &Server, tool: &str, args: Value) -> Result<(String, bo
                 continue;
             }
             Err(e) if e.starts_with(AUTH_REQUIRED) => {
-                // The token stopped working mid-session: show it and stop
-                // offering the tools until the user signs in again.
                 server.set(|s| {
                     s.conn = None;
                     s.tools.clear();
@@ -1185,7 +1077,6 @@ async fn call_on(server: &Server, tool: &str, args: Value) -> Result<(String, bo
     }
 }
 
-/// (Re)start supervising `server`. Unless `force`, a running one is left.
 fn spawn_supervisor(server: &Arc<Server>, connector: Connector, force: bool) {
     let mut task = server.task.lock().unwrap();
     if let Some(t) = task.as_ref() {
@@ -1204,10 +1095,8 @@ fn spawn_supervisor(server: &Arc<Server>, connector: Connector, force: bool) {
     *task = Some(handle.abort_handle());
 }
 
-/// An MCP tool in the agent's hands.
 struct McpTool {
     spec: ToolSpec,
-    /// The server says it only reads, so it may run alongside others.
     read_only: bool,
     remote: String,
     server: Arc<Server>,

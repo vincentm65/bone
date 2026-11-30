@@ -1,4 +1,3 @@
--- bone.chat: items Lua adds, queries, sessions (shared ops in bone-ui).
 local id = bone.chat.add("conf_note", { text = "hello", n = 1 })
 eq(type(id), "string", "an id")
 local items = bone.chat.items({ kind = "conf_note" })

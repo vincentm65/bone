@@ -1,4 +1,3 @@
--- Where a catalog package runs, from its entry or its files.
 local catalog = require("bone.catalog")
 local function files(...)
   local out = {}

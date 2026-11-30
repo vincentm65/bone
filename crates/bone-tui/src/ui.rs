@@ -1,18 +1,3 @@
-//! Where Lua draws the screen:
-//!
-//! - `bone.ui.views[kind](item, ctx)` renders each transcript item (user,
-//!   reasoning, assistant, tool, notice) to lines.
-//! - `bone.ui.regions[name]` fills `top`, `left`, `right` and `above_prompt`.
-//! - `bone.ui.statusline(ctx)` and `bone.ui.divider(ctx)` draw those rows;
-//!   without them the rows are not there.
-//! - `bone.ui.prompt` sets how the prompt box looks: prefix, placeholder,
-//!   border, background, padding and lines in its top and bottom edges.
-//!   Rust keeps the text: it wraps, scrolls, selects and places the cursor.
-//!
-//! A line is a string or a list of items: `"text"`, `{ text, hl }`,
-//! `{ fill = "─", hl = ... }` (stretches to fill the row) or `"%="` (a
-//! blank fill). Without Lua, Rust draws plain text and nothing else.
-
 use ratatui::text::{Line, Span};
 use serde_json::Value as Json;
 
@@ -24,8 +9,6 @@ use crate::editor::TextBuffer;
 use crate::layout::BufferId;
 use crate::theme::Theme;
 
-/// Lay items out in `width` columns. Fills share the leftover space; text
-/// that does not fit is cut with `…`.
 pub fn render_items(items: &[Item], width_cols: usize, theme: &Theme) -> Line<'static> {
     let spans: Vec<Span<'static>> = bone_ui::model::layout_items(items, width_cols)
         .into_iter()
@@ -35,59 +18,46 @@ pub fn render_items(items: &[Item], width_cols: usize, theme: &Theme) -> Line<'s
 }
 
 impl App {
-    /// `bone.ui.spinner`, or the default; read once per frame.
     pub fn read_spinner(&mut self) -> Spinner {
         bone_ui::lua::ui::read_spinner(self)
     }
 
-    /// `bone.ui.title(ctx)`: the terminal's title, or None to leave it.
     pub fn ui_title(&mut self) -> Option<String> {
         bone_ui::lua::ui::ui_title(self)
     }
 
-    /// What chat `buf`'s statusline and divider get.
     pub fn statusline_ctx(&mut self, width_cols: u16, buf: BufferId) -> Json {
         bone_ui::lua::ui::statusline_ctx(self, width_cols, buf)
     }
 
-    /// `bone.ui.layout` as a tree: the top level is a stack of rows.
     pub fn layout(&mut self) -> LayoutNode {
         bone_ui::lua::ui::layout(self)
     }
 
-    /// Whether `bone.ui[name]` is a function.
     pub fn ui_defined(&self, name: &str) -> bool {
         bone_ui::lua::ui::ui_defined(self, name)
     }
 
-    /// `bone.ui.prompt`, read with `ctx`. Nothing set means a bare prompt.
     pub fn prompt_spec(&mut self, ctx: &Json) -> PromptSpec {
         bone_ui::lua::ui::prompt_spec(self, ctx)
     }
 
-    /// The line `bone.ui.prompt.top` or `.bottom` draws into that edge.
     pub fn prompt_edge(&mut self, edge: &str, ctx: &Json, hl: &str) -> Vec<Item> {
         bone_ui::lua::ui::prompt_edge(self, edge, ctx, hl)
     }
 
-    /// `bone.ui.prompt_highlight(ctx)`.
     pub fn prompt_highlight(&mut self, ctx: &Json) -> PromptMarks {
         bone_ui::lua::ui::prompt_highlight(self, ctx)
     }
 
-    /// Chat `buf`'s prompt box, holding `text`.
     pub fn prompt_ctx(&mut self, width_cols: u16, buf: BufferId, text: &TextBuffer) -> Json {
         bone_ui::lua::ui::prompt_ctx(self, width_cols, buf, text)
     }
 
-    /// Call `bone.ui[name](ctx)` for a single row (statusline, divider).
     pub fn ui_items(&mut self, name: &str, ctx: Json, default_hl: &str) -> Option<Vec<Item>> {
         bone_ui::lua::ui::ui_items(self, name, ctx, default_hl)
     }
 
-    /// Render the stale items of a chat through `bone.ui.views` and cache
-    /// them, those in `view` first; the top row that keeps the same text at
-    /// the top.
     pub fn render_chat(
         &mut self,
         buf: BufferId,
@@ -104,7 +74,6 @@ impl App {
         )
     }
 
-    /// A region, sized and drawn (see `bone_ui::lua::ui::region_sized`).
     pub fn region_sized(
         &mut self,
         name: &str,

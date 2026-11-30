@@ -1,17 +1,10 @@
-//! Editable multi-line text with a cursor and an optional selection. Used by
-//! the prompt.
-
-/// A position: (line, column in chars), both from 0.
 pub type Pos = (usize, usize);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextBuffer {
     lines: Vec<String>,
-    /// (line, column in chars). The column may equal the line length (insert
-    /// position after the last char).
     row: usize,
     col: usize,
-    /// The other end of the selection; the cursor is one end.
     anchor: Option<Pos>,
 }
 
@@ -75,13 +68,11 @@ impl TextBuffer {
         self.anchor = None;
     }
 
-    /// The nearest valid position.
     pub fn clamp(&self, (row, col): Pos) -> Pos {
         let row = row.min(self.lines.len() - 1);
         (row, col.min(char_len(&self.lines[row])))
     }
 
-    /// Chars before `pos`, counting each line break as one.
     pub fn offset(&self, pos: Pos) -> usize {
         let (row, col) = self.clamp(pos);
         self.lines[..row]
@@ -91,7 +82,6 @@ impl TextBuffer {
             + col
     }
 
-    /// The position `offset` chars in (clamped to the end).
     pub fn position(&self, mut offset: usize) -> Pos {
         for (i, l) in self.lines.iter().enumerate() {
             let n = char_len(l);
@@ -108,7 +98,6 @@ impl TextBuffer {
         (self.row, self.col) = self.clamp(pos);
     }
 
-    /// The selected range, start first; `None` when nothing is selected.
     pub fn selection(&self) -> Option<(Pos, Pos)> {
         let anchor = self.clamp(self.anchor?);
         let cursor = (self.row, self.col);
@@ -119,7 +108,6 @@ impl TextBuffer {
         }
     }
 
-    /// Select from `anchor` to `cursor` (the cursor moves there).
     pub fn select(&mut self, anchor: Pos, cursor: Pos) {
         self.anchor = Some(self.clamp(anchor));
         self.set_cursor(cursor);
@@ -129,7 +117,6 @@ impl TextBuffer {
         self.anchor = None;
     }
 
-    /// Delete the selection, if any. Returns whether there was one.
     pub fn delete_selection(&mut self) -> bool {
         match self.selection() {
             Some((a, b)) => {
@@ -143,15 +130,12 @@ impl TextBuffer {
         }
     }
 
-    /// The text between two positions (in either order).
     pub fn range_text(&self, a: Pos, b: Pos) -> String {
         let (a, b) = (self.offset(a), self.offset(b));
         let (a, b) = (a.min(b), a.max(b));
         self.text().chars().skip(a).take(b - a).collect()
     }
 
-    /// Replace the text between two positions (in either order) with `with`;
-    /// the cursor goes after the new text and the selection is dropped.
     pub fn replace_range(&mut self, a: Pos, b: Pos, with: &str) {
         let (a, b) = (self.offset(a), self.offset(b));
         let (a, b) = (a.min(b), a.max(b));
@@ -174,7 +158,6 @@ impl TextBuffer {
         &self.lines[self.row]
     }
 
-    /// Typing replaces the selection.
     pub fn insert_char(&mut self, c: char) {
         self.delete_selection();
         if c == '\n' {
@@ -185,7 +168,6 @@ impl TextBuffer {
         self.col += 1;
     }
 
-    /// Insert text that may contain newlines (e.g. a paste).
     pub fn insert_str(&mut self, s: &str) {
         for c in s.chars() {
             match c {
@@ -229,7 +211,6 @@ impl TextBuffer {
         }
     }
 
-    /// Delete the word before the cursor (ctrl+w).
     pub fn delete_word_back(&mut self) {
         if self.col == 0 {
             return self.backspace();
@@ -241,8 +222,6 @@ impl TextBuffer {
         self.col = start;
     }
 
-    /// Delete from the cursor to the end of the line, or join the next line
-    /// when already at the end (ctrl+k).
     pub fn delete_to_line_end(&mut self) {
         self.anchor = None;
         let at = byte_at(self.line(), self.col);
@@ -252,7 +231,6 @@ impl TextBuffer {
         self.lines[self.row].truncate(at);
     }
 
-    /// Delete from line start to the cursor (ctrl+u).
     pub fn delete_to_line_start(&mut self) {
         self.anchor = None;
         let at = byte_at(self.line(), self.col);

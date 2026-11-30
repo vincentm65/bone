@@ -1,16 +1,3 @@
-//! Plugin lifecycle in every frontend: loading, ownership of what a plugin
-//! creates, shutdown hooks, unloading and reloading, and a trusted
-//! project's config.
-//!
-//! While a plugin's files run (`ui.lua`, then the frontend's own:
-//! `tui.lua` or `gui.lua`), and whenever one of its callbacks runs, the
-//! owner is that plugin, so the keymaps, commands, event handlers, panels,
-//! windows, jobs, options, raw key interceptors and contexts it creates are
-//! recorded as its own. Unloading runs its `on_shutdown` hooks, saves its
-//! `bone.plugin.state` tables, removes all of that, and forgets the modules
-//! it `require`d, so a reload starts fresh. Other changes (views,
-//! highlights, `bone.ui` fields) are the plugin's to undo in a shutdown hook.
-
 use std::path::{Path, PathBuf};
 
 use mlua::{Function, IntoLuaMulti, Lua, MultiValue, Table, Value};
@@ -20,10 +7,7 @@ use super::{Host, Owned, args, drop_callback, err, fire, json as ret_json, ret, 
 use crate::keymap::Context;
 use crate::keys::{self, Key};
 
-/// Owner name of a trusted project's `.bone/` config.
 pub const PROJECT: &str = "project";
-/// The trusted project roots, in the TUI's `bone.state` (where they have
-/// always been kept): one list for every frontend.
 const TRUSTED: &str = "trusted-projects";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,12 +31,8 @@ pub struct Plugin {
     pub dir: PathBuf,
     pub kind: Kind,
     pub loaded: bool,
-    /// The last load's error.
     pub error: Option<String>,
-    /// Modules first `require`d while it loaded.
     modules: Vec<String>,
-    /// Its Lua files when it last loaded (`handover::fingerprint`): a
-    /// reload hands it nothing over once they differ.
     pub fingerprint: u64,
 }
 
@@ -71,8 +51,6 @@ impl Plugin {
     }
 }
 
-/// What a plugin folder has: a core half, and the frontends it supports
-/// (`ui.lua` is both; `tui.lua` and `gui.lua` one each).
 pub fn parts(dir: &Path) -> (bool, Vec<&'static str>) {
     let has = |f: &str| dir.join(f).is_file();
     let shared = has("ui.lua");
@@ -84,8 +62,6 @@ pub fn parts(dir: &Path) -> (bool, Vec<&'static str>) {
     (has("core.lua"), frontends)
 }
 
-/// The known plugins, the `bone.plugin.on_shutdown` hooks by owner, and
-/// the `bone.plugin.carry` functions.
 pub struct PluginStore<'a> {
     pub plugins: &'a mut Vec<Plugin>,
     pub shutdown_hooks: &'a mut Vec<(Option<String>, u64)>,
@@ -149,7 +125,6 @@ pub fn plugin<'a, H: Host>(h: &'a mut H, name: &str) -> Option<&'a Plugin> {
     h.plugin_store().plugins.iter().find(|p| p.name == name)
 }
 
-/// Names in `package.loaded`.
 fn loaded_modules(lua: &Lua) -> mlua::Result<Vec<String>> {
     let loaded: Table = lua.globals().get::<Table>("package")?.get("loaded")?;
     loaded
@@ -162,7 +137,6 @@ fn loaded_modules(lua: &Lua) -> mlua::Result<Vec<String>> {
         .collect()
 }
 
-/// Call `bone._api(op, ...)` from Rust, as Lua would.
 pub fn api_call<H: Host>(h: &mut H, op: &str, args: impl IntoLuaMulti) -> mlua::Result<MultiValue> {
     h.with_api(|lua| {
         let api: Function = lua.globals().get::<Table>("bone")?.get("_api")?;
@@ -173,7 +147,6 @@ pub fn api_call<H: Host>(h: &mut H, op: &str, args: impl IntoLuaMulti) -> mlua::
     })
 }
 
-/// Forget stored callbacks (outside a Lua call).
 pub fn release_callbacks<H: Host>(h: &mut H, ids: &[u64]) {
     if ids.is_empty() {
         return;
@@ -186,13 +159,11 @@ pub fn release_callbacks<H: Host>(h: &mut H, ids: &[u64]) {
     });
 }
 
-/// The plugin folder `name` in the config dir (loaded or not).
 fn plugin_dir<H: Host>(h: &H, name: &str) -> Option<PathBuf> {
     let dir = h.config_dir()?.join("plugins").join(name);
     dir.is_dir().then_some(dir)
 }
 
-/// Know about a plugin without loading it (it is switched off).
 pub fn register_plugin<H: Host>(h: &mut H, name: &str, dir: &Path, kind: Kind) {
     let plugins = &mut *h.plugin_store().plugins;
     if !plugins.iter().any(|p| p.name == name) {
@@ -208,12 +179,8 @@ pub fn register_plugin<H: Host>(h: &mut H, name: &str, dir: &Path, kind: Kind) {
     }
 }
 
-/// Run a plugin's files for this frontend as that plugin. Errors are
-/// reported and kept in its info; what it set up before failing stays (and
-/// unloads).
 pub fn load_plugin<H: Host>(h: &mut H, name: &str, dir: &Path, kind: Kind) {
     register_plugin(h, name, dir, kind);
-    // Its modules come before the rest (they may be new since startup).
     let lua_dir = dir.join("lua");
     let _ = h.with_api(|lua| {
         let package: Table = lua.globals().get("package")?;
@@ -238,7 +205,6 @@ pub fn load_plugin<H: Host>(h: &mut H, name: &str, dir: &Path, kind: Kind) {
     }
     *h.owners().owner = prev;
     let after = h.with_api(loaded_modules).unwrap_or_default();
-    // Its README is a help page while it is loaded.
     if error.is_none()
         && let Ok(text) = std::fs::read_to_string(dir.join("README.md"))
     {
@@ -273,7 +239,6 @@ pub fn load_plugin<H: Host>(h: &mut H, name: &str, dir: &Path, kind: Kind) {
     h.changed();
 }
 
-/// Load a plugin from `<config dir>/plugins/<name>/` that is not loaded.
 pub fn load_plugin_by_name<H: Host>(h: &mut H, name: &str) -> Result<(), String> {
     if plugin(h, name).is_some_and(|p| p.loaded) {
         return Err(format!("plugin {name} is already loaded"));
@@ -291,8 +256,6 @@ pub fn load_plugin_by_name<H: Host>(h: &mut H, name: &str) -> Result<(), String>
     Ok(())
 }
 
-/// Run `name`'s shutdown hooks, save its state, and remove everything it
-/// created.
 pub fn unload_plugin<H: Host>(h: &mut H, name: &str) -> Result<(), String> {
     if !plugin(h, name).is_some_and(|p| p.loaded) {
         return Err(format!("plugin {name} is not loaded"));
@@ -329,7 +292,6 @@ pub fn unload_plugin<H: Host>(h: &mut H, name: &str) -> Result<(), String> {
         Ok(())
     });
     (h.plugin_store().carry_hooks).retain(|(o, _, _)| o.as_deref() != Some(name));
-    // Callbacks it still owns belong to things that are gone.
     let gone: Vec<u64> = (h.owners().callback_owner.iter())
         .filter(|(_, o)| o.as_str() == name)
         .map(|(cb, _)| *cb)
@@ -352,8 +314,6 @@ pub fn reload_plugin<H: Host>(h: &mut H, name: &str) -> Result<(), String> {
 }
 
 fn remove_owned<H: Host>(h: &mut H, plugin: &str, what: Owned) {
-    // Each removal goes through the same path as the Lua API, after
-    // checking the thing is still the plugin's.
     let r = match what {
         Owned::Command(name, cb) => {
             if h.user_commands().get(&name).map(|c| c.callback) == Some(cb) {
@@ -374,7 +334,6 @@ fn remove_owned<H: Host>(h: &mut H, plugin: &str, what: Owned) {
         }
         Owned::Popup(id) => api_call(h, "popup_close", id).map(drop),
         Owned::Job(id) => {
-            // It ends without calling back into the unloaded plugin.
             let cbs = h.cancel_job(id);
             release_callbacks(h, &cbs);
             Ok(())
@@ -412,8 +371,6 @@ fn remove_owned<H: Host>(h: &mut H, plugin: &str, what: Owned) {
     }
 }
 
-/// Run the shutdown hooks of `owner` (`None`: every one, the user's config
-/// last) and save the `bone.plugin.state` tables they opened.
 pub fn run_shutdown<H: Host>(h: &mut H, owner: Option<&str>) {
     let mut hooks: Vec<(Option<String>, u64)> = Vec::new();
     h.plugin_store().shutdown_hooks.retain(|(o, cb)| {
@@ -424,7 +381,6 @@ pub fn run_shutdown<H: Host>(h: &mut H, owner: Option<&str>) {
         !run
     });
     if owner.is_none() {
-        // Plugins in reverse load order, then the user's config.
         let order: Vec<String> = (h.plugin_store().plugins.iter())
             .map(|p| p.name.clone())
             .collect();
@@ -441,8 +397,6 @@ pub fn run_shutdown<H: Host>(h: &mut H, owner: Option<&str>) {
     save_plugin_states(h, owner);
 }
 
-/// Save the `bone.plugin.state` tables of `owner` (every one for `None`)
-/// without shutting anything down.
 pub fn save_plugin_states<H: Host>(h: &mut H, owner: Option<&str>) {
     let owner = owner.map(str::to_owned);
     let r = h.with_api(|lua| {
@@ -457,18 +411,12 @@ pub fn save_plugin_states<H: Host>(h: &mut H, owner: Option<&str>) {
     }
 }
 
-// ---- project config ----------------------------------------------------------
-
-/// The trusted project's `.bone/`, while its config is registered (loaded,
-/// or failed to load).
 pub fn project_dir<H: Host>(h: &mut H) -> Option<PathBuf> {
     plugin(h, PROJECT)
         .filter(|p| p.kind == Kind::Project)
         .map(|p| p.dir.clone())
 }
 
-/// The nearest directory at or above the working directory with a
-/// `.bone/` config this frontend runs (that is not the config dir itself).
 pub fn project_root<H: Host>(h: &H) -> Option<PathBuf> {
     let config = h.config_dir().and_then(|d| std::fs::canonicalize(d).ok());
     let cwd = std::fs::canonicalize(h.cwd()).ok()?;
@@ -509,8 +457,6 @@ fn set_trusted<H: Host>(h: &H, root: &Path, trusted: bool) -> Result<(), String>
     write().map_err(|e| format!("cannot save trusted projects: {e}"))
 }
 
-/// `{ root, file, trusted, loaded }`, or `None` outside a project. `file` is
-/// the first config file it has for this frontend.
 pub fn project_info<H: Host>(h: &mut H) -> Option<Json> {
     let root = project_root(h)?;
     let trusted = trusted_projects(h).contains(&root.to_string_lossy().into_owned());
@@ -527,8 +473,6 @@ pub fn project_info<H: Host>(h: &mut H) -> Option<Json> {
     }))
 }
 
-/// At startup, after the user's config: load a trusted project's config, or
-/// say that there is one.
 pub fn load_project<H: Host>(h: &mut H) {
     let Some(info) = project_info(h) else {
         return;
@@ -544,8 +488,6 @@ pub fn load_project<H: Host>(h: &mut H) {
     }
 }
 
-/// Trust this directory's project config (and load it), or stop trusting it
-/// (and unload it): `bone.project.trust(on)`.
 pub fn set_project_trust<H: Host>(h: &mut H, trusted: bool) -> Result<(), String> {
     let root = project_root(h).ok_or("no .bone/ config here or in a parent directory")?;
     set_trusted(h, &root, trusted)?;

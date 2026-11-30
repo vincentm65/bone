@@ -1,16 +1,3 @@
-//! A minimal line-mode client: the smallest complete example of driving the
-//! bone API (sessions, streaming, questions from Lua) from Rust.
-//!
-//! ```sh
-//! BONE_BASE_URL=http://localhost:8081/v1 BONE_MODEL=my-model \
-//!   cargo run -p bone-server --example chat -- "list the files here"
-//! ```
-//!
-//! Runs the core in-process, configured like `bone` (~/.bone/core.lua and
-//! `BONE_*` overrides; see `bone --help`). With `BONE_CONNECT=<socket>` it instead talks to a running
-//! `bone --headless --listen`. Each argument is sent as one turn in the same
-//! session; with no arguments, prompts are read from stdin.
-
 use std::io::{BufRead, Write};
 use std::sync::Arc;
 
@@ -36,7 +23,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     client.initialize("chat-example").await?;
     let session = client
         .request::<SessionCreate>(SessionCreateParams {
-            // A socket server's own cwd is not ours.
             cwd: Some(std::env::current_dir()?.to_string_lossy().into_owned()),
             ..Default::default()
         })
@@ -89,7 +75,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let preview: String = t.output.lines().take(8).collect::<Vec<_>>().join("\n  ");
                 println!("\x1b[{color}m  {preview}\x1b[0m");
             } else if let Some(Ok(q)) = e.parse::<AskRequested>() {
-                // Questions from core Lua (e.g. the approve plugin).
                 let approval = q.question["kind"] == "approval";
                 match q.question["title"].as_str() {
                     Some(title) if approval => {

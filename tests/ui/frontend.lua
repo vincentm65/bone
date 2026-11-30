@@ -1,6 +1,3 @@
--- A ui.lua's worth of customizing, the same in every frontend: a layout
--- with a region, a panel, a window, a chat view, keymaps, and a mouse
--- handler.
 local seen = {}
 bone.ui.regions.conf_banner = { size = 1, render = function() return { "banner" } end }
 bone.ui.layout = { "conf_banner", "chat", "prompt" }

@@ -1,5 +1,3 @@
-//! Unix socket listener.
-
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -9,7 +7,6 @@ use tokio::net::{UnixListener, UnixStream};
 
 use crate::Server;
 
-/// A bound socket. Removes the socket file when dropped.
 pub struct Listener {
     listener: UnixListener,
     path: PathBuf,
@@ -17,8 +14,6 @@ pub struct Listener {
 }
 
 impl Listener {
-    /// Bind `path`, creating its directory (mode 0700) if needed. A stale
-    /// socket left by a dead server is replaced; a live one is an error.
     pub async fn bind(path: &Path) -> io::Result<Self> {
         if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
             std::fs::DirBuilder::new()
@@ -46,7 +41,6 @@ impl Listener {
             Err(e) => return Err(e),
         }
         let listener = UnixListener::bind(path)?;
-        // Full trust over the API, so only this user may connect.
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
         Ok(Listener {
             listener,
@@ -59,23 +53,17 @@ impl Listener {
         &self.path
     }
 
-    /// Remove the socket file now, while those already connected are
-    /// still served: a new launch then starts its own server, and this
-    /// one's end cannot take a successor's socket with it.
     pub fn unlink(&self) {
         if !self.removed.swap(true, std::sync::atomic::Ordering::SeqCst) {
             let _ = std::fs::remove_file(&self.path);
         }
     }
 
-    /// Accept connections forever, serving each on its own task.
     pub async fn run(&self, server: &Server) -> io::Result<()> {
         self.run_counted(server, tokio::sync::watch::channel(0).0)
             .await
     }
 
-    /// Like [`run`](Self::run), keeping `clients` at the number of
-    /// connections currently being served.
     pub async fn run_counted(
         &self,
         server: &Server,

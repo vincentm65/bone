@@ -1,20 +1,3 @@
-//! Drawing. Reads the app state and paints a frame; ratatui diffs frames so
-//! only changed cells reach the terminal.
-//!
-//! Rows come from `bone.ui.layout` (default below); a message line goes
-//! under them while there is one.
-//!
-//! ```text
-//! top             region, if defined
-//! chat            the current session ("left"/"right" columns beside it,
-//!                 then docked Lua panels: bone.ui.panel)
-//! divider         only if bone.ui.divider is defined
-//! above_prompt    region, if defined
-//! prompt          grows with its text; bone.ui.prompt draws the box
-//! statusline      only if bone.ui.statusline is defined
-//! ```
-//! Lua windows (the `/` command menu is one) are drawn on top.
-
 use std::collections::HashMap;
 
 use ratatui::Frame;
@@ -34,8 +17,6 @@ use bone_ui::prompt::prompt_rows;
 use bone_ui::prompt::{Insets, prompt_layout};
 
 pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
-    // Consume due UI timers before Lua draws, so render callbacks can rearm
-    // them. Keep future deadlines across intervening event-driven frames.
     if app
         .ui_expiry
         .is_some_and(|at| at <= std::time::Instant::now())
@@ -48,14 +29,11 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
     crate::stats::mark("pre");
     app.spinner = app.read_spinner();
     crate::stats::mark("spinner");
-    // The Normal group's background (if any) fills the screen.
     frame.render_widget(Block::default().style(app.theme.hl("Normal")), area);
-    // Screen-height sidebars reserve a column for the entire main UI.
     let layout = app.layout();
     crate::stats::mark("layout");
     let mut panels = Vec::new();
     let area = app.allocate_panels(area, true, &layout, &mut panels);
-    // Without a "message" leaf, notifications take rows at the bottom.
     let msg_rows = if layout.contains("message") {
         0
     } else {
@@ -85,7 +63,6 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
         message = rect(&plan.leaves, "message");
     }
 
-    // Docked panels go beside the chat on screen.
     let chat_area = rect(&plan.leaves, "chat");
     let chat_top = chat_area.y;
     let chat_area = app.allocate_panels(chat_area, false, &layout, &mut panels);
@@ -110,7 +87,6 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
             }
         }
     }
-    // Publish final geometry once, before painting or input can observe it.
     app.leaves = std::mem::take(&mut plan.leaves);
     app.seps = (plan.seps.iter())
         .map(|(x, area, _, path)| (Rect::new(*x, area.y, 1, area.height), path.clone()))
@@ -121,8 +97,6 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
         (PROMPT_WIN, Placed { area: prompt_area }),
     ]);
     app.chat_expiry = None;
-    // Every chat's own leaves, each once. Lua's chat queries default to the
-    // chat a leaf is drawn for.
     let mut drawn = Vec::new();
     let mut cursor = None;
     for i in 0..app.leaves.len() {
@@ -140,7 +114,6 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
         crate::stats::mark(kind);
         app.rendering = None;
     }
-    // A hidden chat keeps its data but not its rendered lines.
     for (b, c) in app.chats.iter_mut().enumerate() {
         if !drawn.contains(&("chat", b)) {
             c.redraw(None);
@@ -150,7 +123,6 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
     app.paint_panels(frame, &panels);
     crate::stats::mark("panels");
     for (name, r) in std::mem::take(&mut plan.regions) {
-        // Measurement callbacks see available space; painting sees final space.
         if let Some((_, lines)) = app.region_sized(&name, r.width, r.height, true, true) {
             frame.render_widget(Paragraph::new(lines), r);
         }
@@ -189,8 +161,6 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
     if app.focused_panel().is_some() {
         cursor = None;
     }
-    // Callbacks can hide/close panels after geometry was published. Do not
-    // leave invisible panels in the last-frame geometry or mouse hit map.
     for placement in &panels {
         if app.panel(&placement.id).is_some_and(|p| !p.hidden) {
             continue;
@@ -209,21 +179,15 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
             }
         }
     }
-    // The caret is drawn, a reversed cell like the settings fields' own,
-    // and the terminal's cursor stays hidden: showing and moving it on
-    // every key lagged typing over SSH (Windows Terminal).
     if let Some(c) = cursor
         && frame.area().contains(c)
     {
         let cell = &mut frame.buffer_mut()[(c.x, c.y)];
         cell.set_style(cell.style().add_modifier(ratatui::style::Modifier::REVERSED));
     }
-    // A finished selection is copied, unless a `select` handler returns
-    // true for its text.
     let finished = match &mut app.selection {
         Some(s) if s.done && !s.copied => {
             s.copied = true;
-            // A drag over blank cells copies nothing, not "" over the clipboard.
             Some(s.text(frame.buffer_mut(), &app.copy_rows)).filter(|t| !t.trim().is_empty())
         }
         _ => None,
@@ -243,7 +207,6 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
     crate::stats::mark("rest");
 }
 
-/// Where the layout put things, in the TUI's rects.
 #[derive(Default)]
 struct Plan {
     leaves: Vec<(String, Rect)>,
@@ -251,7 +214,6 @@ struct Plan {
     seps: Vec<(u16, Rect, String, Vec<usize>)>,
 }
 
-/// A chat's own leaf and the chat it shows: bare for the chat on screen.
 fn scoped(app: &App, name: &str) -> Option<(&'static str, BufferId)> {
     let k = BUILTIN[..4].iter().copied().find(|b| *b == kind(name))?;
     match name.split_once(':') {
@@ -268,7 +230,6 @@ fn from_cells(r: layout::Rect) -> Rect {
     Rect::new(r.x, r.y, r.width, r.height)
 }
 
-/// Lay `node` out in `area` with the shared solver, measuring with `app`.
 fn place(app: &mut App, node: &LayoutNode, area: Rect) -> Plan {
     let mut plan = layout::Plan::default();
     layout::place(
@@ -292,7 +253,6 @@ fn place(app: &mut App, node: &LayoutNode, area: Rect) -> Plan {
     }
 }
 
-/// What the layout asks while it sizes leaves.
 struct Measurer<'a>(&'a mut App);
 
 impl layout::Measure for Measurer<'_> {
@@ -337,8 +297,6 @@ fn message_rows(app: &App, area: Rect) -> u16 {
     }
 }
 
-/// Draw chat `buf` in `area`: the chat on screen scrolls with `CHAT_WIN`,
-/// others with their own view (`App::chat_views`).
 fn draw_chat(frame: &mut Frame<'_>, app: &mut App, area: Rect, buf: BufferId) {
     if area.width == 0 || area.height == 0 {
         return;
@@ -367,7 +325,6 @@ fn draw_chat(frame: &mut Frame<'_>, app: &mut App, area: Rect, buf: BufferId) {
     let max_top = total.saturating_sub(height);
     if win.follow || win.top >= max_top {
         win.top = max_top;
-        // A following-dependent natural size may change on the next frame.
         app.redraw |= !win.follow;
         win.follow = true;
     }
@@ -394,10 +351,6 @@ fn draw_chat(frame: &mut Frame<'_>, app: &mut App, area: Rect, buf: BufferId) {
     }
 }
 
-/// Draw chat `buf`'s prompt box: background, border and edge lines from
-/// `bone.ui.prompt`, then the text (wrapped, scrolled and selected here, so
-/// the cursor lands exactly). Returns where the cursor goes, for the chat
-/// on screen.
 fn draw_prompt(
     frame: &mut Frame<'_>,
     app: &mut App,
@@ -427,7 +380,6 @@ fn draw_prompt(
         true => app.windows.get_mut(&PROMPT_WIN).unwrap(),
         false => &mut draft,
     };
-    // Keep the cursor row visible.
     if crow < win.top {
         win.top = crow;
     } else if height > 0 && crow >= win.top + height {
@@ -435,7 +387,6 @@ fn draw_prompt(
     }
     let top = win.top;
 
-    // The edges get the laid-out box too.
     let border_hl = spec
         .border
         .as_ref()
@@ -502,8 +453,6 @@ fn draw_prompt(
         .is_some_and(|l| cursor_line.1 >= l.chars().count());
     let selection = text.selection();
     let selected = theme.hl("Selection");
-    // A row's gutter: the prefix on the first, the continuation (or blanks
-    // as wide) after; both padded to the same width.
     let gutter_spans = |items: Option<&[Item]>| -> Vec<Span<'static>> {
         let mut spans = match items {
             Some(i) => render_items(i, gutter, theme).spans,
@@ -532,7 +481,6 @@ fn draw_prompt(
                     gutter_spans(spec.continuation.as_deref())
                 };
                 let (text, line, start) = r;
-                // The selected chars of this row, if any.
                 let range = selection.map(|(a, b)| {
                     let n = text.chars().count();
                     let at = |p: (usize, usize)| match p.0.cmp(line) {
@@ -542,7 +490,6 @@ fn draw_prompt(
                     };
                     (at(a), at(b))
                 });
-                // Each char's style: Lua's marks, then the selection.
                 let chars: Vec<char> = text.chars().collect();
                 let mut styles = vec![ratatui::style::Style::default(); chars.len()];
                 for m in marks.ranges.iter().filter(|m| m.row == *line) {
@@ -575,7 +522,6 @@ fn draw_prompt(
                     spans.push(Span::styled(shown, styles[k]));
                     k = j;
                 }
-                // Ghost text after the cursor, at the end of its line.
                 if i == crow
                     && at_line_end
                     && let Some(ghost) = marks.ghost.as_deref().filter(|g| !g.is_empty())
@@ -600,8 +546,6 @@ fn draw_prompt(
     })
 }
 
-/// The top (or bottom) row of the prompt box: corners where the border
-/// has both sides, and between them the edge's line, or the border.
 fn draw_edge(
     frame: &mut Frame<'_>,
     theme: &crate::theme::Theme,
@@ -648,7 +592,6 @@ fn draw_edge(
     }
 }
 
-/// Chat `buf`'s statusline or divider row.
 fn draw_line(frame: &mut Frame<'_>, app: &mut App, area: Rect, buf: BufferId, kind: &str) {
     if area.height == 0 {
         return;
@@ -681,8 +624,6 @@ fn draw_message(frame: &mut Frame<'_>, app: &App, area: Rect) {
     }
 }
 
-/// Lua windows, bottom first, where the shared placement put them. Lua
-/// draws every cell inside; Rust clears behind them.
 fn draw_popups(frame: &mut Frame<'_>, app: &mut App, anchors: &bone_ui::popup::Anchors) {
     for (_, r, lines) in bone_ui::lua::layout_popups(app, anchors) {
         let rect = from_cells(r);
@@ -743,7 +684,6 @@ mod tests {
             .with_api(|lua| lua.load("return chat_ticks, panel_ticks").eval())
             .unwrap();
         assert_eq!(ticks, (1, 3));
-        // Multiple callers retain the earliest deadline, including an immediate one.
         app.with_api(|lua| {
             lua.load("bone.ui.refresh_in(-1); bone.ui.refresh_in(20000)")
                 .exec()
@@ -763,7 +703,6 @@ mod tests {
         t.line_end();
         assert_eq!(prompt_rows(&t, 4).1, (1, 2));
         t.set_text("abcd");
-        // Cursor after a full row moves to a fresh row.
         assert_eq!(prompt_rows(&t, 4), (vec!["abcd".into(), "".into()], (1, 0)));
     }
 }

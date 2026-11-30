@@ -1,10 +1,3 @@
-//! The GUI's keyboard. Keys reach the node with the keyboard focus first
-//! (its `on_key`, tab between nodes), then the shared key engine
-//! (`bone_ui::lua::input`: windows', panels' and Lua's keys, keymaps and
-//! sequences) when it has something to do with them; typing and editing
-//! are left for the text field with the keyboard (the prompt's, or a text
-//! input's). The pointer is the nodes' (`nodeview`).
-
 use bone_proto::methods::{QueueMode, SessionRef, TurnCancel};
 use bone_ui::editor::TextBuffer;
 use bone_ui::keymap::{Action, Builtin, Context};
@@ -15,7 +8,6 @@ use crate::Gui;
 use crate::backend::input::{self as ev, Event, bone_key};
 use crate::nodeview::{Fx, MouseTaken};
 
-/// Actions the text field does itself while the prompt has the keyboard.
 const NATIVE: [Builtin; 14] = [
     Builtin::Left,
     Builtin::Right,
@@ -39,39 +31,26 @@ enum Route {
     Native,
 }
 
-/// Where ctrl+c or ctrl+x went.
 enum Clip {
-    /// Used: a panel's key, or text copied.
     Done,
-    /// The text field's, to copy or cut its selection.
     Field,
-    /// A key like any other.
     Key,
 }
 
-/// A key that also arrives as text (a character, with shift at most).
 fn typed(k: Key) -> bool {
     matches!(k.code, KeyCode::Char(_)) && (k.mods - KeyModifiers::SHIFT).is_empty()
 }
 
 impl Gui {
-    /// Where key `k` goes: the engine, nowhere more (Lua already took an
-    /// editing action), or the text box.
     fn route(&mut self, k: Key) -> Route {
-        // A modal's native editor uses editing bindings even if the shared
-        // engine still sees the terminal's context underneath it.
         let trapped = self.view.trap.is_some();
         let ctx = self.context();
-        // Shared popup handlers own navigation, even when their node card
-        // also traps focus. Only node-only modals use prompt bindings.
         let ctx = if trapped && ctx != Context::Popup {
             Context::Main
         } else {
             ctx
         };
         let native = ctx != Context::Popup && (trapped || self.focused_panel().is_none());
-        // A text input of the view has the keyboard: editing keys are its
-        // own, not the prompt's.
         if self.view.input_focus.is_some()
             && native
             && matches!(
@@ -87,8 +66,6 @@ impl Gui {
                 if input::native_key(self, k) || input::lua_action(self, b) {
                     Route::Done
                 } else if matches!(b, Builtin::Up | Builtin::Down) {
-                    // The line above or below, else the history, as the
-                    // TUI does: the text box never sees them.
                     self.vertical(b == Builtin::Up);
                     Route::Done
                 } else {
@@ -96,23 +73,13 @@ impl Gui {
                 }
             }
             _ if self.engine_wants(k) => Route::Engine,
-            // A key that types arrives again as text, and is seen there.
             _ if native && !typed(k) && input::native_key(self, k) => Route::Done,
             _ => Route::Native,
         }
     }
 
-    /// A key for the node with the keyboard focus: its `on_key`, then tab
-    /// and the arrows move the focus, enter and space click it, esc gives
-    /// the keyboard back to the prompt. Typing goes back to the prompt too,
-    /// except in a modal, which keeps every key it does not pass on.
-    /// Whether the key was used.
     fn node_key(&mut self, k: Key) -> bool {
-        // A text input with the keyboard edits with it; its `on_key` sees
-        // the other keys first (a search field over a list it moves in).
         if let Some(input) = self.view.input_focus.clone() {
-            // Ctrl+C interrupts the chat, even when a desktop text input has
-            // the keyboard; do not let its key callback consume the shortcut.
             if k == Key::ctrl_c() || k.text().is_some() {
                 return false;
             }
@@ -124,8 +91,6 @@ impl Gui {
             return taken;
         }
         let trapped = self.view.trap.is_some();
-        // Node-only modals sit above the shared windows and panels without
-        // changing their focus. Their guard and keys still take precedence.
         if !trapped && (self.context() == Context::Popup || self.focused_panel().is_some()) {
             return false;
         }
@@ -136,9 +101,6 @@ impl Gui {
             }
             vs.guard_until = None;
         }
-        // A focused window handles keys in its own `on_key`. The node card
-        // traps the pointer (`block_input`); focus movement here would eat
-        // typing, arrows and esc before that handler sees them.
         if trapped && self.context() == Context::Popup {
             if let Some(node) = self.view.focused_node().cloned()
                 && let Some(cb) = node.on_key
@@ -149,8 +111,6 @@ impl Gui {
             }
             return false;
         }
-        // Use the prompt's editing bindings, not the panel underneath:
-        // terminal contexts need not bind left, delete, enter, etc.
         let ctx = if trapped {
             Context::Main
         } else {
@@ -161,15 +121,12 @@ impl Gui {
             Some(Action::Builtin(b)) if NATIVE.contains(&b) || b == Builtin::Submit
                 || (trapped && b == Builtin::PasteClipboard)
         );
-        // Plain typing and navigation stay in the modal even if unbound.
-        // Modified shortcuts and function keys may still reach the window.
         let modal_key = trapped
             && !matches!(k.code, KeyCode::F(_) | KeyCode::Unknown)
             && !k
                 .mods
                 .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER);
         let Some(node) = self.view.focused_node().cloned() else {
-            // Even an empty modal must not send input to what's underneath.
             return trapped && (modal_key || editing);
         };
         let name = bone_ui::keys::format(&k);
@@ -195,18 +152,13 @@ impl Gui {
                 self.view.focused = None;
                 return false;
             }
-            // Editing keys would edit a prompt that does not have the
-            // keyboard; the rest (ctrl+c, ctrl+o, ...) are the window's.
             _ => return modal_key || editing,
         }
         self.view.invalidate();
         true
     }
 
-    /// Whether the key engine should take `k` rather than the text box.
     fn engine_wants(&mut self, k: Key) -> bool {
-        // The shared key engine owns ctrl+c (when it copies nothing) so the
-        // configured interrupt action can stop the current chat.
         if k == Key::ctrl_c() {
             return true;
         }
@@ -225,8 +177,6 @@ impl Gui {
         }
     }
 
-    /// Take the frame's key events the engine wants; leave the rest
-    /// (typing, editing) in `fx.typed` for the text field with the keyboard.
     pub(crate) fn route_keys(&mut self, fx: &mut Fx) {
         input::expire_key_sequence(self);
         if let Some(at) = input::key_sequence_deadline(self) {
@@ -244,9 +194,6 @@ impl Gui {
                     ..
                 } => {
                     let k = bone_key(*key, *mods);
-                    // ctrl+c and ctrl+x: a panel with the keyboard hears them
-                    // first; then they copy or cut a selection; else they are
-                    // keys (ctrl+c stops the turn).
                     if mods.command()
                         && !mods.alt
                         && !mods.shift
@@ -261,8 +208,6 @@ impl Gui {
                             Clip::Key => {}
                         }
                     }
-                    // Plain characters arrive as text too; while a node has
-                    // the keyboard, its text is all it gets.
                     if k.text().is_some() {
                         alt_text = None;
                         if self.view.focused_node().is_none() {
@@ -283,10 +228,6 @@ impl Gui {
                             Route::Native => false,
                         }
                     };
-                    // The window also sends Text for Alt+letter. Once its key
-                    // was handled, that text is not another key (notably
-                    // Alt+W must not resolve Alt+W W). Leave AltGr and
-                    // composed/nonmatching text alone.
                     if taken
                         && mods.alt
                         && !mods.ctrl
@@ -299,11 +240,7 @@ impl Gui {
                         keep.push(e);
                     }
                 }
-                // A modal without a text field has nowhere to paste. Do not
-                // fire the global paste hook of a terminal underneath it.
                 Event::Paste(_) if self.view.trap.is_some() && self.view.input_focus.is_none() => {}
-                // To the prompt, or to Lua's paste event (a focused
-                // panel's, such as a terminal's).
                 Event::Paste(t)
                     if self.view.input_focus.is_none()
                         && (self.prompt_has_keys() || self.focused_panel().is_some()) =>
@@ -329,16 +266,12 @@ impl Gui {
                             continue;
                         }
                     }
-                    // Typing goes to a text input that has the keyboard, even
-                    // inside a window or panel that has the keys.
                     if self.view.input_focus.is_none() && keys.iter().any(|k| self.engine_wants(*k))
                     {
                         for k in keys {
                             input::handle_key(self, k);
                         }
                     } else if self.view.input_focus.is_none() && self.view.trap.is_none() {
-                        // Typed into the prompt: the key event and raw
-                        // interceptors see each character first.
                         let rest: String = (t.chars().zip(keys))
                             .filter(|(_, k)| !input::native_key(self, *k))
                             .map(|(c, _)| c)
@@ -357,9 +290,6 @@ impl Gui {
         fx.typed = keep;
     }
 
-    /// ctrl+c (or ctrl+x with `cut`), key `k`: a focused panel's key, the
-    /// text field's to copy its selection, a text node's selection copied,
-    /// or else a key.
     fn clipboard_key(&mut self, fx: &mut Fx, cut: bool, k: Key) -> Clip {
         if self.view.trap.is_none()
             && self.view.input_focus.is_none()
@@ -389,9 +319,6 @@ impl Gui {
         Clip::Key
     }
 
-    /// Lua's `mouse` handlers see every press, drag and release first; one
-    /// that returns true takes the rest of the gesture from the nodes. This
-    /// is the frame's input before the nodes read it.
     pub(crate) fn route_pointer(&mut self, events: &mut Vec<Event>) {
         if self.view.mouse_held.is_none() {
             self.view.mouse_taken = MouseTaken::No;
@@ -410,8 +337,6 @@ impl Gui {
                     }
                     self.view.mouse_seen = Some(*pos);
                 }
-                // The nodes end a press they saw where they last saw the
-                // pointer.
                 Event::PointerButton {
                     pos,
                     button,
@@ -452,9 +377,6 @@ impl Gui {
         }
     }
 
-    /// A pointer press, drag or release at `pos` for Lua's `mouse` event, in
-    /// character cells as the TUI has it (and `px`, `py` in pixels). A drag
-    /// is sent when it reaches another cell. Whether a handler took it.
     fn pointer_event(&mut self, action: &str, button: &'static str, pos: crate::backend::Pos) -> bool {
         let (Some((cw, ch)), Some(area)) = (self.view.cell, self.view.area) else {
             return false;
@@ -476,7 +398,6 @@ impl Gui {
         m.handled
     }
 
-    /// ctrl+c with nothing else to do: stop the turn on screen.
     pub(crate) fn interrupt(&mut self) {
         if !self.running() {
             return;
@@ -491,9 +412,6 @@ impl Gui {
         });
     }
 
-    /// `prompt/changed`, when the prompt is not what was last reported.
-    /// The text and cursor are compared first, so an idle frame builds no
-    /// JSON and copies nothing.
     pub(crate) fn prompt_changed(&mut self) {
         let anchor = self.prompt.anchor;
         let cursor = self.prompt.cursor;
@@ -509,7 +427,6 @@ impl Gui {
         }
         let (cursor_json, selection) = self.cursor_json();
         self.lua.last_prompt = Some((self.draft.clone(), self.images.clone(), anchor, cursor));
-        // The view may show the prompt's text (the / menu).
         self.view.invalidate();
         let data = serde_json::json!({
             "text": self.draft,
@@ -520,7 +437,6 @@ impl Gui {
         self.fire_event("prompt/changed", data);
     }
 
-    /// Call `bone.ui[name]()`, a Lua part of the UI.
     fn call_ui(&mut self, name: &str) {
         let r = self.with_api(|lua| {
             let ui: mlua::Table = lua.globals().get::<mlua::Table>("bone")?.get("ui")?;
@@ -536,7 +452,6 @@ impl Gui {
         }
     }
 
-    /// A key no keymap took goes to the prompt while it has the keyboard.
     pub(crate) fn type_key(&mut self, ctx: &Context, key: Key) {
         let Some(c) = key.text() else { return };
         if matches!(ctx, Context::Main | Context::Named(_)) && self.focused_panel().is_none() {
@@ -544,8 +459,6 @@ impl Gui {
         }
     }
 
-    /// What a built-in action does in the GUI. Editing the prompt is the
-    /// text field's (see `NATIVE`); the chat follows the end.
     pub(crate) fn builtin_action(&mut self, b: Builtin) {
         use Builtin::*;
         match b {
@@ -579,8 +492,6 @@ impl Gui {
             NewSession => self.new_chat(false),
             NewIncognito => self.new_chat(true),
             Sessions => self.call_ui("sessions"),
-            // Through the nodes the keyboard reaches, with the prompt
-            // among them; without any, through the panels.
             FocusNext | FocusPrev if !self.view.focusables.is_empty() => {
                 self.view.move_focus(b == FocusNext);
                 self.view.invalidate();
@@ -590,8 +501,6 @@ impl Gui {
             FocusPrompt => {
                 let _ = bone_ui::lua::panels::focus_panel(self, None);
             }
-            // The text box has the arrows; these scroll the chat, as in
-            // the TUI (pageup, shift+up, ctrl+home; the wheel is the nodes').
             ScrollUp | ScrollDown | PageUp | PageDown | ScrollTop | ScrollBottom => {
                 self.scroll_view_chat(b);
             }
@@ -599,8 +508,6 @@ impl Gui {
         }
     }
 
-    /// An editing action run by Lua or a key sequence (the text box does
-    /// the ones typed straight at it).
     fn edit_prompt(&mut self, f: impl FnOnce(&mut TextBuffer)) {
         let mut t = self.buffer();
         f(&mut t);

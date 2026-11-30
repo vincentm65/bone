@@ -1,10 +1,8 @@
--- bone.o: dynamic options (shared ops in bone-ui).
 local seen = {}
 bone.o.define("conf_mode", "a", {
   desc = "a test option",
   choices = { "a", "b" },
   on_change = function(new, old)
-    -- A callback re-enters the API from inside an op.
     seen[#seen + 1] = old .. ">" .. new .. ":" .. bone.o.conf_mode
   end,
 })

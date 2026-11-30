@@ -1,8 +1,3 @@
-//! The canvas node: Lua draws on a box. Its `draw` function returns a list
-//! of shapes (`bone.gui.draw.rect{…}`, `circle`, `line`, `polyline`, `text`,
-//! `image`); this reads them and paints them in the box, so a custom effect,
-//! a chart or a pattern is Lua with no engine change.
-
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -14,18 +9,15 @@ use crate::backend::{Pos, Rect, Shape, pos, vec2};
 use crate::node::{self, Corners, ImageSource, Rgba};
 use crate::nodeview::Fx;
 
-/// Shapes past this many in one draw are dropped.
 const MAX_OPS: usize = 20_000;
 
 pub(crate) enum Op {
-    /// Rects, circles and lines, in the box's own coordinates.
     Shape(Shape),
     Text {
         at: Pos,
         text: String,
         size: f32,
         color: Rgba,
-        /// Where `at` is on the text, 0 to 1 across and down.
         align: (f32, f32),
         mono: bool,
     },
@@ -36,7 +28,6 @@ pub(crate) enum Op {
     },
 }
 
-/// `shape` moved by `by`.
 fn moved(shape: &Shape, by: crate::backend::Vec2) -> Shape {
     let mut s = shape.clone();
     match &mut s {
@@ -56,7 +47,6 @@ fn moved(shape: &Shape, by: crate::backend::Vec2) -> Shape {
     s
 }
 
-/// A canvas's last draw, kept until it is due again.
 pub(crate) struct Drawn {
     size: (f32, f32),
     at: Instant,
@@ -66,21 +56,17 @@ pub(crate) struct Drawn {
 #[derive(Default)]
 pub(crate) struct Canvases {
     drawn: HashMap<String, Drawn>,
-    /// The canvases whose draw failed, so an error is said once.
     failed: std::collections::HashSet<String>,
     started: Option<Instant>,
 }
 
 impl Canvases {
-    /// Forget what was drawn: Lua built the tree again.
     pub fn clear(&mut self) {
         self.drawn.clear();
     }
 }
 
 impl Gui {
-    /// Paint canvas `key` (draw function `draw`, redrawn `fps` times a
-    /// second, or once) in `rect`; true while it wants another frame.
     pub(crate) fn canvas_ui(
         &mut self,
         fx: &mut Fx,
@@ -93,9 +79,6 @@ impl Gui {
         let size = (rect.width(), rect.height());
         let now = Instant::now();
         let started = *self.view.bound.canvases.started.get_or_insert(now);
-        // A frame up to half a period early is on time: frames come with
-        // the display, a little either side of 1/fps, and a strict test
-        // draws every other one (or every two, then three).
         let due = match self.view.bound.canvases.drawn.get(key) {
             None => true,
             Some(d) => {
@@ -166,7 +149,6 @@ impl Gui {
         fps > 0.0
     }
 
-    /// Call the draw function and read what it returned.
     fn run_draw(&mut self, key: &str, draw: u64, size: (f32, f32), time: f64) -> Vec<Op> {
         let Some(table) = self.view.sink_table() else {
             return Vec::new();
@@ -199,7 +181,6 @@ impl Gui {
     fn read_ops(&self, v: &Value) -> Vec<Op> {
         let list: Vec<&Value> = match v {
             Value::Array(a) => a.iter().collect(),
-            // A table with holes comes back as an object keyed "1", "2"…
             Value::Object(o) => {
                 let mut keys: Vec<(i64, &Value)> = o
                     .iter()
@@ -241,7 +222,6 @@ impl Gui {
                 };
                 let fill = color("fill", true);
                 let line = stroke("stroke");
-                // One rect for its fill and stroke: a fill, its outline over it.
                 match (fill, line) {
                     (Some(fill), None) => Op::Shape(Shape::Rect {
                         rect,
@@ -330,7 +310,6 @@ impl Gui {
     }
 }
 
-/// The outline of `r` with corners of radius `radius`, clockwise.
 fn rounded(r: Rect, radius: f32) -> Vec<Pos> {
     use std::f32::consts::{FRAC_PI_2, PI};
     let rad = radius.min(r.width() / 2.0).min(r.height() / 2.0).max(0.0);

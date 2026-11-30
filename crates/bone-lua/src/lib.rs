@@ -1,14 +1,3 @@
-//! Shared Lua setup for both Lua states (core and TUI).
-//!
-//! - The `runtime/` directory is embedded in the binary. A file with the same
-//!   relative path under `<config dir>/runtime/` replaces the embedded one, so
-//!   any default can be swapped out.
-//! - `require("x.y")` searches `<config dir>/lua/x/y.lua` (and `x/y/init.lua`),
-//!   then the runtime's `lua/` directory.
-//! - The global `bone` table starts with `bone.side`, `bone.version`,
-//!   `bone.config_dir`, `bone.json`, `bone.util` and `bone.inspect`; each side
-//!   adds its own API on top.
-
 pub mod sys;
 pub mod wait;
 
@@ -16,13 +5,8 @@ use std::path::{Path, PathBuf};
 
 use mlua::{ExternalResult, Function, Lua, LuaSerdeExt, MultiValue, Table, Value};
 
-// `RUNTIME`: every file in the repository's `runtime/` directory, by
-// relative path (written by build.rs).
 include!(concat!(env!("OUT_DIR"), "/runtime_files.rs"));
 
-/// The customization guides and the references they point to, embedded.
-/// Exposed to both sides as `bone.docs`, and written to `<config dir>/docs/`
-/// at startup by [`write_docs`].
 macro_rules! docs_files {
     ($($path:literal),* $(,)?) => {
         &[$(($path, include_str!(concat!("../../../docs/", $path)))),*]
@@ -59,14 +43,8 @@ impl Side {
     }
 }
 
-/// Compatibility version of the Lua extension contract.
-///
-/// This changes only when an existing API meaning or call shape is broken;
-/// additive capabilities do not require a new version.
 pub const API_VERSION: u32 = 1;
 
-/// The git commit this was built from (`-dirty` with local changes), and the
-/// checkout it was built in; empty when unknown.
 pub const GIT_COMMIT: &str = env!("BONE_GIT_COMMIT");
 pub const SOURCE_DIR: &str = env!("BONE_SOURCE_DIR");
 
@@ -132,7 +110,6 @@ static TUI_CAPABILITIES: &[&str] = &[
     "plugins.lifecycle",
     "tui.project",
     "tui.session",
-    // The API shared with the GUI, by the same names there.
     "ui.options",
     "ui.events",
     "ui.commands",
@@ -159,8 +136,6 @@ static TUI_CAPABILITIES: &[&str] = &[
     "ui.project",
 ];
 
-/// The GUI's: the shared UI API (`ui.*`), growing as more of it moves into
-/// `bone-ui`.
 static GUI_CAPABILITIES: &[&str] = &[
     "lua",
     "json",
@@ -199,7 +174,6 @@ static GUI_CAPABILITIES: &[&str] = &[
     "gui.window_nodes",
 ];
 
-/// Capabilities implemented by a Lua state on this side of bone.
 pub fn capabilities(side: Side) -> &'static [&'static str] {
     match side {
         Side::Core => CORE_CAPABILITIES,
@@ -216,7 +190,6 @@ fn capability_table(lua: &Lua, side: Side) -> mlua::Result<Table> {
     Ok(table)
 }
 
-/// `$BONE_CONFIG_DIR`, else `~/.bone` (`%USERPROFILE%\.bone` on Windows).
 pub fn config_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("BONE_CONFIG_DIR").filter(|d| !d.is_empty()) {
         return PathBuf::from(dir);
@@ -224,12 +197,6 @@ pub fn config_dir() -> PathBuf {
     sys::home_dir().unwrap_or_else(|| ".".into()).join(".bone")
 }
 
-/// Plugin directories: `<config dir>/plugins/<name>/`, in name order.
-/// Names starting with `.` or `_` are skipped (rename to disable).
-///
-/// A plugin may contain `core.lua` (run in the core after the defaults and
-/// before your `core.lua`), `tui.lua` (same, in the TUI), `lua/` (modules for
-/// `require`) and `colors/` (colorschemes).
 pub fn plugins(config_dir: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(config_dir.join("plugins")) else {
         return Vec::new();
@@ -248,10 +215,6 @@ pub fn plugins(config_dir: &Path) -> Vec<PathBuf> {
     dirs
 }
 
-/// Run `file` of each plugin in `<config dir>/plugins/`, in name order,
-/// leaving out the plugins `skip` names. While one runs,
-/// `bone.plugin.current()` describes it. A plugin that fails does not stop
-/// the rest: each failure is returned with the plugin's name, in load order.
 pub fn run_user_plugins_each(
     lua: &Lua,
     config_dir: &Path,
@@ -274,7 +237,6 @@ pub fn run_user_plugins_each(
     Ok(failed)
 }
 
-/// A plugin's name: its folder's name.
 pub fn plugin_name(dir: &Path) -> String {
     dir.file_name()
         .unwrap_or_default()
@@ -282,7 +244,6 @@ pub fn plugin_name(dir: &Path) -> String {
         .into_owned()
 }
 
-/// Set `bone._loading` to `{ name, dir }` of the plugin being loaded.
 pub fn set_loading(lua: &Lua, plugin: Option<&Path>) -> mlua::Result<()> {
     let bone: Table = lua.globals().get("bone")?;
     match plugin {
@@ -297,7 +258,6 @@ pub fn set_loading(lua: &Lua, plugin: Option<&Path>) -> mlua::Result<()> {
     }
 }
 
-/// A state name: letters, digits, `_`, `-` and `.`, not starting with `.`.
 fn valid_state_name(name: &str) -> bool {
     !name.is_empty()
         && !name.starts_with('.')
@@ -306,7 +266,6 @@ fn valid_state_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
 }
 
-/// Where `bone.state` keeps `name` on this side.
 pub fn state_path(config_dir: &Path, side: Side, name: &str) -> PathBuf {
     config_dir
         .join("state")
@@ -314,8 +273,6 @@ pub fn state_path(config_dir: &Path, side: Side, name: &str) -> PathBuf {
         .join(format!("{name}.json"))
 }
 
-/// `bone.state.load(name)` and `bone.state.save(name, value)`: JSON files
-/// in `<config dir>/state/<side>/`, or memory without a config dir.
 fn install_state(
     lua: &Lua,
     bone: &Table,
@@ -370,7 +327,6 @@ fn install_state(
             let path = state_path(d, side, &name);
             let write = || -> std::io::Result<()> {
                 std::fs::create_dir_all(path.parent().expect("state dir"))?;
-                // Write then rename, so a crash never leaves half a file.
                 let tmp = path.with_extension("json.tmp");
                 std::fs::write(&tmp, text)?;
                 std::fs::rename(&tmp, &path)
@@ -381,15 +337,10 @@ fn install_state(
     bone.set("state", state)
 }
 
-/// A fresh state with the shared `bone` table and module search set up.
-/// `config_dir` is `None` for states that must not read user files (tests).
 pub fn new_state(side: Side, config_dir: Option<&Path>) -> mlua::Result<Lua> {
     let lua = Lua::new();
     #[cfg(target_os = "android")]
     lua.load("jit.off()").exec()?;
-    // os.getenv reads the process environment, as Rust sees it. The C
-    // runtime's getenv on Windows keeps its own copy from startup, so it
-    // would not see what bone sets later (HOME, from USERPROFILE).
     let os: Table = lua.globals().get("os")?;
     os.set(
         "getenv",
@@ -416,7 +367,6 @@ pub fn new_state(side: Side, config_dir: Option<&Path>) -> mlua::Result<Lua> {
             let info = lua.create_table()?;
             info.set("version", API_VERSION)?;
             info.set("side", side.name())?;
-            // "linux", "macos", "windows"…: catalog packages name the ones they run on.
             info.set("os", std::env::consts::OS)?;
             info.set("capabilities", capability_table(lua, side)?)?;
             Ok(info)
@@ -427,10 +377,6 @@ pub fn new_state(side: Side, config_dir: Option<&Path>) -> mlua::Result<Lua> {
     }
     lua.globals().set("bone", &bone)?;
     install_state(&lua, &bone, side, config_dir)?;
-    // bone.fs.list(dir): { { name, type = "file" | "dir", size,
-    // modified } }, sorted; nil and an error if it cannot be read. `size` is
-    // in bytes and `modified` is Unix seconds; either may be absent when the
-    // filesystem cannot provide that metadata.
     let fs = lua.create_table()?;
     fs.set(
         "list",
@@ -484,9 +430,6 @@ pub fn new_state(side: Side, config_dir: Option<&Path>) -> mlua::Result<Lua> {
             mlua::IntoLuaMulti::into_lua_multi(out, lua)
         })?,
     )?;
-    // bone.fs.mkdir(dir): make it and its parents. bone.fs.write(path, text):
-    // replace a file whole (a temporary renamed over it), making its folder.
-    // Both return true, or nil and an error.
     fs.set(
         "mkdir",
         lua.create_function(|lua, dir: String| {
@@ -494,7 +437,6 @@ pub fn new_state(side: Side, config_dir: Option<&Path>) -> mlua::Result<Lua> {
             fs_result(lua, r.map_err(|e| format!("{dir}: {e}")))
         })?,
     )?;
-    // Remove a directory and its contents without following symlinks.
     fs.set(
         "remove_tree",
         lua.create_function(|lua, dir: String| {
@@ -519,7 +461,6 @@ pub fn new_state(side: Side, config_dir: Option<&Path>) -> mlua::Result<Lua> {
         })?,
     )?;
     bone.set("fs", fs)?;
-    // bone.sha256(text): the hex SHA-256 of a string (e.g. to check a file).
     bone.set(
         "sha256",
         lua.create_function(|_, text: mlua::String| {
@@ -530,10 +471,6 @@ pub fn new_state(side: Side, config_dir: Option<&Path>) -> mlua::Result<Lua> {
                 .collect::<String>())
         })?,
     )?;
-    // bone.ui_libraries(): the UI library each app uses, and the user's own:
-    // { tui = name, gui = name, mine = { { name, tui = bool, gui = bool } },
-    // dir }. `standard` and `bare` are the built-in ones; `tui`/`gui` in
-    // `mine` say whether that library has files for the app.
     if let Some(dir) = config_dir.map(Path::to_owned) {
         bone.set(
             "ui_libraries",
@@ -558,9 +495,6 @@ pub fn new_state(side: Side, config_dir: Option<&Path>) -> mlua::Result<Lua> {
             })?,
         )?;
     }
-    // bone.docs: the customization guides. list() -> { { name, desc } } (the
-    // description is the guide's first line); read(name) -> text, or nil and
-    // an error.
     let docs = lua.create_table()?;
     docs.set(
         "list",
@@ -614,7 +548,6 @@ pub fn new_state(side: Side, config_dir: Option<&Path>) -> mlua::Result<Lua> {
             to_lua(lua, &serde_json::from_str(&s).into_lua_err()?)
         })?,
     )?;
-    // JSON `null` where a Lua `nil` would drop the key.
     json.set("null", lua.null())?;
     bone.set("json", json)?;
 
@@ -625,9 +558,6 @@ pub fn new_state(side: Side, config_dir: Option<&Path>) -> mlua::Result<Lua> {
     Ok(lua)
 }
 
-/// JSON → Lua. `null` becomes `nil`; empty objects become empty tables, and
-/// arrays carry mlua's array metatable, so that an empty one is still `[]`
-/// when it goes back (`from_lua`, `bone.json.encode`).
 pub fn to_lua(lua: &Lua, v: &serde_json::Value) -> mlua::Result<Value> {
     Ok(match v {
         serde_json::Value::Null => Value::Nil,
@@ -655,14 +585,10 @@ pub fn to_lua(lua: &Lua, v: &serde_json::Value) -> mlua::Result<Value> {
     })
 }
 
-/// Lua → JSON. Tables with keys 1..n are arrays; an empty table is `{}`,
-/// unless it came from a JSON array (and was not rebuilt on the way).
 pub fn from_lua(v: &Value) -> mlua::Result<serde_json::Value> {
     walk(v, 0)
 }
 
-/// [`from_lua`] at nesting `depth`; past JSON's usual 128 levels the table
-/// is taken to contain itself (`t.self = t`) rather than overflow the stack.
 fn walk(v: &Value, depth: u32) -> mlua::Result<serde_json::Value> {
     if depth > 128 {
         return Err(mlua::Error::runtime("table nests too deeply (does it contain itself?)"));
@@ -682,7 +608,6 @@ fn walk(v: &Value, depth: u32) -> mlua::Result<serde_json::Value> {
         Value::Table(t) => {
             let len = t.raw_len();
             let count = t.clone().pairs::<Value, Value>().count();
-            // Only mlua can tell its mark: it writes such a table as a list.
             let marked = || matches!(serde_json::to_value(t), Ok(serde_json::Value::Array(_)));
             if len == count && (len > 0 || marked()) {
                 let mut a = Vec::with_capacity(len);
@@ -719,34 +644,22 @@ fn walk(v: &Value, depth: u32) -> mlua::Result<serde_json::Value> {
     })
 }
 
-/// The source of a built-in runtime file and its chunk name. Built-in files
-/// always come from the binary: the config dir cannot replace them (a
-/// library, see [`frontend_runtime_source`], is the place for changes).
 fn runtime_source(rel: &str) -> Option<(String, String)> {
     builtin_source(rel).map(|src| (src.to_owned(), format!("runtime/{rel}")))
 }
 
-/// The TUI library chosen with `/tui`, kept in `<config dir>/library`:
-/// `None` for the standard one, else `bare` (no standard UI) or the name of
-/// a copy under `<config dir>/libraries/`.
 pub fn tui_library(config_dir: &Path) -> Option<String> {
     let name = std::fs::read_to_string(config_dir.join("library")).ok()?;
     let name = name.trim();
     (!name.is_empty() && name != "standard").then(|| name.to_owned())
 }
 
-/// The GUI's own library, chosen with `/gui use` and kept in
-/// `<config dir>/gui-library`: `None` when none was chosen (the GUI then
-/// follows `/tui`, see [`library`]), else `standard`, `bare`, or a copy
-/// under `libraries/`.
 pub fn gui_library(config_dir: &Path) -> Option<String> {
     let name = std::fs::read_to_string(config_dir.join("gui-library")).ok()?;
     let name = name.trim();
     (!name.is_empty()).then(|| name.to_owned())
 }
 
-/// Choose the GUI's library: `standard`, `bare` or a copy under
-/// `libraries/` that has GUI files.
 pub fn set_gui_library(config_dir: &Path, name: &str) -> Result<(), String> {
     let known = ["standard", "bare"].contains(&name)
         || config_dir.join("libraries").join(name).join("gui").is_dir();
@@ -757,11 +670,6 @@ pub fn set_gui_library(config_dir: &Path, name: &str) -> Result<(), String> {
     std::fs::write(&path, format!("{name}\n")).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// The library frontend `side` draws with (`None`: the standard one). The
-/// TUI's is the one chosen with `/tui`. The GUI's is the one chosen with
-/// `/gui use`; without one it takes the TUI's if that is `bare` or has
-/// files for the GUI (a `gui/` directory), and is standard otherwise, so a
-/// library made for the terminal leaves the GUI its own.
 pub fn library(config_dir: &Path, side: Side) -> Option<String> {
     if side == Side::Gui
         && let Some(name) = gui_library(config_dir)
@@ -785,14 +693,10 @@ pub fn library(config_dir: &Path, side: Side) -> Option<String> {
     }
 }
 
-/// The TUI's runtime file `rel`: the chosen library's copy first; a file the
-/// library lacks is the built-in one.
 pub fn tui_runtime_source(config_dir: Option<&Path>, rel: &str) -> Option<(String, String)> {
     frontend_runtime_source(config_dir, Side::Tui, rel)
 }
 
-/// Frontend `side`'s runtime file `rel`: its library's copy (see
-/// [`library`]) first, else the built-in one.
 pub fn frontend_runtime_source(
     config_dir: Option<&Path>,
     side: Side,
@@ -809,7 +713,6 @@ pub fn frontend_runtime_source(
     runtime_source(rel)
 }
 
-/// The libraries under `<config dir>/libraries/`, by name.
 pub fn tui_libraries(config_dir: &Path) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(config_dir.join("libraries"))
         .into_iter()
@@ -817,17 +720,12 @@ pub fn tui_libraries(config_dir: &Path) -> Vec<String> {
         .flatten()
         .filter(|e| e.path().is_dir())
         .filter_map(|e| e.file_name().into_string().ok())
-        // `standard` and `bare` are always the built-in ones: a folder of
-        // that name is never one of yours.
         .filter(|n| !n.starts_with('.') && n != "standard" && n != "bare")
         .collect();
     names.sort();
     names
 }
 
-/// The entry file `app` (`"tui"` or `"gui"`) of a new library: it runs the
-/// built-in UI it starts from (`base`: `""` for standard, `"bare"`), always
-/// the version of bone in use, and the library's changes go below it.
 pub fn library_entry(app: &str, base: &str) -> String {
     let file = if base == "bare" { "bare" } else { "defaults" };
     format!(
@@ -838,11 +736,6 @@ pub fn library_entry(app: &str, base: &str) -> String {
     )
 }
 
-/// Make a new library, `<config dir>/libraries/<name>/`, for frontend
-/// `side`, that starts from the standard UI (`base` `""`) or the bare one
-/// (`"bare"`). It holds only that frontend's entry file (see
-/// [`library_entry`]), never copies of built-in files, so it keeps getting
-/// bone's updates. An existing library is never touched.
 pub fn create_tui_library(
     config_dir: &Path,
     name: &str,
@@ -865,7 +758,6 @@ pub fn create_tui_library(
     if dest.exists() {
         return Err(format!("{} already exists", dest.display()));
     }
-    // Made in a hidden folder first, so a half-made one is never listed.
     let tmp = root.join(format!(".{name}.tmp"));
     let make = || -> std::io::Result<()> {
         let _ = std::fs::remove_dir_all(&tmp);
@@ -881,7 +773,6 @@ pub fn create_tui_library(
     Ok(dest)
 }
 
-/// The files under `dir`, as paths relative to it (`/`-separated).
 fn files_under(dir: &Path) -> Vec<String> {
     fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
         for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
@@ -900,7 +791,6 @@ fn files_under(dir: &Path) -> Vec<String> {
     out
 }
 
-/// Remove the empty folders under `dir` (not `dir` itself).
 fn remove_empty_dirs(dir: &Path) {
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let path = entry.path();
@@ -911,8 +801,6 @@ fn remove_empty_dirs(dir: &Path) {
     }
 }
 
-/// Delete a library that is not in use: it is moved aside to a hidden
-/// `libraries/.deleted-<name>-<time>/`, returned.
 pub fn delete_tui_library(config_dir: &Path, name: &str) -> Result<PathBuf, String> {
     if !tui_libraries(config_dir).iter().any(|n| n == name) {
         return Err(format!("no library named {name}"));
@@ -931,7 +819,6 @@ pub fn delete_tui_library(config_dir: &Path, name: &str) -> Result<PathBuf, Stri
     Ok(to)
 }
 
-/// Choose the TUI library: `standard`, `bare` or one under `libraries/`.
 pub fn set_tui_library(config_dir: &Path, name: &str) -> Result<(), String> {
     let path = config_dir.join("library");
     let r = match name {
@@ -948,7 +835,6 @@ pub fn set_tui_library(config_dir: &Path, name: &str) -> Result<(), String> {
     r.map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// What `<config dir>/docs/builtin/README.md` says.
 const BUILTIN_README: &str = "\
 # bone's built-in files, to read
 
@@ -959,10 +845,6 @@ start. To change something, see `../customizing.md`: changes go in a UI
 library of your own, starting from `bone.builtin(...)`.
 ";
 
-/// Write the embedded docs to `<config dir>/docs/`, and the built-in
-/// runtime files to read to `docs/builtin/`, so they always match this
-/// build. A file is only rewritten when it changed; one no longer built in
-/// is removed from `docs/builtin/`.
 pub fn write_docs(config_dir: &Path) -> std::io::Result<()> {
     let builtin = config_dir.join("docs").join("builtin");
     let docs = DOCS.iter().map(|(name, src)| (config_dir.join("docs").join(name), *src));
@@ -984,7 +866,6 @@ pub fn write_docs(config_dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// `~/x` as a path under $HOME.
 fn expand_home(path: &str) -> PathBuf {
     match path.strip_prefix("~/") {
         Some(rest) => std::env::var_os("HOME")
@@ -994,7 +875,6 @@ fn expand_home(path: &str) -> PathBuf {
     }
 }
 
-/// true, or nil and the error, for Lua.
 fn fs_result(lua: &Lua, r: Result<(), String>) -> mlua::Result<mlua::MultiValue> {
     match r {
         Ok(()) => mlua::IntoLuaMulti::into_lua_multi(true, lua),
@@ -1002,19 +882,16 @@ fn fs_result(lua: &Lua, r: Result<(), String>) -> mlua::Result<mlua::MultiValue>
     }
 }
 
-/// The built-in runtime file at `rel`, ignoring any override.
 pub fn builtin_source(rel: &str) -> Option<&'static str> {
     RUNTIME.iter().find(|(p, _)| *p == rel).map(|(_, src)| *src)
 }
 
-/// Run a built-in runtime file.
 pub fn run_runtime(lua: &Lua, rel: &str) -> mlua::Result<()> {
     let (src, name) = runtime_source(rel)
         .ok_or_else(|| mlua::Error::runtime(format!("missing runtime file {rel}")))?;
     lua.load(src).set_name(format!("@{name}")).exec()
 }
 
-/// Run a user file if it exists. Returns whether it did.
 pub fn run_file(lua: &Lua, path: &Path) -> mlua::Result<bool> {
     let src = match std::fs::read_to_string(path) {
         Ok(s) => s,
@@ -1034,7 +911,6 @@ pub fn run_file(lua: &Lua, path: &Path) -> mlua::Result<bool> {
 
 fn setup_require(lua: &Lua, side: Side, config_dir: Option<&Path>) -> mlua::Result<()> {
     let package: Table = lua.globals().get("package")?;
-    // User modules come first, through the standard path searcher.
     if let Some(dir) = config_dir {
         let mut prefix = String::new();
         let mut names: Vec<String> = Vec::new();
@@ -1059,9 +935,6 @@ fn setup_require(lua: &Lua, side: Side, config_dir: Option<&Path>) -> mlua::Resu
             .get::<Table>("bone")?
             .set("plugins", lua.create_table()?)?;
     }
-    // The runtime `lua/` directory (the library's copy, then the built-in
-    // one) is searched before those paths, so a built-in module always comes
-    // from the binary or the library in use, never a stray user file.
     let dir = config_dir.map(Path::to_owned);
     let searcher = lua.create_function(move |lua, name: String| {
         let rel = name.replace('.', "/");
@@ -1082,9 +955,6 @@ fn setup_require(lua: &Lua, side: Side, config_dir: Option<&Path>) -> mlua::Resu
             "\n\tno runtime module '{name}'"
         ))?))
     })?;
-    // bone.builtin(name): the built-in version of a runtime module (or file,
-    // given as a path), even when the library in use has its own copy, so
-    // a library can start from it and change only what it needs.
     let builtin = lua.create_function(|lua, name: String| {
         let candidates = if name.contains('/') {
             vec![name.clone()]
@@ -1107,11 +977,9 @@ fn setup_require(lua: &Lua, side: Side, config_dir: Option<&Path>) -> mlua::Resu
     lua.globals()
         .get::<Table>("bone")?
         .set("builtin", builtin)?;
-    // LuaJIT (5.1) calls the list `loaders`; 5.2+ calls it `searchers`.
     let list: Table = package
         .get("loaders")
         .or_else(|_| package.get("searchers"))?;
-    // Second, after `package.preload`.
     for i in (2..=list.raw_len()).rev() {
         list.raw_set(i + 1, list.raw_get::<Value>(i)?)?;
     }
@@ -1119,7 +987,6 @@ fn setup_require(lua: &Lua, side: Side, config_dir: Option<&Path>) -> mlua::Resu
     Ok(())
 }
 
-/// First line of a Lua error, for one-line display.
 pub fn short_error(e: &mlua::Error) -> String {
     let full = e.to_string();
     let first = full.lines().next().unwrap_or("").trim();
@@ -1147,9 +1014,6 @@ mod tests {
             .eval()
             .unwrap();
         assert_eq!(null, r#"{"x":null}"#);
-        // An empty array stays one through Lua, also once emptied in place;
-        // a table made in Lua is an object until it has items, and so is
-        // one that was given names.
         let lists: Value = lua
             .load(
                 r#"local t = bone.json.decode('{"a":[],"b":{},"c":[1],"d":[[]],"g":[]}')
@@ -1167,9 +1031,6 @@ mod tests {
             .load(r#"return bone.json.encode(bone.json.decode('{"a":[],"b":{}}'))"#)
             .eval()
             .unwrap();
-        // Compared as values: the order of keys in the text follows Lua's
-        // table order when serde_json keeps insertion order (a feature other
-        // crates in a build may turn on).
         let encoded: serde_json::Value = serde_json::from_str(&encoded).unwrap();
         assert_eq!(encoded, serde_json::json!({ "a": [], "b": {} }));
         let hash: String = lua.load(r#"return bone.sha256("abc")"#).eval().unwrap();
@@ -1232,7 +1093,6 @@ mod tests {
         let tui = new_state(Side::Tui, Some(dir.path())).unwrap();
         let own: Value = tui.load("return bone.state.load('x').a").eval().unwrap();
         assert!(own.is_nil());
-        // Without a config dir, state lives in memory.
         let mem = new_state(Side::Tui, None).unwrap();
         let v: i64 = mem
             .load("bone.state.save('y', { n = 3 }); return bone.state.load('y').n")
@@ -1258,7 +1118,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("lua/my")).unwrap();
         std::fs::write(dir.path().join("lua/my/mod.lua"), "return { x = 1 }").unwrap();
-        // A user module does not replace a built-in one.
         std::fs::create_dir_all(dir.path().join("lua/bone")).unwrap();
         std::fs::write(
             dir.path().join("lua/bone/util.lua"),

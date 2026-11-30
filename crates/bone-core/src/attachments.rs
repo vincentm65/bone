@@ -1,5 +1,3 @@
-//! Durable, content-addressed PNGs, independent of a client's filesystem.
-//! Blobs are retained while any session (including forks) can refer to them.
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -10,7 +8,6 @@ use bone_proto::types::{ChatMessage, ImageAttachment};
 
 use crate::sha256;
 
-/// Base64 kept of verified images, at most (then it starts over).
 const CACHE_BYTES: usize = 64 << 20;
 
 pub(crate) struct AttachmentStore {
@@ -18,7 +15,6 @@ pub(crate) struct AttachmentStore {
     cache: Mutex<HashMap<String, Verified>>,
 }
 
-/// A new file only its owner can read, with `bytes` on disk.
 fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -73,9 +69,6 @@ impl AttachmentStore {
             .map_err(|e| format!("cannot create attachment storage: {e}"))?;
         let path = self.path(&id)?;
         if !path.exists() {
-            // Written whole under another name, then renamed: a reader never
-            // sees part of a file. Another upload of the same image may win
-            // the name first; the content is the same, so either file will do.
             let tmp = self
                 .dir
                 .join(format!(".{id}.{}.tmp", uuid::Uuid::now_v7().simple()));
@@ -103,9 +96,6 @@ impl AttachmentStore {
         })
     }
 
-    /// A stored image, checked against its id, as base64 with its size.
-    /// Ids are content hashes, so each is read once rather than on every
-    /// model call; the cache starts over past `CACHE_BYTES`.
     fn verified(&self, id: &str) -> Result<Verified, String> {
         if let Some(v) = self.cache.lock().unwrap().get(id) {
             return Ok(v.clone());
@@ -157,7 +147,6 @@ impl AttachmentStore {
                     "upload image bytes with attachment/upload before referencing them".into(),
                 );
             }
-            // Checked canonical bytes determine metadata, never caller input.
             let v = self.verified(&img.id)?;
             img.mime_type = "image/png".into();
             (img.width, img.height, img.bytes) = (v.width, v.height, v.bytes);

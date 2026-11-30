@@ -1,13 +1,9 @@
-//! What only the GUI has, for Lua (`bone.gui`, in `runtime/gui/api.lua`):
-//! the window (`gui.window`).
-
 use bone_ui::lua::{Host, args, err, json, opt, ret};
 use mlua::{Lua, MultiValue, Table};
 
 use crate::Gui;
 use crate::backend::WindowCmd;
 
-/// The GUI's own ops; `None` for an op that is not one of them.
 pub(crate) fn dispatch(
     gui: &mut Gui,
     lua: &Lua,
@@ -54,7 +50,6 @@ pub(crate) fn dispatch(
     })
 }
 
-/// `bone.gui.window_info()` as a Lua table, without a JSON round-trip.
 fn window_info(lua: &Lua, gui: &Gui) -> mlua::Result<MultiValue> {
     let info = &gui.window_info;
     let t = lua.create_table()?;
@@ -91,9 +86,6 @@ fn window_info(lua: &Lua, gui: &Gui) -> mlua::Result<MultiValue> {
     ret(lua, t)
 }
 
-/// `bone.gui.window{ title, width, height, fullscreen, maximized,
-/// minimized, titlebar_double_click }`: change what is given (sizes in
-/// logical pixels).
 fn window(gui: &mut Gui, spec: &Table) -> mlua::Result<()> {
     let some = Some(spec.clone());
     if let Some(title) = opt::<String>(&some, "title")? {
@@ -128,8 +120,6 @@ fn window(gui: &mut Gui, spec: &Table) -> mlua::Result<()> {
 }
 
 impl Gui {
-    /// The window's state for `bone.gui.window_info()`, from this frame,
-    /// and the window changes Lua asked for.
     pub(crate) fn window_ui(
         &mut self,
         input: &crate::backend::FrameInput,
@@ -150,8 +140,6 @@ impl Gui {
             "rows": self.view.screen_size.1,
             "cell": self.view.cell.map(|(w, h)| serde_json::json!({ "w": w, "h": h })),
             "opacity": if self.transparent { self.opacity() } else { 1.0 },
-            // The bar the window draws itself; none in full screen, where
-            // the system shows its own over the window.
             "titlebar": self.titlebar.filter(|_| !input.fullscreen).map(|t| t.name()),
         });
         out.window.append(&mut self.viewport);

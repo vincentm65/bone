@@ -1,5 +1,3 @@
-//! Keyboard focus, the wheel, and calling the handlers that fired.
-
 use bone_ui::lua::{Host, input};
 use mlua::Function;
 
@@ -8,13 +6,9 @@ use crate::backend::input::{Event, Modifiers, WheelUnit};
 
 use super::{Arg, Focusable, Fx, ViewState};
 
-/// A wheel key's worth of travel, in points: a mouse wheel's notch (a
-/// line) is one.
 const WHEEL_STEP: f32 = 50.0;
 
 impl ViewState {
-    /// Move the focus to the next (or previous) node the keyboard reaches;
-    /// out of a modal, the prompt is one of them.
     pub(crate) fn move_focus(&mut self, forward: bool) {
         let mut ring: Vec<Option<String>> = Vec::new();
         if self.trap.is_none() {
@@ -42,9 +36,6 @@ impl ViewState {
 }
 
 impl Gui {
-    /// Where the keyboard focus is after a frame: on what was pressed, asked
-    /// for (`bone.gui.focus`) or has just appeared with `autofocus`, kept in
-    /// the topmost modal, and gone with a node that has.
     pub(super) fn settle_focus(
         &mut self,
         fx: &mut Fx,
@@ -92,7 +83,6 @@ impl Gui {
         vs.focusables = focusables;
         vs.trap = trap;
         if vs.focused.is_some() {
-            // One thing has the keyboard: a node, not a text input.
             vs.input_focus = None;
         }
         if (vs.focused.clone(), vs.focus_visible) != before {
@@ -100,7 +90,6 @@ impl Gui {
         }
     }
 
-    /// Call node `on_key` handler `id` with key `name`: whether it took it.
     pub(crate) fn call_key(&mut self, id: u64, name: &str) -> bool {
         let Some(table) = self.view.sink_table() else {
             return false;
@@ -118,19 +107,11 @@ impl Gui {
         }
     }
 
-    /// Run a node's `on_click` (enter or space on a focused node).
     pub(crate) fn activate(&mut self, id: u64) {
         self.call_handlers(vec![(id, Arg::Pos { x: 0.0, y: 0.0 })]);
     }
 
-    /// The wheel: the innermost scroll container under the pointer that can
-    /// move that way takes it, else the first `on_scroll`. With neither
-    /// under the pointer it is the `wheelup` / `wheeldown` key, as in the
-    /// TUI; so is the wheel with ctrl or alt held, which scrolls nothing
-    /// by itself, unless an `on_scroll` takes it.
     pub(super) fn wheel(&mut self, fx: &mut Fx) {
-        // This frame's wheel events: their travel in points, and the keys
-        // held.
         let (mut dx, mut dy, mut mods) = (0.0, 0.0, None);
         for e in &fx.input.events {
             if let Event::Wheel {
@@ -175,8 +156,6 @@ impl Gui {
         }
         let held = m.ctrl || m.alt || m.logo;
         let speed = self.number_option("wheel_speed", 1.0).clamp(0.1, 10.0);
-        // With ctrl or alt held the wheel scrolls nothing by itself (it is
-        // a key, or an `on_scroll`'s, which gets the wheel's own travel).
         let (dx, dy) = if held {
             (0.0, 0.0)
         } else {
@@ -185,9 +164,6 @@ impl Gui {
         let on_dy = if held { raw_dy * speed } else { dy };
         let hits = std::mem::take(&mut self.view.hits);
         let mut taken_scroll = false;
-        // Something under the pointer scrolls with the wheel. A modal
-        // (`block_input`) window owns it: what is behind or beside one does
-        // not scroll while it is open.
         let trap = self.view.trap;
         let mut owned = false;
         for hit in hits
@@ -198,7 +174,6 @@ impl Gui {
         {
             owned |= hit.on_scroll.is_some() || (hit.scroll.is_some() && !held);
             let mut taken = false;
-            // A row moves with the sideways wheel, or the wheel with shift.
             let amount = match (hit.sideways, dx != 0.0, shift) {
                 (false, _, _) => dy,
                 (true, true, _) => dx,
@@ -234,14 +209,10 @@ impl Gui {
         if taken_scroll {
             fx.out.repaint();
         } else if !owned && raw_dy != 0.0 && trap.is_none() {
-            // A modal takes the wheel whole: what it does not scroll, the
-            // chat behind does not either.
             self.wheel_keys(raw_dy, m);
         }
     }
 
-    /// Wheel travel nothing scrolled with, as `wheelup` / `wheeldown` keys:
-    /// one a line (a mouse wheel's notch), a trackpad's a step of points.
     fn wheel_keys(&mut self, dy: f32, m: Modifiers) {
         use bone_ui::keys::{Key, KeyCode, KeyModifiers};
         let mut rest = self.view.wheel_rest;

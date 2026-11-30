@@ -1,7 +1,3 @@
-//! The GUI's Lua host: what it loads and in which order, the bare library,
-//! and reloading with the TUI's rule (a reload with a new error keeps the
-//! configuration in use).
-
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -11,7 +7,6 @@ use bone_core::scripting;
 use bone_gui::{GuiOptions, Headless};
 use bone_server::Server;
 
-/// A headless GUI with the shared defaults (unless a test chose a library).
 async fn gui(config: &Path, work: &Path) -> Headless {
     std::fs::write(
         config.join("core.lua"),
@@ -83,8 +78,6 @@ async fn the_bare_library_draws_plain_text() {
     g.frame();
     assert!(g.painted.iter().any(|(t, _)| t.contains("plain words")));
 
-    // The basic keys and the slash commands: enter runs a command, and
-    // sends anything else.
     use bone_gui::{Key, Modifiers};
     g.gui
         .run_lua("t", "bone.cmd.create('ping', function() pinged = true end)")
@@ -126,8 +119,6 @@ async fn a_reload_with_a_new_error_keeps_the_config_in_use() {
         .run_lua("t", "assert(bone.o.conf_n == 5, 'the value carries over')")
         .unwrap();
 
-    // The first focus only records the sources. An edit is noticed
-    // when the window comes back to the front.
     g.frame();
     g.settle(Duration::from_millis(100)).await;
     std::fs::write(&file, "bone.o.define('conf_n', 1)\nmarker = 'third'").unwrap();
@@ -156,7 +147,6 @@ async fn keys_reach_lua_and_typing_reaches_the_prompt() {
     let mut g = gui(config.path(), work.path()).await;
     g.frame();
 
-    // A mapped key goes to Lua, not the text box.
     g.key(Key::K, Modifiers::CTRL);
     g.frame();
     g.gui
@@ -164,29 +154,24 @@ async fn keys_reach_lua_and_typing_reaches_the_prompt() {
         .unwrap();
     assert_eq!(g.gui.draft, "");
 
-    // Typing is the text box's.
     g.text("hello");
     g.frame();
     assert_eq!(g.gui.draft, "hello");
-    // An editing key stays native: backspace deletes in the text box.
     g.key(Key::Backspace, Modifiers::NONE);
     g.frame();
     assert_eq!(g.gui.draft, "hell");
 
-    // Enter is the standard keymap's submit.
     g.key(Key::Enter, Modifiers::NONE);
     g.frame();
     assert_eq!(g.gui.draft, "");
     assert!(g.gui.running(), "submitted");
 }
 
-/// "/" fills and esc hides, as in the TUI.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_slash_menu_opens_and_esc_hides_it() {
     use bone_gui::{Key, Modifiers};
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let mut g = gui(config.path(), work.path()).await;
-    // A command's name, and not the header's folder (where chats start).
     let folder = work.path().to_string_lossy().into_owned();
     let menu = |g: &Headless| {
         g.painted
@@ -207,8 +192,6 @@ async fn the_slash_menu_opens_and_esc_hides_it() {
     assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
 }
 
-/// ctrl+o opens the sessions sidebar, which takes the keyboard; esc gives
-/// it back to the prompt.
 #[tokio::test(flavor = "multi_thread")]
 async fn ctrl_o_opens_the_sessions_sidebar() {
     use bone_gui::{Key, Modifiers};
@@ -236,9 +219,6 @@ async fn ctrl_o_opens_the_sessions_sidebar() {
     assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
 }
 
-/// The sidebar has the TUI's sections (a chat touched within the last hour
-/// is under "Active"), and pins with ctrl+t in the core, where the TUI
-/// reads them.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_sidebar_has_the_tui_sections_and_pins_in_the_core() {
     use bone_gui::{Key, Modifiers};
@@ -270,7 +250,6 @@ async fn the_sidebar_has_the_tui_sections_and_pins_in_the_core() {
             && !painted.iter().any(|t| t == "Pinned"),
         "the new chat is not active; painted {painted:?}"
     );
-    // ctrl+t from its search field pins the selected chat, in the core.
     g.key(Key::Char('t'), Modifiers::CTRL);
     g.frame();
     g.settle(Duration::from_millis(300)).await;
@@ -285,8 +264,6 @@ async fn the_sidebar_has_the_tui_sections_and_pins_in_the_core() {
     assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
 }
 
-/// A click reaches the handler of the node under it, and only that one;
-/// the pointer over a node calls its hover handler.
 #[tokio::test(flavor = "multi_thread")]
 async fn clicks_reach_the_node_under_them() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -317,7 +294,6 @@ async fn clicks_reach_the_node_under_them() {
     assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
 }
 
-/// bone.o.font_size sets the size of the character cells.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_font_size_option_sizes_the_cells() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -343,7 +319,6 @@ async fn the_font_size_option_sizes_the_cells() {
     );
 }
 
-/// /health opens its page with the GUI's own checks.
 #[tokio::test(flavor = "multi_thread")]
 async fn health_shows_the_guis_checks() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -361,7 +336,6 @@ async fn health_shows_the_guis_checks() {
     assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
 }
 
-/// bone.gui: the window, only in the GUI.
 #[tokio::test(flavor = "multi_thread")]
 async fn lua_sets_the_window() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -380,7 +354,6 @@ async fn lua_sets_the_window() {
     g.frame();
 }
 
-/// pageup leaves the end of a long transcript; ctrl+end goes back.
 #[tokio::test(flavor = "multi_thread")]
 async fn page_keys_scroll_the_chat() {
     use bone_gui::{Key, Modifiers};
@@ -424,9 +397,6 @@ async fn page_keys_scroll_the_chat() {
     assert_eq!(offset(&mut g), max, "ctrl+end did not return");
 }
 
-/// A narrower window has fewer columns and fires `resize` (in columns and
-/// rows, as in the TUI); a HiDPI display keeps the layout, which is in
-/// logical units.
 #[tokio::test(flavor = "multi_thread")]
 async fn resizing_and_hidpi() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -450,9 +420,6 @@ async fn resizing_and_hidpi() {
     assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
 }
 
-/// Images join the prompt from `/attach` and from a file dropped on the
-/// window, Lua sees them, and they go out with the message; Lua's copy
-/// reaches the clipboard.
 #[tokio::test(flavor = "multi_thread")]
 async fn images_in_the_prompt_and_the_clipboard() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -472,7 +439,6 @@ async fn images_in_the_prompt_and_the_clipboard() {
     g.wait_for(Duration::from_secs(5), two).await.unwrap();
     assert_eq!(g.gui.eval("#bone.prompt.images()").unwrap(), "2");
     assert_eq!(g.gui.eval("seen").unwrap(), "2");
-    // Both reads run at once, so either may come first.
     let mut names: Vec<_> = g.gui.images.iter().map(|i| i.name.clone()).collect();
     names.sort();
     assert_eq!(names, ["a.png", "b.png"]);
@@ -480,7 +446,6 @@ async fn images_in_the_prompt_and_the_clipboard() {
     g.gui.run_lua("t", "bone.cmd('detach 1')").unwrap();
     assert_eq!(g.gui.images.len(), 1);
     let left = g.gui.images[0].name.clone();
-    // An image alone is a message.
     g.gui.submit();
     assert!(g.gui.images.is_empty());
     let sent = |gui: &bone_gui::Gui| {
@@ -492,7 +457,6 @@ async fn images_in_the_prompt_and_the_clipboard() {
     };
     g.wait_for(Duration::from_secs(5), sent).await.unwrap();
 
-    // Its row in the chat opens it when clicked.
     let id = g.gui.chats[0].item_data(g.gui.chats[0].items()[0], 1, true)["images"][0]["id"]
         .as_str()
         .unwrap()
@@ -508,7 +472,6 @@ async fn images_in_the_prompt_and_the_clipboard() {
     let shown = |gui: &bone_gui::Gui| gui.image_shown(&id);
     g.wait_for(Duration::from_secs(5), shown).await.unwrap();
 
-    // Not an image: an error, and nothing attached.
     std::fs::write(work.path().join("c.png"), "not a png").unwrap();
     g.gui.run_lua("t", "bone.prompt.attach('c.png')").unwrap();
     g.settle(Duration::from_millis(100)).await;
@@ -521,13 +484,9 @@ async fn images_in_the_prompt_and_the_clipboard() {
     assert_eq!(g.copied.as_deref(), Some("copied text"));
 }
 
-/// With no GUI library chosen, `/tui use` loads the UI again with the
-/// library chosen, and one without GUI files (no `gui/` folder) leaves the
-/// GUI its own (standard).
 #[tokio::test(flavor = "multi_thread")]
 async fn choosing_a_library_reloads_the_gui() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    // No GUI library chosen: the GUI follows /tui where it can.
     std::fs::write(config.path().join("gui-library"), "").unwrap();
     let mut g = gui(config.path(), work.path()).await;
     g.frame();
@@ -536,8 +495,6 @@ async fn choosing_a_library_reloads_the_gui() {
     assert_eq!(g.gui.eval("next(bone.ui.views) == nil").unwrap(), "true");
     assert_eq!(g.gui.eval("bone.library.info().drawn").unwrap(), "bare");
 
-    // A library made for the terminal only (made before libraries had GUI
-    // files, or with them deleted): chosen, but the GUI stays standard.
     g.gui.run_lua("t", "bone.library.create('mine')").unwrap();
     std::fs::remove_dir_all(config.path().join("libraries/mine/gui")).unwrap();
     g.gui.run_lua("t", "bone.library.use('mine')").unwrap();
@@ -549,7 +506,6 @@ async fn choosing_a_library_reloads_the_gui() {
         "true"
     );
 
-    // With a gui/ folder it is the GUI's too.
     let lib = config.path().join("libraries/mine/gui");
     std::fs::create_dir_all(&lib).unwrap();
     std::fs::write(lib.join("defaults.lua"), "mine_loaded = true").unwrap();
@@ -559,8 +515,6 @@ async fn choosing_a_library_reloads_the_gui() {
     assert_eq!(g.gui.eval("bone.library.info().drawn").unwrap(), "mine");
 }
 
-/// A view's `node` is rich text the GUI wraps itself; its `lines` are for
-/// a frontend that does not draw nodes.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_view_node_is_wrapped_rich_text() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -602,13 +556,9 @@ async fn a_view_node_is_wrapped_rich_text() {
     );
 }
 
-/// The GUI draws with the standard library unless another is chosen, and
-/// `/gui use` chooses apart from the TUI's choice: its views draw nodes,
-/// and it loads cleanly.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_standard_library() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    // No choice at all: standard.
     std::fs::write(config.path().join("gui-library"), "").unwrap();
     let mut g = gui(config.path(), work.path()).await;
     g.frame();
@@ -644,8 +594,6 @@ async fn the_standard_library() {
              assert(#a.node == 5, 'heading, text, two items, code: ' .. #a.node)",
         )
         .unwrap();
-    // Apart from the TUI's looks: none of its drawing modules are loaded,
-    // and every part draws without an error.
     for m in [
         "bone.ui",
         "bone.ui.views",
@@ -711,8 +659,6 @@ async fn the_standard_library() {
     g.frame();
     assert_eq!(g.gui.eval("bone.gui.focused()").unwrap(), "sidebar-search");
 
-    // Settings, help and health are the GUI's own windows: each opens,
-    // draws, takes its keys and closes without an error.
     for (open, keys) in [
         ("require('bone.config').open()", "down down tab esc"),
         ("bone.ui.help()", "tab down enter esc esc"),
@@ -751,7 +697,6 @@ async fn the_standard_library() {
     let shown = (g.gui.status.as_ref()).map_or(String::new(), |s| s.text.clone());
     assert!(!shown.contains("failed"), "{shown}");
 
-    // `standard` is the same window: the GUI has no look of the TUI's.
     g.gui.run_lua("t", "bone.cmd('gui use standard')").unwrap();
     g.frame();
     assert_eq!(
@@ -805,9 +750,6 @@ async fn settings_window_receives_arrow_keys() {
     assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
 }
 
-/// `/term` opens a terminal in a panel: the program's screen draws there,
-/// and the keys typed while it has the keyboard go to the program.
-// Terminals need Unix for now (`bone_ui::jobs`).
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_terminal_in_a_panel() {
@@ -833,7 +775,6 @@ async fn a_terminal_in_a_panel() {
     loop {
         g.settle(Duration::from_millis(30)).await;
         let s = screen(&mut g);
-        // cat echoes the line back: the typed text shows twice.
         let painted = g
             .painted
             .iter()
@@ -880,7 +821,6 @@ async fn a_terminal_in_a_panel() {
         bone.ui.panel.focus(nil)
         assert(not cursor(), 'no cursor without keyboard focus')
     "#).unwrap();
-    // A click in the terminal gives its existing panel the keyboard again.
     g.frame();
     let terminal = g
         .painted
@@ -901,8 +841,6 @@ async fn a_terminal_in_a_panel() {
     );
 }
 
-/// Windows' terminals are pseudo consoles (ConPTY): a command's screen and
-/// exit code come back, and `/term` runs PowerShell, typed into.
 #[cfg(windows)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_windows_terminal_runs_the_shell() {
@@ -944,7 +882,6 @@ async fn a_windows_terminal_runs_the_shell() {
     let out = g.gui.eval("screen_text(pty_job) .. (pty_exit.stdout or '')").unwrap();
     assert!(out.contains("in a terminal"), "the screen: {out}");
 
-    // /term: the default shell, typed into.
     g.gui.run_lua("t", "bone.cmd('term')").unwrap();
     g.frame();
     assert_eq!(g.gui.eval("bone.ui.panel.focused()").unwrap(), "term1");
@@ -954,7 +891,6 @@ async fn a_windows_terminal_runs_the_shell() {
             .unwrap()
     };
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
-    // PowerShell takes a while to start: type once its prompt shows.
     while !screen(&mut g).contains('>') {
         g.settle(Duration::from_millis(100)).await;
         assert!(std::time::Instant::now() < deadline, "no prompt: {}", screen(&mut g));
@@ -964,7 +900,6 @@ async fn a_windows_terminal_runs_the_shell() {
     loop {
         g.settle(Duration::from_millis(100)).await;
         let s = screen(&mut g);
-        // The answer, not the typed line (which says $(40+2)).
         if s.contains("bone42") {
             break;
         }
@@ -975,9 +910,6 @@ async fn a_windows_terminal_runs_the_shell() {
     g.frame();
 }
 
-/// Both spellings of the terminal shortcut open, release and refocus the
-/// same visible panel, through the GUI's real keyboard path.
-// Terminals need Unix for now (`bone_ui::jobs`).
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn terminal_shortcuts_focus_the_visible_panel() {
@@ -1028,8 +960,6 @@ async fn terminal_shortcuts_focus_the_visible_panel() {
     assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
 }
 
-/// The window system can emit both an Alt-modified key and its text. The text must
-/// not become the second key of a window-manager prefix (Alt+W then W).
 #[tokio::test(flavor = "multi_thread")]
 async fn alt_prefix_does_not_consume_its_own_text() {
     use bone_gui::{Key, Modifiers};
@@ -1057,7 +987,6 @@ async fn alt_prefix_does_not_consume_its_own_text() {
             panel_count.to_string()
         );
     }
-    // An explicit second W still resolves the cycle binding.
     g.key(Key::W, Modifiers::ALT);
     g.text("w");
     g.frame();
@@ -1067,8 +996,6 @@ async fn alt_prefix_does_not_consume_its_own_text() {
     assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
 }
 
-/// Every dock renders node content; fractions size the dock in pixels,
-/// while top/bottom cell sizes use rows rather than columns.
 #[tokio::test(flavor = "multi_thread")]
 async fn node_panels_on_all_four_docks() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -1113,8 +1040,6 @@ async fn node_panels_on_all_four_docks() {
     assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
 }
 
-/// Opposing docks cannot reserve more than the available axis. The panel
-/// callbacks converge on the padded allocation, not their original request.
 #[tokio::test(flavor = "multi_thread")]
 async fn oversized_opposing_docks_fit_the_window() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -1164,8 +1089,6 @@ async fn oversized_opposing_docks_fit_the_window() {
     assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
 }
 
-/// The area width is what the sidebar's lane leaves; callers get precisely
-/// the room the flex solver gives the area node.
 #[tokio::test(flavor = "multi_thread")]
 async fn window_area_accounts_for_sidebar_and_margin() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -1197,7 +1120,6 @@ async fn window_area_accounts_for_sidebar_and_margin() {
     assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
 }
 
-/// A window manager embeds a focusable panel without docking it twice.
 #[tokio::test(flavor = "multi_thread")]
 async fn node_panel_can_be_embedded() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -1240,8 +1162,6 @@ async fn node_panel_can_be_embedded() {
     assert_eq!(g.gui.eval("check_panel_size()").unwrap(), "true");
     assert_eq!(g.gui.eval("seen_panel.width").unwrap(), "940");
     assert_eq!(g.gui.eval("seen_panel.height").unwrap(), "610");
-    // A late reply from the core rebuilds the view too; let those land
-    // first, so what is counted is the layout settling.
     g.settle(Duration::from_millis(200)).await;
     let builds = g.gui.eval("panel_builds").unwrap();
     for _ in 0..4 {
@@ -1264,8 +1184,6 @@ async fn node_panel_can_be_embedded() {
     assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
 }
 
-/// Embedding is a reservation, not panel ownership: stale or repeated
-/// releases cannot detach a newer manager, and no release closes the panel.
 #[tokio::test(flavor = "multi_thread")]
 async fn embedded_panel_release_is_owned_and_idempotent() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -1295,7 +1213,6 @@ async fn embedded_panel_release_is_owned_and_idempotent() {
     assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
 }
 
-/// A manager may keep a panel in its tree while the shared API hides it.
 #[tokio::test(flavor = "multi_thread")]
 async fn hidden_embedded_panel_is_not_rendered() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -1342,8 +1259,6 @@ async fn hidden_embedded_panel_is_not_rendered() {
     assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
 }
 
-/// A panel opened with `node` draws it in place of lines, and a click on a
-/// node in it reaches its `on_click`.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_panel_of_nodes() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -1368,15 +1283,12 @@ async fn a_panel_of_nodes() {
     g.frame();
     assert!(g.gui.eval("seen_width").unwrap().parse::<f32>().unwrap() > 100.0);
     assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
-    // The first card is near the top of the panel: click it.
     g.click(5, 2);
     g.frame();
     g.frame();
     assert_eq!(g.gui.eval("clicked").unwrap(), "1");
 }
 
-/// `/rename` updates the open chat's title and the sidebar row. Renaming
-/// from the sidebar's field already refreshed the list; the command must too.
 #[tokio::test(flavor = "multi_thread")]
 async fn rename_command_updates_the_session_title() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -1430,9 +1342,6 @@ async fn rename_command_updates_the_session_title() {
     );
 }
 
-/// The sidebar's rename field ends when a click lands elsewhere, and keeps
-/// what was typed (as a file manager's does), rather than holding the
-/// keyboard until enter or esc.
 #[tokio::test(flavor = "multi_thread")]
 async fn sidebar_rename_ends_on_a_click_away() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -1460,7 +1369,6 @@ async fn sidebar_rename_ends_on_a_click_away() {
         .unwrap();
     g.gui.run_lua("t", "bone.ui.sessions()").unwrap();
     g.settle(Duration::from_millis(300)).await;
-    // Hover the row for its actions, then press the pencil.
     let row = (g.painted.iter())
         .find(|(t, _)| t == "Old Name")
         .expect("the row")
@@ -1479,12 +1387,10 @@ async fn sidebar_rename_ends_on_a_click_away() {
         g.frame();
     }
     assert_eq!(g.gui.eval("tostring(bone.gui.focused())").unwrap(), "sidebar-rename");
-    // The old name is selected: typing replaces it.
     g.text("New Name");
     for _ in 0..2 {
         g.frame();
     }
-    // A click in the chat, well away from the sidebar.
     g.click_at(800.0, 300.0);
     g.wait_for(Duration::from_secs(5), |gui| gui.title() == "New Name")
         .await
@@ -1498,8 +1404,6 @@ async fn sidebar_rename_ends_on_a_click_away() {
     assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
 }
 
-/// Implicit terminals opt into generic pane placement; explicit docks do not.
-/// Placement failure closes the process/panel without replacing the public API.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn terminal_uses_the_panel_attachment_hook() {
@@ -1537,8 +1441,6 @@ async fn terminal_uses_the_panel_attachment_hook() {
     assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
 }
 
-/// `/cd` names where the next session starts: the one a first message
-/// creates is in that directory, not where the GUI was started.
 #[tokio::test(flavor = "multi_thread")]
 async fn cd_is_where_the_next_session_starts() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -1559,7 +1461,6 @@ async fn cd_is_where_the_next_session_starts() {
             &format!("local s = bone.api.session() assert(s and s.cwd == {want:?}, s and s.cwd)"),
         )
         .unwrap();
-    // The header's folder is that session's, and is a button for /cd.
     g.gui
         .run_lua(
             "t",
@@ -1568,8 +1469,6 @@ async fn cd_is_where_the_next_session_starts() {
         .unwrap();
 }
 
-/// The menu over the prompt lists a command's arguments as they are: a
-/// directory under `/cd` is `project/`, not a command called `/project/`.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_menu_shows_arguments_without_a_slash() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());

@@ -1,10 +1,3 @@
-//! What the core's Lua configuration produces, as one swappable snapshot:
-//! the config, the provider, the tools and the Lua thread. A turn takes the
-//! current snapshot when it starts and keeps it until it ends, so reloading
-//! (`core/reload`, a core plugin loaded or unloaded) never changes a running
-//! turn. Reloading builds a whole new snapshot on a fresh Lua thread and
-//! switches only if that worked; the old one stops once nothing uses it.
-
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -29,9 +22,7 @@ use crate::tools::Registry;
 use crate::tools::ToolSpec;
 use crate::{Event, Inner};
 
-/// How long `bone.on_shutdown` functions get before a reload goes ahead.
 const SHUTDOWN_LIMIT: Duration = Duration::from_secs(5);
-/// Model calls nested in model calls (a Lua provider calling `bone.model`).
 pub(crate) const MAX_MODEL_DEPTH: u32 = 4;
 
 pub(crate) struct Runtime {
@@ -39,20 +30,14 @@ pub(crate) struct Runtime {
     pub provider: Arc<dyn Provider>,
     pub tools: Registry,
     pub scripting: Option<Arc<Scripting>>,
-    /// Every `bone.config.providers` entry, for `bone.model` and
-    /// `model/complete`, and the name of the one turns use.
     pub models: HashMap<String, ProviderConfig>,
-    /// Providers that exist only in settings.json (added in the app).
     pub settings_providers: std::collections::HashSet<String>,
     pub selected: Option<String>,
-    /// MCP servers this configuration asks for.
     pub mcp: Vec<crate::mcp::ServerConfig>,
-    /// Plugins whose `core.lua` failed and were left out, with the error.
     pub plugin_errors: Vec<(String, String)>,
 }
 
 impl Runtime {
-    /// A runtime without Lua (tests, `Core::new`).
     pub fn plain(config: CoreConfig, provider: Arc<dyn Provider>, tools: Registry) -> Self {
         Runtime {
             config,
@@ -67,7 +52,6 @@ impl Runtime {
         }
     }
 
-    /// The provider entry and model a call with these settings uses.
     pub fn model_of(&self, name: Option<&str>, options: &Json) -> (Option<String>, String) {
         let entry = name.map(str::to_owned).or_else(|| self.selected.clone());
         let model = options["model"]
@@ -81,8 +65,6 @@ impl Runtime {
         (entry, model)
     }
 
-    /// Proactive compaction uses the session's provider, not a request override
-    /// or the summary provider. Resolve inheritance before treating zero as off.
     pub(crate) fn compact_limit(&self, name: Option<&str>, fallback: Option<u64>) -> Option<u64> {
         name.or(self.selected.as_deref())
             .and_then(|n| self.models.get(n))
@@ -92,8 +74,6 @@ impl Runtime {
             .filter(|&limit| limit > 0)
     }
 
-    /// Call options for a session's pin. A pin still on the default it
-    /// started from keeps the runtime provider itself (env overrides included).
     pub(crate) fn pinned_options(&self, pin: Option<&Pin>) -> (Option<String>, Json) {
         let default = self.model_of(None, &Json::Null);
         match pin {
@@ -102,14 +82,11 @@ impl Runtime {
         }
     }
 
-    /// The provider for a session locked to `pin`.
     pub fn pinned(&self, pin: &Pin) -> Result<Arc<dyn Provider>, String> {
         let (provider, options) = self.pinned_options(Some(pin));
         self.provider_for(provider.as_deref(), &options)
     }
 
-    /// The configured providers, sorted by name, with `pin` (a session's)
-    /// as the current one.
     pub fn model_list(&self, pin: Option<Pin>) -> Vec<ModelInfo> {
         let (selected, model) = pin.unwrap_or_else(|| self.model_of(None, &Json::Null));
         let mut out: Vec<ModelInfo> = self
@@ -154,8 +131,6 @@ impl Runtime {
                 != Some(false)
     }
 
-    /// The provider for a model call: entry `name` (default: the one turns
-    /// use) with `options` laid over its settings.
     pub(crate) fn provider_for(
         &self,
         name: Option<&str>,
@@ -163,7 +138,6 @@ impl Runtime {
     ) -> Result<Arc<dyn Provider>, String> {
         let overrides = options.as_object().filter(|o| !o.is_empty());
         let name = match (name, overrides) {
-            // The turns' own provider, exactly (env overrides included).
             (None, None) => return Ok(self.provider.clone()),
             (Some(n), _) => n.to_owned(),
             (None, Some(_)) => self
@@ -201,9 +175,6 @@ impl Runtime {
         })
     }
 
-    /// The runtime `core.lua` described: its provider (unless one is given),
-    /// the built-in tools plus Lua tools, and its hooks. Questions asked by
-    /// its Lua code are forwarded as events. Needs a tokio runtime.
     pub fn from_loaded(
         loaded: Loaded,
         provider: Option<Arc<dyn Provider>>,
@@ -249,23 +220,17 @@ impl Runtime {
     }
 }
 
-/// One model call: who asks, what for, and where its output goes.
 pub(crate) struct ModelCall {
     pub provider: Option<String>,
     pub options: Json,
     pub messages: Vec<ChatMessage>,
     pub tools: Vec<Json>,
     pub depth: u32,
-    /// The session it is for, if any (for Lua providers and cancelling).
     pub session_id: Option<String>,
-    /// Who asked, for the usage record (`"lua"`, `"client"`); `None` when
-    /// a provider asked, as its own result counts what it used.
     pub source: Option<&'static str>,
 }
 
 impl Inner {
-    /// Run a model call outside the agent loop; `on_delta` gets the output
-    /// as it streams.
     pub(crate) async fn model_call(
         &self,
         call: ModelCall,
@@ -330,7 +295,6 @@ impl Inner {
     }
 }
 
-/// A completion as Lua and clients see it.
 pub(crate) fn completion_json(c: &Completion) -> Json {
     json!({
         "content": c.content,
@@ -340,8 +304,6 @@ pub(crate) fn completion_json(c: &Completion) -> Json {
     })
 }
 
-/// Model calls core Lua has open (`bone.model.stream`): each reads its
-/// deltas one at a time, then its result.
 #[derive(Default)]
 struct ModelStreams {
     next: AtomicU64,
@@ -355,8 +317,6 @@ struct ModelStream {
     task: tokio::task::AbortHandle,
 }
 
-/// The core, as core Lua reaches it (`bone.session` now). Shared by every
-/// runtime of one core; set once the core exists.
 #[derive(Default)]
 pub struct Host {
     inner: OnceLock<Weak<Inner>>,
@@ -375,15 +335,11 @@ impl Host {
             .ok_or_else(|| "the core is not running".to_string())
     }
 
-    /// `bone.mcp.list()`.
     pub(crate) fn mcp_list(&self) -> mlua::Result<Json> {
         let inner = self.inner().map_err(mlua::Error::runtime)?;
         serde_json::to_value(inner.mcp.list()).map_err(mlua::Error::external)
     }
 
-    /// `{ mcp_call = { server, tool, arguments } }` from core Lua: `{ text,
-    /// is_error }`; `{ mcp_start = server }` starts one that has not been.
-    /// `None` for other waits.
     pub(crate) async fn mcp_wait(&self, spec: &Json) -> Option<Result<Json, String>> {
         if let Some(server) = spec.get("mcp_start") {
             let name = server.as_str().unwrap_or_default();
@@ -410,16 +366,11 @@ impl Host {
         Some(r.await)
     }
 
-    /// `bone.model.list()`.
     pub(crate) fn model_list(&self) -> mlua::Result<Json> {
         let inner = self.inner().map_err(mlua::Error::runtime)?;
         serde_json::to_value(inner.runtime().model_list(None)).map_err(mlua::Error::external)
     }
 
-    /// Model waits from core Lua: `{ model_open = req }` starts a call and
-    /// gives `{ stream = id }`; `{ model_next = id }` is its next delta (nil
-    /// at the end), `{ model_result = id }` its result, `{ model_close = id }`
-    /// stops it. `None` for other waits.
     pub(crate) async fn model_wait(
         &self,
         spec: &Json,
@@ -515,10 +466,6 @@ impl Host {
         Ok(json!({ "stream": id }))
     }
 
-    /// `{ queue_wait = { id, ms } }` from core Lua (`bone.queue.wait`): done
-    /// when session `id`'s queue changes or `ms` pass. Called as the Lua
-    /// yields, so it listens from then: a message queued before the wait
-    /// first runs still counts. `None` for other waits.
     pub(crate) fn queue_wait(
         &self,
         spec: &Json,
@@ -540,7 +487,6 @@ impl Host {
                             return;
                         }
                         Ok(_) => {}
-                        // A missed event may have been the change.
                         Err(broadcast::error::RecvError::Lagged(_)) => return,
                         Err(broadcast::error::RecvError::Closed) => {
                             std::future::pending::<()>().await
@@ -553,10 +499,6 @@ impl Host {
         })
     }
 
-    /// `{ session_run = { id, text } }` from core Lua: start a turn on an
-    /// idle session and wait for it to end, giving `{ text, outcome }` (the
-    /// final answer). The turn is cancelled if the wait is (the calling
-    /// turn was). `None` for other waits.
     pub(crate) async fn session_wait(&self, spec: &Json) -> Option<Result<Json, String>> {
         let run = spec.get("session_run")?;
         let r = async {
@@ -569,7 +511,6 @@ impl Host {
                 return Err("bone.session.run needs text".to_string());
             }
             let session = inner.session(id).map_err(|e| e.to_string())?;
-            // Subscribed before the turn starts, so its end can't be missed.
             let mut events = inner.events.subscribe();
             let turn_id = inner
                 .begin_turn(session.clone(), text)
@@ -592,7 +533,6 @@ impl Host {
                         {
                             break serde_json::to_value(o).map_err(|e| e.to_string())?;
                         }
-                        // Ended, and a later turn overwrote the outcome.
                         if s.active.as_ref().map(|a| a.turn_id) != Some(turn_id) {
                             break json!({ "status": "unknown" });
                         }
@@ -610,7 +550,6 @@ impl Host {
                 .iter()
                 .rev()
                 .find_map(|m| match m {
-                    // The closing reply, even empty: earlier text is narration.
                     ChatMessage::Assistant { content, .. } => Some(content.clone()),
                     ChatMessage::User { .. } => Some(String::new()),
                     _ => None,
@@ -621,7 +560,6 @@ impl Host {
         Some(r.await)
     }
 
-    /// A session's turn was cancelled: stop the model calls its Lua made.
     pub(crate) fn cancel_models(&self, session_id: &str) {
         self.models.open.lock().unwrap().retain(|_, s| {
             let ours = s.session_id.as_deref() == Some(session_id);
@@ -632,8 +570,6 @@ impl Host {
         });
     }
 
-    /// `bone.session.*`: transcript reads and edits, or creation with
-    /// optional cwd, title, owner, messages, summary and model.
     pub(crate) fn session_op(&self, spec: &Json) -> Result<Json, String> {
         let inner = self.inner()?;
         if spec["op"] == "attachment_upload" {
@@ -657,7 +593,6 @@ impl Host {
         let id = spec["id"].as_str().ok_or("a session id is needed")?;
         let session = inner.sessions.get(id).map_err(|e| e.to_string())?;
         let op = spec["op"].as_str().unwrap_or_default();
-        // The queue (bone.queue): no turn restrictions, and its own event.
         match op {
             "info" => {
                 return serde_json::to_value(&session.lock().unwrap().info)
@@ -772,7 +707,6 @@ impl Host {
     }
 }
 
-/// Cancels a turn when dropped, unless disarmed (`.0 = None`).
 struct CancelTurn(Option<(crate::session::SessionHandle, bone_proto::types::TurnId)>);
 
 impl Drop for CancelTurn {
@@ -786,9 +720,6 @@ impl Drop for CancelTurn {
     }
 }
 
-/// `bone.session.create`: a new session, by default in the cwd of the
-/// session that owns it. Messages may be Lua tables or raw ChatMessage JSON
-/// strings (from snapshot.raw_messages), preserving sealed reasoning state.
 fn session_create(inner: &Arc<Inner>, spec: &Json) -> Result<Json, String> {
     let owner: Option<SessionOwner> = match &spec["owner"] {
         Json::Null => None,
@@ -841,7 +772,6 @@ fn session_create(inner: &Arc<Inner>, spec: &Json) -> Result<Json, String> {
     let model: Option<Pin> =
         serde_json::from_value(model).map_err(|e| format!("bad model: {e}"))?;
     let model = model.or_else(|| owned(owner.as_ref()?).ok()?.lock().unwrap().model.clone());
-    // What an incognito session starts (a subagent) is incognito too.
     let incognito = spec["incognito"].as_bool().unwrap_or(false)
         || owner
             .as_ref()
@@ -868,7 +798,6 @@ fn session_create(inner: &Arc<Inner>, spec: &Json) -> Result<Json, String> {
 const NOT_NOW: &str = "a running turn's transcript can only change between model calls \
 (in system, context, request or request_error hooks), or after the turn";
 
-/// A message from Lua, where an empty list may have arrived as `{}`.
 pub(crate) fn message(v: &Json) -> Result<ChatMessage, String> {
     let mut v = v.clone();
     if let Some(images) = v.get("images") {
@@ -883,15 +812,12 @@ pub(crate) fn message(v: &Json) -> Result<ChatMessage, String> {
     serde_json::from_value(v).map_err(|e| format!("bad message: {e}"))
 }
 
-/// Looks up an environment variable (tests use a fixed set).
 pub(crate) type EnvLookup = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
-/// Where the configuration came from, to load it again.
 pub(crate) struct Source {
     pub config_dir: PathBuf,
     pub env: EnvLookup,
     pub options: Mutex<LoadOptions>,
-    /// A provider kept across reloads instead of the configured one (tests).
     pub provider: Option<Arc<dyn Provider>>,
 }
 
@@ -905,7 +831,6 @@ impl Source {
         }
     }
 
-    /// The plugins folder's plugins, and whether each one's `core.lua` runs.
     pub fn plugins(&self) -> Vec<PluginInfo> {
         let disabled = self.options.lock().unwrap().disabled.clone();
         bone_lua::plugins(&self.config_dir)
@@ -924,7 +849,6 @@ impl Source {
     }
 }
 
-/// `plugins` with the error of each one in `failed`.
 fn mark_failed(mut plugins: Vec<PluginInfo>, failed: &[(String, String)]) -> Vec<PluginInfo> {
     for p in &mut plugins {
         if let Some((_, e)) = failed.iter().find(|(n, _)| *n == p.name) {
@@ -935,22 +859,17 @@ fn mark_failed(mut plugins: Vec<PluginInfo>, failed: &[(String, String)]) -> Vec
     plugins
 }
 
-/// Which plugins a reload leaves out.
 pub(crate) enum Change {
-    /// The same ones as now.
     Same,
     Enable(String),
     Disable(String),
 }
 
 impl Inner {
-    /// The runtime new work uses.
     pub(crate) fn runtime(&self) -> Arc<Runtime> {
         self.runtime.read().unwrap().clone()
     }
 
-    /// The plugins folder's plugins, with the error of each one the running
-    /// configuration left out because its `core.lua` failed.
     pub(crate) fn plugins(&self) -> Vec<PluginInfo> {
         let Some(source) = self.source.as_ref() else {
             return Vec::new();
@@ -958,14 +877,11 @@ impl Inner {
         mark_failed(source.plugins(), &self.runtime().plugin_errors)
     }
 
-    /// Load the configuration again (with `change` applied to the plugins)
-    /// and switch to it. On failure nothing changes.
     pub(crate) async fn reload(&self, change: Change) -> Result<ReloadResult, String> {
         let source = self
             .source
             .as_ref()
             .ok_or("this core was not loaded from a config dir, so it cannot reload")?;
-        // One reload at a time.
         let _one = self.reloading.lock().await;
         let mut options = source.options.lock().unwrap().clone();
         if let Change::Enable(name) | Change::Disable(name) = &change {
@@ -989,14 +905,12 @@ impl Inner {
         }
         let dir = source.config_dir.clone();
         let load_options = options.clone();
-        // Loading runs Lua that may block; keep it off the async workers.
         let env = source.env.clone();
         let loaded = tokio::task::spawn_blocking(move || {
             crate::scripting::load_with_options(&dir, &|k| env(k), &load_options)
         })
         .await
         .map_err(|e| format!("loading stopped: {e}"))??;
-        // Loading a plugin that fails changes nothing: say why.
         if let Change::Enable(name) = &change
             && let Some((_, e)) = loaded.plugin_errors.iter().find(|(n, _)| n == name)
         {
@@ -1021,7 +935,6 @@ impl Inner {
         let old = self.runtime();
         if let Some(s) = &old.scripting {
             warnings.extend(s.shutdown(SHUTDOWN_LIMIT).await);
-            // Its open questions can still be answered while turns use it.
             let mut retired = self.retired.lock().unwrap();
             retired.retain(|w| w.strong_count() > 0);
             retired.push(Arc::downgrade(s));
@@ -1037,8 +950,6 @@ impl Inner {
         Ok(result)
     }
 
-    /// Every Lua thread that may hold an open question: the current one,
-    /// then replaced ones still in use.
     pub(crate) fn all_scripting(&self) -> Vec<Arc<Scripting>> {
         let mut out: Vec<Arc<Scripting>> = self.runtime().scripting.iter().cloned().collect();
         out.extend(
@@ -1052,9 +963,6 @@ impl Inner {
     }
 }
 
-/// A provider's models to switch between: its `models` list, each once, with
-/// `always` (the model in use, the provider's default) put in front when the
-/// list leaves them out.
 pub(crate) fn model_choices(models: &[String], always: &[&String]) -> Vec<String> {
     let mut out: Vec<String> = Vec::with_capacity(models.len() + always.len());
     for m in models {
@@ -1129,8 +1037,6 @@ mod tests {
             serde_json::to_string(&original).unwrap()
         );
 
-        // Exercise the actual converters on both sides of the Lua copy. The
-        // table message is lossy, while its raw counterpart must stay exact.
         let lua = mlua::Lua::new();
         lua.globals()
             .set("s", bone_lua::to_lua(&lua, &snapshot).unwrap())
@@ -1167,7 +1073,6 @@ mod tests {
             copied["summary"],
             json!({ "through": 1, "text": "earlier reply" })
         );
-        // Pins are validated by deserialization, not provider lookup.
         assert_eq!(
             copied["model"],
             json!({ "provider": "not-configured", "model": "sealed-model" })
@@ -1177,7 +1082,6 @@ mod tests {
             .unwrap();
         assert_eq!(reloaded.lock().unwrap().messages[0], original);
 
-        // A model pin with no provider must survive Lua's null -> nil conversion.
         let created = host
             .session_op(&json!({
                 "op": "create", "cwd": dir.path(), "model": { "model": "default-provider" }

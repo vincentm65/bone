@@ -1,10 +1,3 @@
-//! The node tree's layout: a small flexbox over logical pixels. One line
-//! per container, or several for a wrapping row (`flex_wrap`); `grow` and
-//! `shrink`, `gap`, `justify` and `align` (`align_self`), `order`, auto
-//! margins, min/max sizes, percentages, aspect ratios, absolute children,
-//! margins, padding and borders. Text is measured through [`Metrics`], so
-//! the solver knows nothing about the renderer.
-
 use crate::node::{
     Align, Dim, Direction, Edges, Image, Input, Justify, Kind, Node, Overflow, Text, TextInput,
     Transition,
@@ -24,23 +17,14 @@ pub struct Rect {
     pub h: f32,
 }
 
-/// How big text is: `max_width` is where it wraps (`None`: never).
 pub trait Metrics {
     fn text(&self, text: &Text, max_width: Option<f32>) -> Size;
-    /// The prompt field: as wide as it may be, as tall as its text.
     fn input(&self, input: &Input, max_width: Option<f32>) -> Size;
-    /// A text field: as wide as it may be, as tall as its rows.
     fn text_input(&self, input: &TextInput, max_width: Option<f32>) -> Size;
-    /// The height a node whose height is eased (`transition = { height =
-    /// true }`, by its id `key`) is shown at now: `natural`, the height of
-    /// what it holds, unless it is on its way from another.
     fn shown_height(&self, _key: &str, natural: f32, _tr: &Transition) -> f32 {
         natural
     }
-    /// Where such a node's height is going: its `natural` height at the
-    /// `width` it is placed at.
     fn settle_height(&self, _key: &str, _width: f32, _natural: f32, _tr: &Transition) {}
-    /// A picture: its own size, scaled down to the width on offer.
     fn image(&self, image: &Image, max_width: Option<f32>) -> Size {
         let Some((w, h)) = image.natural else {
             return Size::default();
@@ -53,13 +37,10 @@ pub trait Metrics {
     }
 }
 
-/// A node with the border box the solver gave it (margins excluded).
 pub struct Placed<'a> {
     pub node: &'a Node,
     pub rect: Rect,
-    /// Where the children go: `rect` less border and padding.
     pub inner: Rect,
-    /// The children's height in a scroll container (at least `inner`'s).
     pub content: Option<f32>,
     pub children: Vec<Placed<'a>>,
 }
@@ -88,26 +69,19 @@ fn inset(n: &Node) -> Edges {
     }
 }
 
-/// The border box `n` wants when `avail` is the width on offer (`None`:
-/// as much as it likes).
 pub fn natural(n: &Node, avail: Option<f32>, m: &dyn Metrics) -> Size {
     measure(n, avail, false, m)
 }
 
-/// The size `n` has when its border box is `width` wide: its height is
-/// what is asked (`width` is not room on offer, so a maximum is not applied
-/// to it again).
 pub fn natural_at(n: &Node, width: f32, m: &dyn Metrics) -> Size {
     measure(n, Some(width), true, m)
 }
 
-/// The id and transition of a node whose height is eased.
 fn eased(n: &Node) -> Option<(&str, &Transition)> {
     let tr = n.style.transition.as_ref().filter(|t| t.height)?;
     Some((n.id.as_deref()?, tr))
 }
 
-/// [`natural_of`], at the height an eased node is shown at now.
 fn measure(n: &Node, avail: Option<f32>, definite: bool, m: &dyn Metrics) -> Size {
     let size = natural_of(n, avail, definite, m);
     match eased(n) {
@@ -119,19 +93,15 @@ fn measure(n: &Node, avail: Option<f32>, definite: bool, m: &dyn Metrics) -> Siz
     }
 }
 
-/// The border box `n`'s content gives it.
 fn natural_of(n: &Node, avail: Option<f32>, definite: bool, m: &dyn Metrics) -> Size {
     let s = &n.style;
     let inset = inset(n);
     let explicit_w = match (definite, avail) {
         (true, Some(w)) => Some(w),
         _ => resolve(s.width, avail.unwrap_or(0.0)).filter(|_| {
-            // A percentage of nothing is automatic.
             avail.is_some() || matches!(s.width, Dim::Px(_))
         }),
     };
-    // Text wraps where it is allowed to end: the width on offer, or less
-    // when the node has a maximum.
     let limit = resolve(s.max_width, avail.unwrap_or(0.0))
         .filter(|_| !definite && (avail.is_some() || matches!(s.max_width, Dim::Px(_))));
     let content_avail = explicit_w
@@ -162,7 +132,6 @@ fn natural_of(n: &Node, avail: Option<f32>, definite: bool, m: &dyn Metrics) -> 
             let outer = |(z, mg): &(Size, Edges)| (z.w + mg.horizontal(), z.h + mg.vertical());
             match s.direction {
                 Direction::Row if s.flex_wrap && content_avail.is_some() => {
-                    // Lines as wide as there is room for, one under another.
                     let room = content_avail.unwrap_or(0.0);
                     let (mut width, mut height) = (0.0f32, 0.0f32);
                     let (mut line_w, mut line_h, mut lines) = (0.0f32, 0.0f32, 0);
@@ -190,8 +159,6 @@ fn natural_of(n: &Node, avail: Option<f32>, definite: bool, m: &dyn Metrics) -> 
                     let width = sizes.iter().map(|x| outer(x).0).sum::<f32>()
                         + gap * sizes.len().saturating_sub(1) as f32;
                     let height = if let Some(room) = content_avail {
-                        // Measure at the same widths placement will use, not
-                        // at the full row width offered to each child above.
                         let items: Vec<_> = n
                             .children
                             .iter()
@@ -238,8 +205,6 @@ fn natural_of(n: &Node, avail: Option<f32>, definite: bool, m: &dyn Metrics) -> 
     }
 }
 
-/// Share the main-axis room identically during measurement and placement.
-/// Each item is its node, base size and total main-axis margin.
 fn flex_sizes(items: &[(&Node, f32, f32)], room: f32, gap: f32, row: bool) -> Vec<f32> {
     let used: f32 = items.iter().map(|(_, size, margin)| size + margin).sum();
     let free = room - used - gap * items.len().saturating_sub(1) as f32;
@@ -271,11 +236,7 @@ fn flex_sizes(items: &[(&Node, f32, f32)], room: f32, gap: f32, row: bool) -> Ve
         .collect()
 }
 
-/// Lay `n` out in the border box `rect`.
 pub fn place<'a>(n: &'a Node, rect: Rect, m: &dyn Metrics) -> Placed<'a> {
-    // An eased node is shown at `rect` but lays out what it holds at its
-    // natural height (cut at its edge while it moves there), and says that
-    // that is where its height is going.
     let shown = rect;
     let rect = match eased(n) {
         Some((key, tr)) => {
@@ -300,7 +261,6 @@ pub fn place<'a>(n: &'a Node, rect: Rect, m: &dyn Metrics) -> Placed<'a> {
     let row = s.direction == Direction::Row;
     let mut flow: Vec<&Node> = n.children.iter().filter(|c| !c.style.absolute).collect();
     flow.sort_by_key(|c| c.style.order);
-    // A scroll container lays its children out at their full length.
     let scroll = s.overflow == Overflow::Scroll;
     let mut content = None;
     if scroll && row {
@@ -315,8 +275,6 @@ pub fn place<'a>(n: &'a Node, rect: Rect, m: &dyn Metrics) -> Placed<'a> {
         content = Some(inner.h);
     }
 
-    // Each child's border box: the main size is flexed below, the cross
-    // size follows from it.
     struct Item<'a> {
         node: &'a Node,
         mg: Edges,
@@ -395,7 +353,6 @@ pub fn place<'a>(n: &'a Node, rect: Rect, m: &dyn Metrics) -> Placed<'a> {
     let room = if row { inner.w } else { inner.h };
     let (main_gap, cross_gap) = (s.main_gap(), s.cross_gap());
 
-    // The lines: one, or for a wrapping row as many as the room needs.
     let mut lines: Vec<std::ops::Range<usize>> = Vec::new();
     if s.flex_wrap && row {
         let (mut start, mut used) = (0, 0.0);
@@ -416,7 +373,6 @@ pub fn place<'a>(n: &'a Node, rect: Rect, m: &dyn Metrics) -> Placed<'a> {
     let mut children: Vec<Placed> = Vec::with_capacity(items.len());
     let mut cross_cursor = if row { inner.y } else { inner.x };
     for line in lines {
-        // Flex along the main axis.
         let slice = &mut items[line.clone()];
         let count = slice.len();
         let gaps = main_gap * count.saturating_sub(1) as f32;
@@ -432,7 +388,6 @@ pub fn place<'a>(n: &'a Node, rect: Rect, m: &dyn Metrics) -> Placed<'a> {
                 i.h = size;
             }
         }
-        // A row's heights are known only now that its widths are final.
         let wrapped = s.flex_wrap && row;
         if row {
             let natural_h: Vec<f32> = slice
@@ -448,7 +403,6 @@ pub fn place<'a>(n: &'a Node, rect: Rect, m: &dyn Metrics) -> Placed<'a> {
                     ratio(cs, i.w, nat).1
                 })
                 .collect();
-            // The line is as tall as its tallest, or as the box when alone.
             let line_h = if wrapped {
                 slice
                     .iter()
@@ -489,8 +443,6 @@ pub fn place<'a>(n: &'a Node, rect: Rect, m: &dyn Metrics) -> Placed<'a> {
             inner.w
         };
 
-        // Along the main axis: auto margins take the free space, else
-        // `justify` places it.
         let used: f32 = slice.iter().map(|i| main_of(i) + margin_main(i)).sum();
         let left = (room - used - gaps).max(0.0);
         let autos: usize = slice
@@ -567,10 +519,8 @@ pub fn place<'a>(n: &'a Node, rect: Rect, m: &dyn Metrics) -> Placed<'a> {
         }
         cross_cursor += cross_size + cross_gap;
     }
-    // Out of the flow, over the rest.
     let mut over: Vec<&Node> = n.children.iter().filter(|c| c.style.absolute).collect();
     over.sort_by_key(|c| c.style.z);
-    // Behind the flow (a negative `z`) or over it.
     let mut behind = 0;
     for c in over {
         let placed = place(c, anchored(c, rect, m), m);
@@ -585,7 +535,6 @@ pub fn place<'a>(n: &'a Node, rect: Rect, m: &dyn Metrics) -> Placed<'a> {
         node: n,
         rect: shown,
         inner: if scroll {
-            // The room the children scroll in, not their length.
             Rect {
                 w: if row { viewport.w } else { inner.w },
                 h: if row { inner.h } else { viewport.h },
@@ -599,9 +548,6 @@ pub fn place<'a>(n: &'a Node, rect: Rect, m: &dyn Metrics) -> Placed<'a> {
     }
 }
 
-/// Where an absolute node goes in its parent's border box `p`: `left` and
-/// `right` (or `top` and `bottom`) together give its size; one alone puts
-/// its edge there; neither puts it at the start.
 fn anchored(c: &Node, p: Rect, m: &dyn Metrics) -> Rect {
     let s = &c.style;
     let at = |d: Dim, whole: f32| resolve(d, whole);
@@ -640,7 +586,6 @@ fn anchored(c: &Node, p: Rect, m: &dyn Metrics) -> Rect {
     Rect { x, y, w, h }
 }
 
-/// The height a column's children take at width `w`.
 fn content_height(n: &Node, w: f32, m: &dyn Metrics) -> f32 {
     let s = &n.style;
     let heights: f32 = n
@@ -674,7 +619,6 @@ fn content_height(n: &Node, w: f32, m: &dyn Metrics) -> f32 {
     heights + s.main_gap() * flowing.saturating_sub(1) as f32
 }
 
-/// The width a row's children take side by side.
 fn content_width(n: &Node, m: &dyn Metrics) -> f32 {
     let s = &n.style;
     let flowing: Vec<&Node> = n.children.iter().filter(|c| !c.style.absolute).collect();
@@ -697,7 +641,6 @@ mod tests {
     use crate::node::{Colors, Rgba, Sink, TextStyle, parse};
     use mlua::Lua;
 
-    /// Ten wide a character, twenty tall a line, wrapping on characters.
     struct Fixed;
 
     impl Metrics for Fixed {
@@ -813,7 +756,6 @@ mod tests {
     fn auto_sizes_shrink_and_text_wraps_to_what_is_left() {
         let n = tree("{ direction = 'row', { text = 'aaaaaaaaaa' }, { width = 40 } }");
         let p = lay(&n, 100.0, 100.0);
-        // 100 wide: the 40 stays, the text gets 60 and wraps to two lines.
         assert_eq!(p.children[1].rect.w, 40.0);
         assert_eq!(p.children[0].rect.w, 60.0);
     }
@@ -825,7 +767,6 @@ mod tests {
                 "{{ {{ direction = 'row', gap = 10, padding = 5, align = 'end', {{ width = 30, height = 20 }}, {{ text = '{}', grow = 1 }} }} }}",
                 "a".repeat(chars)
             ));
-            // 110 - 10 padding - 30 button - 10 gap = 60 for text.
             let height = 10.0 + ((chars as f32 / 6.0).ceil() * 20.0);
             let size = natural_at(&n, 110.0, &Fixed);
             assert_eq!(size.h, height, "{chars} characters");
@@ -867,7 +808,6 @@ mod tests {
             "{ { height = 30 }, { position = 'absolute', right = 10, bottom = 5, width = 40, height = 20 }, { height = 30 } }",
         );
         let p = lay(&n, 100.0, 100.0);
-        // The two flow children stack; the absolute one is last, bottom right.
         assert_eq!(
             rects(&p),
             vec![
@@ -884,7 +824,6 @@ mod tests {
             "{ margin = { 16, 0, 6, 0 }, direction = 'row', justify = 'end', align = 'start', { max_width = '78%', padding = { 10, 14, 10, 14 }, { text = 'hello' } } }",
         );
         let p = lay(&n, 1000.0, 700.0);
-        // 20 of text and 20 of padding; the wrapper has no height of its own.
         assert_eq!(p.children[0].rect.h, 40.0, "{:?}", p.children[0].rect);
     }
 
@@ -901,7 +840,6 @@ mod tests {
                 (0.0, 26.0, 40.0, 20.0)
             ]
         );
-        // Its height at that width is two lines and the space between.
         let z = natural(&n, Some(100.0), &Fixed);
         assert_eq!(z.h, 46.0);
     }
@@ -911,7 +849,6 @@ mod tests {
         let n = tree(
             "{ direction = 'row', align = 'start', { width = 20, height = 10, order = 2 }, { width = 20, height = 10, align_self = 'end', order = 1 }, { width = 20, height = 10, margin = { 0, 0, 0, 'auto' }, order = 3 } }",
         );
-        // Second first (order 1), then the first; the third is pushed to the end.
         assert_eq!(
             rects(&lay(&n, 100.0, 40.0)),
             vec![
@@ -960,7 +897,6 @@ mod tests {
     fn natural_size_wraps_text_at_the_width_on_offer() {
         let n = tree("{ padding = 10, { text = 'aaaaaaaaaa' } }");
         let z = natural(&n, Some(70.0), &Fixed);
-        // 70 - 20 padding = 50 for text: 5 per line, 2 lines.
         assert_eq!((z.w, z.h), (70.0, 60.0));
     }
 }

@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# Render the app icon from crates/bone-gui/assets/icon.svg: icon-512.png
-# (the macOS Dock icon, built into bone-gui) and crates/bone/assets/icon.ico
-# (the Windows icon, built into bone.exe) and icon.icns (macOS, for the
-# Bone.app `bone desktop` makes). Needs rsvg-convert and python3.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -15,7 +11,6 @@ for s in "${sizes[@]}"; do
   rsvg-convert -w "$s" -h "$s" "$svg" -o "$tmp/$s.png"
 done
 mkdir -p "$root/crates/bone/assets"
-# Every size is stored as PNG inside the .ico (Vista and later read it).
 python3 - "$root/crates/bone/assets/icon.ico" "$tmp" "${sizes[@]}" <<'PY'
 import struct, sys
 out, tmp, sizes = sys.argv[1], sys.argv[2], [int(s) for s in sys.argv[3:]]
@@ -29,7 +24,6 @@ for s, data in zip(sizes, pngs):
 open(out, "wb").write(head + entries + b"".join(pngs))
 PY
 
-# macOS: icon.icns for the Bone.app `bone desktop` makes (PNG entries).
 for s in 512 1024; do
   rsvg-convert -w "$s" -h "$s" "$svg" -o "$tmp/$s.png"
 done

@@ -21,8 +21,6 @@ if (!packageName) {
   process.exit(1);
 }
 
-// The native binary has no self-update, so handle `bone update` here through
-// npm. This also avoids Windows' lock on the running bone.exe.
 if (args[0] === 'update') {
   console.log('Updating bone through npm...');
   const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
@@ -45,8 +43,6 @@ try {
   process.exit(1);
 }
 
-// The desktop GUI is its own binary, so the TUI one needs no window system
-// libraries (and still starts on a server without a desktop).
 const nativeDir = path.dirname(packageJson);
 const guiExe = process.platform === 'win32' ? 'bone-gui.exe' : 'bone-gui';
 const guiBin = path.join(nativeDir, 'bin', guiExe);
@@ -56,8 +52,6 @@ if (gui && !fs.existsSync(guiBin)) {
   process.exit(1);
 }
 
-// `bone desktop [--remove]`: a Start menu / Applications / app menu entry
-// for the desktop app (see desktop.js).
 if (args[0] === 'desktop') {
   const desktop = require('./desktop');
   const remove = args.includes('--remove');
@@ -70,8 +64,6 @@ if (args[0] === 'desktop') {
   process.exit(0);
 }
 
-// The desktop app runs on its own: the terminal is free again at once, and
-// closing it leaves the window open.
 if (gui) {
   const child = spawn(guiBin, args, {
     detached: true,

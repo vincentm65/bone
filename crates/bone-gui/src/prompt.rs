@@ -1,7 +1,3 @@
-//! The prompt for Lua, as the TUI has it: the cursor and selection (the
-//! text field's), editing it from Lua (`bone.prompt.insert`,
-//! `set_range`, `select`, …), and recalling sent messages with up and down.
-
 use bone_proto::types::ImageAttachment;
 use bone_ui::editor::{Pos, TextBuffer};
 use bone_ui::lua::{args, err, ret};
@@ -10,26 +6,17 @@ use mlua::{Lua, MultiValue, Table, Value};
 
 use crate::Gui;
 
-/// What is kept of the prompt besides its text: the cursor and selection,
-/// and where up and down are in what was sent.
 #[derive(Default)]
 pub(crate) struct PromptState {
-    /// Where the selection starts and the cursor is, in chars from the
-    /// start (equal: no selection).
     pub anchor: usize,
     pub cursor: usize,
-    /// Long pastes, as (placeholder in the text, what was pasted).
     pub pastes: Vec<(String, String)>,
-    /// `bone.ui.prompt_highlight`'s styles and ghost text, and the text,
-    /// anchor and cursor they were asked for (None: ask again).
     pub marks: PromptMarks,
     pub marks_for: Option<(String, usize, usize)>,
-    /// The entry recalled, and the draft that was there before.
     pub(crate) history_pos: Option<usize>,
     pub(crate) saved: Option<(String, Vec<ImageAttachment>)>,
 }
 
-/// These ops. `Err(a)` hands the arguments to the next dispatcher.
 pub(crate) fn dispatch(
     gui: &mut Gui,
     lua: &Lua,
@@ -55,7 +42,6 @@ pub(crate) fn dispatch(
     })
 }
 
-/// Every prompt change from Lua; then the event.
 fn edit(gui: &mut Gui, op: &str, x: Value, y: Value, text: Option<String>) -> mlua::Result<()> {
     let mut t = gui.buffer();
     match op {
@@ -91,7 +77,6 @@ fn edit(gui: &mut Gui, op: &str, x: Value, y: Value, text: Option<String>) -> ml
     Ok(())
 }
 
-/// A position from Lua: `{ row, col }` or an offset in chars.
 fn pos_arg(t: &TextBuffer, v: Value) -> mlua::Result<Pos> {
     let n = |v: Value, what: &str| -> mlua::Result<usize> {
         match v {
@@ -118,7 +103,6 @@ pub(crate) fn pos_out(lua: &Lua, (row, col): Pos) -> mlua::Result<Table> {
 }
 
 impl Gui {
-    /// The prompt as an editor buffer: its text, cursor and selection.
     pub(crate) fn buffer(&self) -> TextBuffer {
         let mut t = TextBuffer::default();
         t.set_text(&self.draft);
@@ -132,7 +116,6 @@ impl Gui {
         t
     }
 
-    /// Take the text, cursor and selection of `t`.
     pub(crate) fn set_buffer(&mut self, t: &TextBuffer) {
         self.draft = t.text();
         let cursor = t.offset(t.cursor());
@@ -145,14 +128,11 @@ impl Gui {
         self.prompt.cursor = cursor;
     }
 
-    /// Put the cursor at the end of the text (after Lua replaced it).
     pub(crate) fn cursor_to_end(&mut self) {
         let end = self.draft.chars().count();
         (self.prompt.anchor, self.prompt.cursor) = (end, end);
     }
 
-    /// The cursor and selection as `prompt/changed` and `bone.prompt.info`
-    /// give them: `{ row, col }` positions.
     pub(crate) fn cursor_json(&self) -> (serde_json::Value, serde_json::Value) {
         let t = self.buffer();
         let pos = |(row, col): Pos| serde_json::json!({ "row": row, "col": col });
@@ -162,9 +142,6 @@ impl Gui {
         (pos(t.cursor()), selection)
     }
 
-    /// Up or down on the prompt: the line above or below, else the message
-    /// or command sent in this chat before or after. Returns whether it did
-    /// anything.
     pub(crate) fn vertical(&mut self, up: bool) -> bool {
         let mut t = self.buffer();
         let moved = if up { t.up() } else { t.down() };
@@ -181,7 +158,6 @@ impl Gui {
         let pos = match (p.history_pos, up) {
             (None, true) => Some(len - 1),
             (None, false) => return false,
-            // The list may have shrunk since (a queued message taken back).
             (Some(i), true) => Some(i.min(len).saturating_sub(1)),
             (Some(i), false) if i + 1 < len => Some(i + 1),
             (Some(_), false) => None,
@@ -201,8 +177,6 @@ impl Gui {
         true
     }
 
-    /// Text pasted into the window: into the prompt, a long one as a
-    /// placeholder expanded when it is sent, as in the TUI.
     pub(crate) fn paste(&mut self, text: &str) {
         bone_ui::lua::input::flush_pending(self);
         let context = bone_ui::lua::Host::context(self).name().to_owned();
@@ -228,12 +202,10 @@ impl Gui {
         self.prompt_changed();
     }
 
-    /// The prompt on screen has the keyboard.
     pub(crate) fn prompt_has_keys(&self) -> bool {
         bone_ui::lua::Host::prompt_focused(self, self.current)
     }
 
-    /// The prompt's text with long pastes in full.
     pub(crate) fn expanded(&self) -> String {
         let mut text = self.draft.clone();
         for (token, content) in &self.prompt.pastes {
@@ -242,7 +214,6 @@ impl Gui {
         text
     }
 
-    /// Backspace; a paste's placeholder goes in one.
     pub(crate) fn backspace(&mut self) {
         let mut t = self.buffer();
         let (row, col) = t.cursor();
@@ -255,9 +226,6 @@ impl Gui {
         self.prompt_changed();
     }
 
-    /// `bone.ui.prompt_highlight` for the prompt as it is now: asked again
-    /// only when its text, cursor or selection changed, or the view was
-    /// built again (options, colors, a reload).
     pub(crate) fn prompt_marks(&mut self, width_cols: u16) -> PromptMarks {
         if !self.marks_fresh() {
             self.prompt.marks = if self.draft.is_empty() {
@@ -273,14 +241,12 @@ impl Gui {
         self.prompt.marks.clone()
     }
 
-    /// Whether the marks were asked for the prompt as it is now.
     pub(crate) fn marks_fresh(&self) -> bool {
         let p = &self.prompt;
         (p.marks_for.as_ref())
             .is_some_and(|(t, a, c)| t == &self.draft && *a == p.anchor && *c == p.cursor)
     }
 
-    /// Whether up or down is recalling history now.
     pub(crate) fn browsing_history(&self) -> bool {
         self.prompt.history_pos.is_some()
     }

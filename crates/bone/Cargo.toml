@@ -18,16 +18,11 @@ tokio = { workspace = true, features = ["rt-multi-thread", "signal"] }
 libc.workspace = true
 
 [build-dependencies]
-# The Windows icon resource (build.rs).
 embed-resource = "3"
 
 [features]
-# The desktop GUI (`bone --gui`) is built in by default; the TUI costs little
-# extra. Build TUI-only with `--no-default-features`.
 default = ["gui"]
 gui = ["dep:bone-gui"]
-# Windows: no console window (a desktop program). For the npm package's
-# bone-gui.exe, which is only started for the GUI.
 windowed = []
 
 [dev-dependencies]
@@ -39,6 +34,5 @@ tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "process", "time", "net", "io-util"] }
 libc.workspace = true
 
-# The clipboard test's owner; on Linux it uses wl-copy or xclip.
 [target.'cfg(any(target_os = "macos", windows))'.dev-dependencies]
 arboard = "3.6"

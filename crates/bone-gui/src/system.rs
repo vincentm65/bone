@@ -1,8 +1,3 @@
-//! The desktop's own services for Lua (`bone.gui.notify`, `open_file`,
-//! `save_file`): notifications, and the system's file dialogs. Each runs in
-//! the background; a dialog's answer comes back to its callback on the UI
-//! thread.
-
 use std::path::PathBuf;
 
 use bone_ui::lua::{Host, args, drop_callback, err, opt, ret, store_callback};
@@ -10,7 +5,6 @@ use mlua::{Function, Lua, MultiValue, Table, Value};
 
 use crate::Gui;
 
-/// These ops; `None` for an op that is not one of them.
 pub(crate) fn dispatch(
     gui: &mut Gui,
     lua: &Lua,
@@ -54,7 +48,6 @@ pub(crate) fn dispatch(
     })
 }
 
-/// A file dialog from `{ title, dir, filters = { { "Images", { "png" } } } }`.
 fn dialog(gui: &Gui, opts: &Option<Table>) -> mlua::Result<rfd::AsyncFileDialog> {
     let mut d = rfd::AsyncFileDialog::new();
     if let Some(title) = opt::<String>(opts, "title")? {
@@ -76,8 +69,6 @@ fn dialog(gui: &Gui, opts: &Option<Table>) -> mlua::Result<rfd::AsyncFileDialog>
     Ok(d)
 }
 
-/// Give a dialog's answer to its callback: the path (a list of them with
-/// `multiple`), or nil when it was cancelled.
 fn answer(gui: &mut Gui, cb: u64, paths: Vec<PathBuf>, multiple: bool) {
     let text: Vec<String> = paths
         .iter()
@@ -91,7 +82,6 @@ fn answer(gui: &mut Gui, cb: u64, paths: Vec<PathBuf>, multiple: bool) {
     let _ = gui.with_api(|lua| drop_callback(lua, cb));
 }
 
-/// A desktop notification; one that cannot be shown is a status message.
 fn notify(gui: &mut Gui, title: String, body: String) {
     let show = async move {
         tokio::task::spawn_blocking(move || {

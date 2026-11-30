@@ -1,19 +1,3 @@
-//! What a Lua reload hands from the outgoing configuration to the incoming
-//! one, in memory and never on disk: the plain tables plugins (and the
-//! runtime, and the user's config) return from `bone.plugin.carry`, and the
-//! running jobs the incoming configuration takes over with `bone.job.adopt`
-//! (a terminal keeps its program, screen and scrollback).
-//!
-//! A plugin whose own Lua files changed since it loaded hands nothing over:
-//! it starts fresh, and since nothing told the new state its jobs' ids,
-//! they end with the outgoing state as before.
-//!
-//! A frontend's reload: [`collect`] while the outgoing state is current,
-//! then the incoming state loads (`bone.plugin.carried` and
-//! `bone.job.adopt` work while it loads and in `ready`), then [`accept`]
-//! with the outgoing side's jobs (before its shutdown hooks run, so they
-//! cannot stop what was taken) or [`reject`]; [`finish`] either way.
-
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -25,11 +9,8 @@ use super::plugins::{plugin, release_callbacks};
 use super::{Host, Owned, args, drop_callback, err, json as ret_json, opt, own, ret, store_callback};
 use crate::jobs::Jobs;
 
-/// A `bone.plugin.carry` function: its owner (`None`: the runtime or the
-/// user's config), its key, and the stored callback.
 pub type CarryHook = (Option<String>, String, u64);
 
-/// A job the incoming state takes over, and its callbacks there.
 pub struct Claim {
     pub id: u64,
     pub on_stdout: Option<u64>,
@@ -37,17 +18,13 @@ pub struct Claim {
     pub on_exit: Option<u64>,
 }
 
-/// Kept by the frontend outside its Lua sides, for the length of a reload.
 #[derive(Default)]
 pub struct Handover {
-    /// The incoming state is loading.
     pub open: bool,
-    /// What each carry function returned, by owner and key.
     pub carried: HashMap<(Option<String>, String), Json>,
     pub claims: Vec<Claim>,
 }
 
-/// The ops; `Err` gives the arguments back for an op that is not one.
 pub(super) fn dispatch<H: Host>(
     h: &mut H,
     lua: &Lua,
@@ -59,7 +36,6 @@ pub(super) fn dispatch<H: Host>(
             let cb = store_callback(h, lua, f)?;
             let owner = h.owners().owner.clone();
             let hooks = &mut *h.plugin_store().carry_hooks;
-            // One per owner and key: a second carry replaces the first.
             let old: Vec<u64> = (hooks.iter())
                 .filter(|(o, k, _)| *o == owner && *k == key)
                 .map(|(_, _, cb)| *cb)
@@ -83,9 +59,6 @@ pub(super) fn dispatch<H: Host>(
     })
 }
 
-/// `bone.job.adopt(id, { on_stdout, on_stderr, on_exit })`: during a
-/// reload, take over the outgoing state's job `id` once the reload is
-/// accepted. False outside a reload.
 fn adopt_op<H: Host>(h: &mut H, lua: &Lua, a: MultiValue) -> mlua::Result<MultiValue> {
     let (id, opts): (u64, Option<Table>) = args(lua, a)?;
     if !h.handover().open {
@@ -129,9 +102,6 @@ fn adopt_op<H: Host>(h: &mut H, lua: &Lua, a: MultiValue) -> mlua::Result<MultiV
     ret(lua, true)
 }
 
-/// Before the incoming state loads, with the outgoing one current: call the
-/// carry functions of the runtime, the user's config, and every plugin
-/// whose files are as they were when it loaded, and keep what they return.
 pub fn collect<H: Host>(h: &mut H) {
     let hooks: Vec<CarryHook> = h.plugin_store().carry_hooks.clone();
     let mut same: HashMap<String, bool> = HashMap::new();
@@ -168,10 +138,6 @@ pub fn collect<H: Host>(h: &mut H) {
     ho.open = true;
 }
 
-/// The reload was taken, and the incoming state is current: move each
-/// claimed job out of the outgoing side's `old` jobs into this side's, with
-/// its new callbacks. A claim on a job that is gone, has ended or was
-/// already taken lets its callbacks go.
 pub fn accept<H: Host>(h: &mut H, old: &mut Jobs) {
     let claims = std::mem::take(&mut h.handover().claims);
     let mut unused = Vec::new();
@@ -191,19 +157,14 @@ pub fn accept<H: Host>(h: &mut H, old: &mut Jobs) {
     h.changed();
 }
 
-/// The reload was not taken: the claims' callbacks went with the rejected
-/// state, and the outgoing state keeps its jobs.
 pub fn reject<H: Host>(h: &mut H) {
     h.handover().claims.clear();
 }
 
-/// The reload is over: nothing more is handed over.
 pub fn finish<H: Host>(h: &mut H) {
     *h.handover() = Handover::default();
 }
 
-/// The Lua a frontend runs from plugin folder `dir`, as one number: every
-/// `.lua` file in it but the core's `core.lua`, by path and contents.
 pub fn fingerprint(dir: &Path) -> u64 {
     let mut files = Vec::new();
     lua_files(dir, dir, &mut files);

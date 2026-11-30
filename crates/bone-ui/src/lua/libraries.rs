@@ -1,12 +1,8 @@
-//! UI libraries for Lua (`/tui`): which library is in use, and making,
-//! choosing and deleting one.
-
 use bone_lua::to_lua;
 use mlua::{Lua, MultiValue};
 
 use super::{Host, args, err, ret};
 
-/// The ops; `Err` gives the arguments back for an op that is not one.
 pub fn dispatch<H: Host>(
     h: &mut H,
     lua: &Lua,
@@ -34,8 +30,6 @@ pub fn dispatch<H: Host>(
             let dir = dir.as_deref();
             let info = serde_json::json!({
                 "active": dir.and_then(bone_lua::tui_library).unwrap_or_else(|| "standard".into()),
-                // What this frontend draws with (the GUI leaves out a
-                // library made for the terminal).
                 "drawn": dir.and_then(|d| bone_lua::library(d, h.side())).unwrap_or_else(|| "standard".into()),
                 "custom": dir.map(bone_lua::tui_libraries).unwrap_or_default(),
                 "dir": dir.map(|d| d.join("libraries").to_string_lossy().into_owned()),

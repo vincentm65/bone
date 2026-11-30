@@ -1,4 +1,3 @@
-//! The `bone` binary in headless mode, over stdio and a Unix socket.
 #![cfg_attr(not(unix), allow(unused_imports))]
 
 use std::path::Path;
@@ -17,7 +16,6 @@ fn bone(data: &Path) -> Command {
     cmd.env("BONE_BASE_URL", "http://127.0.0.1:9")
         .env("BONE_MODEL", "m")
         .env("BONE_DATA_DIR", data)
-        // Never read the developer's real ~/.bone.
         .env("BONE_CONFIG_DIR", data)
         .kill_on_drop(true);
     cmd
@@ -104,7 +102,6 @@ async fn socket_serves_many_clients_and_cleans_up() {
         .unwrap();
     assert_eq!(event.parse::<Echoed>().unwrap().unwrap().text, "hi");
 
-    // `shutdown` closes one connection, not the server.
     a.shutdown().await.unwrap();
     b.request::<Echo>(EchoParams {
         text: "still here".into(),
@@ -112,7 +109,6 @@ async fn socket_serves_many_clients_and_cleans_up() {
     .await
     .unwrap();
 
-    // A second server on the same live socket refuses to start.
     let second = bone(data.path())
         .args(["--headless", "--listen"])
         .arg(&sock)
@@ -123,7 +119,6 @@ async fn socket_serves_many_clients_and_cleans_up() {
     assert!(!second.success());
     assert!(sock.exists());
 
-    // SAFETY: plain syscall on our own child.
     unsafe { libc::kill(server.id().unwrap() as i32, libc::SIGTERM) };
     let status = timeout(Duration::from_secs(5), server.wait())
         .await
@@ -138,7 +133,6 @@ async fn socket_serves_many_clients_and_cleans_up() {
 async fn stale_socket_is_replaced() {
     let data = tempfile::tempdir().unwrap();
     let sock = data.path().join("bone.sock");
-    // Bound and dropped: the file stays but nothing listens.
     drop(std::os::unix::net::UnixListener::bind(&sock).unwrap());
 
     let _server = bone(data.path())
@@ -185,7 +179,6 @@ async fn attaching_skips_core_config_even_with_empty_overrides() {
     let home = tempfile::tempdir().unwrap();
     let config = home.path().join(".bone");
     std::fs::create_dir_all(&config).unwrap();
-    // Both implicit and explicit attach must ignore even a broken core config.
     std::fs::write(config.join("core.lua"), "error('CORE_MUST_NOT_LOAD')").unwrap();
     let runtime = tempfile::tempdir().unwrap();
     let sock = runtime.path().join("bone3/bone.sock");
@@ -223,7 +216,6 @@ async fn attaching_skips_core_config_even_with_empty_overrides() {
             .unwrap()
             .unwrap();
         let stderr = String::from_utf8_lossy(&output.stderr);
-        // No terminal is available, so the TUI exits after its successful attach.
         assert_eq!(output.status.code(), Some(1), "{stderr}");
         assert!(!stderr.contains("CORE_MUST_NOT_LOAD"), "{stderr}");
         assert!(!stderr.contains("cannot connect"), "{stderr}");
@@ -249,7 +241,6 @@ async fn core_config_errors_keep_exit_code_two() {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn signals_end_the_shell_jobs_too() {
-    // Running, not a zombie waiting to be reaped.
     let running = |pid: &str| {
         !pid.is_empty()
             && std::fs::read_to_string(format!("/proc/{pid}/stat"))
@@ -257,7 +248,6 @@ async fn signals_end_the_shell_jobs_too() {
     };
     for signal in [libc::SIGHUP, libc::SIGTERM] {
         let data = tempfile::tempdir().unwrap();
-        // A model that starts a background job, then waits on a foreground one.
         let lua = r#"local n = 0
           bone.provider.register("jobs", { complete = function()
             n = n + 1
@@ -297,7 +287,6 @@ async fn signals_end_the_shell_jobs_too() {
             sleep(Duration::from_millis(50)).await;
         }
         assert!(pids.iter().all(|p| running(p)), "jobs never started");
-        // SAFETY: plain syscall on our own child.
         unsafe { libc::kill(child.id().unwrap() as i32, signal) };
         timeout(Duration::from_secs(5), child.wait())
             .await
@@ -306,7 +295,6 @@ async fn signals_end_the_shell_jobs_too() {
         sleep(Duration::from_millis(300)).await;
         let left: Vec<_> = pids.iter().filter(|p| running(p)).collect();
         for p in &left {
-            // SAFETY: plain syscall; leave nothing behind either way.
             unsafe { libc::kill(-p.parse::<i32>().unwrap(), libc::SIGKILL) };
         }
         assert!(left.is_empty(), "signal {signal}: {left:?} outlived bone");
@@ -319,7 +307,6 @@ async fn nohup_still_keeps_a_core_running() {
     let data = tempfile::tempdir().unwrap();
     let mut cmd = bone(data.path());
     cmd.arg("--headless").stdin(Stdio::piped());
-    // SAFETY: async-signal-safe; ignores SIGHUP in the child, as nohup does.
     unsafe {
         cmd.pre_exec(|| {
             (libc::signal(libc::SIGHUP, libc::SIG_IGN) != libc::SIG_ERR)
@@ -329,7 +316,6 @@ async fn nohup_still_keeps_a_core_running() {
     };
     let mut child = cmd.spawn().unwrap();
     sleep(Duration::from_millis(500)).await;
-    // SAFETY: plain syscall on our own child.
     unsafe { libc::kill(child.id().unwrap() as i32, libc::SIGHUP) };
     sleep(Duration::from_millis(500)).await;
     assert!(

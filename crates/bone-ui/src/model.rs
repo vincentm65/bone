@@ -1,7 +1,3 @@
-//! The Lua UI model: what `bone.ui` describes, parsed from Lua values —
-//! lines of styled items, the layout tree, the prompt box and its marks, and
-//! the spinner. Frontends draw these; nothing here draws.
-
 use mlua::{Table, Value};
 use serde_json::Value as Json;
 
@@ -9,32 +5,23 @@ use crate::text::{sanitize, truncate, width};
 
 const SPINNER: &[char] = &['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 
-/// `bone.ui.prompt`, as Rust needs it to lay out and draw the box.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PromptSpec {
     pub prefix: Vec<Item>,
-    /// Before wrapped and later rows; default: blank, as wide as `prefix`.
     pub continuation: Option<Vec<Item>>,
     pub placeholder: Vec<Item>,
     pub border: Option<Border>,
-    /// A highlight group filling the box.
     pub background: Option<String>,
-    /// Blank rows above and below the text, and columns beside it, inside
-    /// the border.
     pub pad_rows: u16,
     pub pad_cols: u16,
-    /// Text rows the box shows at least, and at most (default
-    /// `bone.o.prompt_max_height`).
     pub min_rows: usize,
     pub max_rows: Option<usize>,
-    /// `top`/`bottom` lines are set: they get a row even without a border.
     pub has_top: bool,
     pub has_bottom: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Border {
-    /// Top-left, top-right, bottom-left, bottom-right, horizontal, vertical.
     pub chars: [char; 6],
     pub hl: String,
     pub top: bool,
@@ -51,7 +38,6 @@ const BORDERS: [(&str, &str); 5] = [
     ("ascii", "++++-|"),
 ];
 
-/// `border = "rounded"`, `true`, or `{ style | chars, hl, sides = "tblr" }`.
 pub fn border_of(v: Value) -> mlua::Result<Option<Border>> {
     let (style, hl, sides) = match v {
         Value::Nil | Value::Boolean(false) => return Ok(None),
@@ -92,7 +78,6 @@ pub fn border_of(v: Value) -> mlua::Result<Option<Border>> {
     }))
 }
 
-/// A styled range of the prompt: 0-based row, chars `from..to`.
 #[derive(Debug, Clone)]
 pub struct Mark {
     pub row: usize,
@@ -108,21 +93,14 @@ pub struct PromptMarks {
     pub ghost_hl: String,
 }
 
-/// How much room a layout node takes along its split.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Size {
-    /// Its natural size: a region's own `size` or content, the prompt's
-    /// text, one row for the statusline and divider.
     Auto,
-    /// A share of what is left (the chat and splits by default).
     Fill,
     Cells(u16),
     Percent(u16),
 }
 
-/// `bone.ui.layout`: leaves are built-ins (`chat`, `prompt`, `divider`,
-/// `statusline`, `message`) or region names; splits stack rows or place
-/// columns side by side.
 #[derive(Debug, Clone, PartialEq)]
 pub enum LayoutNode {
     Leaf {
@@ -131,7 +109,6 @@ pub enum LayoutNode {
     },
     Split {
         rows: bool,
-        /// Drawn between columns, one cell wide.
         sep: Option<String>,
         size: Size,
         children: Vec<LayoutNode>,
@@ -236,7 +213,6 @@ fn layout_node(v: Value) -> mlua::Result<LayoutNode> {
     }
 }
 
-/// The spinner's frames and how long each shows (`bone.ui.spinner`).
 #[derive(Debug, Clone)]
 pub struct Spinner {
     pub frames: Vec<String>,
@@ -253,7 +229,6 @@ impl Default for Spinner {
 }
 
 impl Spinner {
-    /// The frame to show now.
     pub fn frame(&self) -> String {
         let ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -272,9 +247,6 @@ pub enum Item {
     Fill(String, String),
 }
 
-/// Lay items out in `width_cols` columns, as `(text, group)` spans for the
-/// frontend to style. Fills share the leftover space; text that does not fit
-/// is cut with `…`.
 pub fn layout_items(items: &[Item], width_cols: usize) -> Vec<(String, &str)> {
     let text_w: usize = items
         .iter()
@@ -295,8 +267,6 @@ pub fn layout_items(items: &[Item], width_cols: usize) -> Vec<(String, &str)> {
         match item {
             Item::Text(t, hl) => {
                 let room = width_cols - used;
-                // Text that exactly fills the rest is cut too when more
-                // follows, so the line ends with … instead of dropping it.
                 let more = items[i + 1..].iter().any(|i| matches!(i, Item::Text(t, _) if width(t) > 0));
                 let t = if width(t) > room || (width(t) == room && more) {
                     truncate(&format!("{t}…"), room)
@@ -319,7 +289,6 @@ pub fn layout_items(items: &[Item], width_cols: usize) -> Vec<(String, &str)> {
     spans
 }
 
-/// A line, or a function of `ctx` returning one.
 pub fn line_of(lua: &mlua::Lua, v: Value, ctx: &Json, hl: &str) -> mlua::Result<Vec<Item>> {
     match v {
         Value::Function(f) => parse_items(f.call::<Value>(bone_lua::to_lua(lua, ctx)?)?, hl),
@@ -327,9 +296,7 @@ pub fn line_of(lua: &mlua::Lua, v: Value, ctx: &Json, hl: &str) -> mlua::Result<
     }
 }
 
-/// One line: a string or a list of items.
 pub fn parse_items(v: Value, default_hl: &str) -> mlua::Result<Vec<Item>> {
-    // Text is drawn on one row: newlines become spaces.
     let text = |s: &str| sanitize(s).replace('\n', " ");
     let t = match v {
         Value::String(s) => return Ok(vec![Item::Text(text(&s.to_str()?), default_hl.into())]),
@@ -378,7 +345,6 @@ pub fn parse_items(v: Value, default_hl: &str) -> mlua::Result<Vec<Item>> {
     Ok(out)
 }
 
-/// Display width of a line's text (fills count as nothing).
 pub fn items_width(items: &[Item]) -> usize {
     items
         .iter()
@@ -389,11 +355,6 @@ pub fn items_width(items: &[Item]) -> usize {
         .sum()
 }
 
-/// How a mouse copy reads a line, from its `copy` field (which
-/// `bone.text.wrap` sets): the first `skip` columns are decoration (a
-/// gutter, an indent, a bullet) and are copied as `lead`; `join`, when set,
-/// means the line continues the one above (a wrapped line), and a copy
-/// joins the two with it instead of a line break.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LineCopy {
     pub skip: usize,
@@ -401,15 +362,12 @@ pub struct LineCopy {
     pub join: Option<String>,
 }
 
-/// A line's items and how a copy reads it.
 pub type CopyLine = (Vec<Item>, Option<LineCopy>);
 
-/// A list of lines, as views, regions and panels return.
 pub fn parse_lines(v: Value) -> mlua::Result<Option<Vec<Vec<Item>>>> {
     Ok(parse_lines_copy(v)?.map(|lines| lines.into_iter().map(|(l, _)| l).collect()))
 }
 
-/// [`parse_lines`], keeping each line's [`LineCopy`].
 pub fn parse_lines_copy(v: Value) -> mlua::Result<Option<Vec<CopyLine>>> {
     let copy = |c: mlua::Table| -> mlua::Result<_> {
         Ok(LineCopy {

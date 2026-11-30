@@ -1,6 +1,3 @@
-//! Slash command arguments: the typed specs `bone.cmd.create` takes, and
-//! parsing a command line's arguments against them.
-
 use serde_json::{Map, Value as JsonValue};
 
 #[derive(Debug, Clone)]
@@ -167,7 +164,6 @@ fn parse_argument(token: &str, kind: &str, name: &str) -> Result<JsonValue, Stri
     }
 }
 
-/// `raw` parsed against `spec`; `None` without a spec.
 pub fn structured_args(spec: Option<&JsonValue>, raw: &str) -> Result<Option<JsonValue>, String> {
     let Some(spec) = spec else { return Ok(None) };
     let specs = arg_specs(spec)?;

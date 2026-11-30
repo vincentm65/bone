@@ -1,6 +1,3 @@
-//! Terminal setup and restore. The guard restores on drop, and a panic hook
-//! restores before the panic message prints.
-
 use std::io::{self, BufWriter, Stdout};
 
 use crossterm::event::{
@@ -17,34 +14,14 @@ use ratatui::backend::{ClearType, CrosstermBackend, WindowSize};
 use ratatui::buffer::Cell;
 use ratatui::layout::{Position, Size};
 
-/// Frames are written whole: std's stdout flushes every 1 KB, which would
-/// split a full redraw into dozens of writes.
 type Backend = Anchored<CrosstermBackend<BufWriter<Stdout>>>;
 
-/// Moves the cursor to the next cell after any cell whose width terminals
-/// may not agree on (emoji, CJK, combining marks, symbols newer than our
-/// width table). Crossterm writes a row's cells back to back, so one glyph
-/// the terminal draws a column wider or narrower than ratatui thought
-/// shifts the rest of the row over the next pane, and the diff renderer
-/// never repaints what it overwrote.
-///
-/// It also writes nothing for a frame that changes nothing: the cursor is
-/// hidden (and a synchronized update begun) only once a cell is written, a
-/// move to where the cursor already is is skipped, and showing or hiding
-/// it waits for the flush, after it is in place. Otherwise every frame
-/// blinks the prompt's cursor off and on, which over SSH arrives as
-/// separate packets and reads as typing lag.
 pub struct Anchored<B> {
     inner: B,
-    /// Wrap frames in synchronized updates (not under tmux).
     sync: bool,
-    /// Whether this frame began a synchronized update.
     began: bool,
-    /// Whether the terminal shows the cursor; None until known.
     visible: Option<bool>,
-    /// What this frame asked for, applied at the flush.
     want_visible: Option<bool>,
-    /// Where the cursor is; None once cells are written or cleared.
     at: Option<Position>,
 }
 
@@ -53,7 +30,6 @@ impl<B: ratatui::backend::Backend + io::Write> Anchored<B> {
         Self { inner, sync, began: false, visible: None, want_visible: None, at: None }
     }
 
-    /// Before anything is written: begin the update, hide the cursor.
     fn begin(&mut self) -> io::Result<()> {
         if self.sync && !self.began {
             queue!(self.inner, BeginSynchronizedUpdate)?;
@@ -66,7 +42,6 @@ impl<B: ratatui::backend::Backend + io::Write> Anchored<B> {
         Ok(())
     }
 
-    /// Close the synchronized update this frame began, if any.
     fn end(&mut self) -> io::Result<()> {
         if self.began {
             self.began = false;
@@ -76,7 +51,6 @@ impl<B: ratatui::backend::Backend + io::Write> Anchored<B> {
     }
 }
 
-/// Text every terminal draws one column wide.
 fn plain(symbol: &str) -> bool {
     let mut chars = symbol.chars();
     let (Some(c), None) = (chars.next(), chars.next()) else {
@@ -98,7 +72,6 @@ impl<B: ratatui::backend::Backend + io::Write> ratatui::backend::Backend for Anc
         }
         self.begin()?;
         self.at = None;
-        // Each draw starts with a cursor move.
         let mut run = Vec::new();
         for cell in content {
             let plain = plain(cell.2.symbol());
@@ -199,7 +172,6 @@ pub fn enter() -> io::Result<Guard> {
     enable_raw_mode()?;
     let mut out = io::stdout();
     execute!(out, EnterAlternateScreen, EnableBracketedPaste)?;
-    // Lets terminals that support it report Shift+Enter and friends.
     let enhanced = supports_keyboard_enhancement().unwrap_or(false);
     if enhanced {
         execute!(
@@ -216,11 +188,6 @@ pub fn enter() -> io::Result<Guard> {
 }
 
 impl Guard {
-    /// Draw a frame as one synchronized update (outside tmux: tmux repaints
-    /// the whole pane after every one, 30x or more the bytes of the frame),
-    /// which terminals that support it show only once it is complete. The
-    /// cursor is hidden while cells are written (SSH can drop the update,
-    /// and it would flicker). A frame that changes nothing writes nothing.
     pub fn draw_frame(&mut self, render: impl FnOnce(&mut ratatui::Frame)) -> io::Result<()> {
         self.terminal.draw(|f| {
             render(f);
@@ -231,9 +198,6 @@ impl Guard {
     }
 }
 
-/// Symbols ratatui's width table (Unicode 15, pinned) has one column wide
-/// and newer ones, which tmux and up to date terminals use, two: emoji
-/// modifier bases, trigrams, newer emoji.
 fn wide_now(c: char) -> bool {
     matches!(c,
         '\u{261D}' | '\u{2630}'..='\u{2637}' | '\u{268A}'..='\u{268F}' | '\u{26F9}'
@@ -243,10 +207,6 @@ fn wide_now(c: char) -> bool {
         | '\u{1FADC}'..='\u{1FADF}' | '\u{1FAE9}'..='\u{1FAEF}')
 }
 
-/// Draw [`wide_now`] symbols as the terminal will: over a blank after
-/// them, which is then skipped as a wide char's second cell; else as a
-/// box. Otherwise the terminal's second column covers the next cell, which
-/// ratatui does not know to repaint.
 fn widen(buf: &mut ratatui::buffer::Buffer) {
     let area = buf.area;
     for y in area.top()..area.bottom() {
@@ -271,8 +231,6 @@ fn widen(buf: &mut ratatui::buffer::Buffer) {
     }
 }
 
-/// Report mouse buttons, drags and the wheel (SGR encoding), or stop so the
-/// terminal's own selection works.
 pub fn set_mouse(on: bool) -> io::Result<()> {
     let seq = if on {
         "\x1b[?1000h\x1b[?1002h\x1b[?1006h"

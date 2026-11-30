@@ -1,5 +1,3 @@
-//! A frontend's Lua state, and lending the frontend to it for a call.
-
 use std::path::Path;
 
 use bone_lua::{Side, to_lua};
@@ -7,12 +5,8 @@ use mlua::{Lua, MultiValue, Table, Value};
 
 use super::{CALLBACKS, opt};
 
-/// The registry slot `bone._api` forwards to while a frontend is lent.
 const DISPATCH: &str = "bone.dispatch";
 
-/// A frontend's Lua state: `bone_lua`'s for `side`, with the callback
-/// registry, `bone._api` (forwarding to whatever [`lend`] has bound), the
-/// pure text and markdown helpers, and the docs for `/help`.
 pub fn new_state(side: Side, config_dir: Option<&Path>) -> mlua::Result<Lua> {
     let lua = bone_lua::new_state(side, config_dir)?;
     lua.set_named_registry_value(CALLBACKS, lua.create_table()?)?;
@@ -40,7 +34,6 @@ pub fn new_state(side: Side, config_dir: Option<&Path>) -> mlua::Result<Lua> {
         lua.create_function(|_, s: String| Ok(crate::text::width(&s)))?,
     )?;
     install_text(&lua, &bone)?;
-    // The docs, for /help.
     let docs = lua.create_table()?;
     for (name, text) in DOCS.iter().chain(
         bone_lua::DOCS
@@ -56,10 +49,6 @@ pub fn new_state(side: Side, config_dir: Option<&Path>) -> mlua::Result<Lua> {
     Ok(lua)
 }
 
-/// Run `body` with the API bound to `h`: `bone._api` calls reach
-/// `dispatch(h, ...)` for its duration, and then the binding of an outer
-/// call (or none) is back. A nested call binds afresh, so Lua that an op
-/// runs can call the API again.
 pub fn lend<H, R>(
     h: &mut H,
     lua: &Lua,
@@ -78,7 +67,6 @@ pub fn lend<H, R>(
     result
 }
 
-/// The user docs, embedded for `/help <topic>`.
 const DOCS: &[(&str, &str)] = &[
     ("usage", include_str!("../../../../docs/usage.md")),
     ("lua", include_str!("../../../../docs/lua.md")),
@@ -89,7 +77,6 @@ const DOCS: &[(&str, &str)] = &[
     ),
 ];
 
-/// Spans from Lua: a string, or a list of strings / `{ text, hl }`.
 fn spans_arg(v: Value) -> mlua::Result<Vec<(String, String)>> {
     Ok(crate::model::parse_items(v, "Normal")?
         .into_iter()
@@ -107,7 +94,6 @@ fn spans_out(lua: &Lua, spans: Vec<(String, String)>) -> mlua::Result<Table> {
     Ok(t)
 }
 
-/// `bone.markdown` and `bone.text`: pure helpers for views.
 fn install_text(lua: &Lua, bone: &Table) -> mlua::Result<()> {
     let md = lua.create_table()?;
     md.set(
@@ -146,11 +132,6 @@ fn install_text(lua: &Lua, bone: &Table) -> mlua::Result<()> {
             spans_out(lua, spans)
         })?,
     )?;
-    // wrap(spans, width, { first = prefix, rest = prefix, pad = "Group",
-    // copy = "- " }): word-wrap to lines; `rest` defaults to blanks as wide
-    // as `first`, and `pad` fills each line to the full width (for
-    // background bands). Each line's `copy` (see `model::LineCopy`) leaves
-    // its prefix out of a mouse copy, the first one copied as `copy`.
     text.set(
         "wrap",
         lua.create_function(|lua, (spans, width, opts): (Value, usize, Option<Table>)| {

@@ -1,4 +1,3 @@
--- bone.keymap: mappings, contexts, and the context in use (shared ops in bone-ui).
 eq(bone.keymap.current(), "main", "main has the keyboard")
 
 bone.keymap.set("ctrl+x z", function() end, { desc = "conformance mapping" })

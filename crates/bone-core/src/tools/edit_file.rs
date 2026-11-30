@@ -1,4 +1,3 @@
-//! Exact text replacements, validated together against the original file before writing.
 use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -47,7 +46,6 @@ impl EditFile {
 struct Args {
     path: String,
     edits: Option<Vec<Replacement>>,
-    // Accept the historical single-edit shape, but advertise the batch shape.
     old_string: Option<String>,
     new_string: Option<String>,
     replace_all: Option<bool>,
@@ -91,8 +89,6 @@ impl Args {
     }
 }
 
-/// Where old_string stops matching the file, from its start: the file's line
-/// there against old_string's (nothing when under 20 bytes matched).
 fn near_miss(text: &str, old: &str) -> String {
     let found = |end: &usize| text.contains(&old[..*end]);
     let lines = old.match_indices('\n').map(|(i, _)| i + 1);
@@ -120,8 +116,6 @@ fn near_miss(text: &str, old: &str) -> String {
     format!(" It matches up to line {n}, where the file has {file:?}, not {want:?}.")
 }
 
-/// Resolve all matches against the original bytes; reject cross-edit overlaps.
-/// Returning a new string before the sole file write makes validation atomic.
 fn apply(text: &str, edits: &[Replacement], display: &str) -> Result<(String, usize), String> {
     if edits.is_empty() {
         return Err("edits must contain at least one replacement".into());
@@ -199,8 +193,6 @@ impl Tool for EditFile {
             let bytes = tokio::fs::read(&path)
                 .await
                 .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-            // Edited as read_file shows it: a legacy-encoded file as
-            // Windows-1252, CRLF lines without their \r.
             let (text, cp1252) = match String::from_utf8(bytes) {
                 Ok(text) => (text, false),
                 Err(e) => (
@@ -213,8 +205,6 @@ impl Tool for EditFile {
                     true,
                 ),
             };
-            // A CRLF file gets CRLF line ends; a mixed one where LF text is
-            // not found.
             let crlf = text.contains("\r\n") && !text.replace("\r\n", "").contains('\n');
             for e in edits.iter_mut().filter(|e| {
                 !e.old_string.contains('\r')

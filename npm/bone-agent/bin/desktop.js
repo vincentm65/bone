@@ -1,13 +1,3 @@
-// `bone desktop`: put the desktop app where people look for apps, pointing
-// at the bone-gui binary in this npm install. `bone update` replaces that
-// binary in place, so the shortcut keeps opening the current version.
-//
-//   Windows  Start menu and desktop shortcuts (Bone.lnk)
-//   macOS    ~/Applications/Bone.app (Spotlight, Launchpad, the Dock)
-//   Linux    ~/.local/share/applications/bone-agent.desktop (the app menu)
-//
-// `bone desktop --remove` takes them away again.
-
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -19,7 +9,6 @@ function home(...parts) {
   return path.join(os.homedir(), ...parts);
 }
 
-// Where the shortcut goes on this system (what `installed` looks for).
 function places() {
   if (process.platform === 'win32') {
     const appData = process.env.APPDATA || home('AppData', 'Roaming');
@@ -34,8 +23,6 @@ function installed() {
   return places().some((p) => fs.existsSync(p));
 }
 
-// PowerShell for the Windows shortcuts; paths come in through the
-// environment, so nothing needs quoting.
 const WINDOWS_SCRIPT = `
 $shell = New-Object -ComObject WScript.Shell
 $desktop = [Environment]::GetFolderPath('Desktop')
@@ -68,7 +55,6 @@ function xmlEscape(s) {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-// A single-quoted shell word.
 function shQuote(s) {
   return `'${s.replace(/'/g, `'\\''`)}'`;
 }
@@ -132,8 +118,6 @@ function linux(gui, share, remove) {
     fs.copyFileSync(icon, iconFile);
   }
   fs.mkdirSync(path.dirname(entry), { recursive: true });
-  // The app menu may start it without the PATH this terminal has (nvm,
-  // ~/.local/bin); the agent's tools and `bone update` need it.
   const exec = ['env', execQuote(`PATH=${process.env.PATH || '/usr/bin:/bin'}`), execQuote(gui), '--gui'].join(' ');
   fs.writeFileSync(entry, `[Desktop Entry]
 Type=Application
@@ -149,15 +133,12 @@ StartupWMClass=bone
   return `Added Bone to your app menu (${entry}).`;
 }
 
-// Make (or with `remove`, take away) the shortcuts. `gui`: the bone-gui
-// binary; `share`: the platform package's share directory.
 function run(gui, share, version, remove) {
   if (process.platform === 'win32') return windows(gui, remove);
   if (process.platform === 'darwin') return mac(gui, share, version, remove);
   return linux(gui, share, remove);
 }
 
-// Where the hint after `bone --gui` says the app can be found.
 function where() {
   if (process.platform === 'win32') return 'the Start menu and the desktop';
   if (process.platform === 'darwin') return 'Applications, Spotlight and Launchpad';

@@ -1,12 +1,3 @@
-//! Fullscreen bone TUI.
-//!
-//! One view: the session above, a prompt below. There are no modes: you
-//! always type, `/` starts a command, and popups (from Lua, or the session
-//! picker) take the keyboard while open. Keymaps, commands, colors and views
-//! come from Lua. It talks to the bone core only through a
-//! [`bone_proto::client::Client`], so it runs the same against an in-process server
-//! or a socket.
-
 mod app;
 mod chat;
 mod clipboard;
@@ -50,25 +41,15 @@ use crate::app::App;
 pub use crate::clipboard::run_clipboard_helper;
 pub use crate::headless::Headless;
 
-/// At most this often while content streams in.
 const FRAME: Duration = Duration::from_millis(16);
-/// How often Lua files are checked for changes.
 const LUA_RELOAD_POLL: Duration = Duration::from_millis(250);
 
 pub struct RunOptions {
-    /// Executable implementing the internal clipboard helper; None uses this executable.
     pub clipboard_executable: Option<PathBuf>,
-    /// Working directory for new sessions.
     pub cwd: String,
-    /// Where `tui.lua`, `lua/` modules and libraries live.
     pub config_dir: Option<PathBuf>,
-    /// Resume a session at startup: `Some(None)` for the newest.
     pub resume: Option<Option<String>>,
-    /// The core runs in this process, from the same config dir, so edits
-    /// to its Lua files reload it (`core/reload`). Off for `--connect`.
     pub reload_core: bool,
-    /// The socket `--connect` opened: when the server goes away, connect
-    /// to it again (with backoff) and carry on instead of quitting.
     pub reconnect: Option<PathBuf>,
 }
 
@@ -79,8 +60,6 @@ type Connected = (
     Option<Option<String>>,
 );
 
-/// Connect as `name`, make the app and load the user's config. The resume
-/// request comes back for the caller to act on once it is set up.
 async fn connect(conn: Connection, name: &str, opts: RunOptions) -> io::Result<Connected> {
     let (client, events) = Client::new(conn);
     client
@@ -88,7 +67,6 @@ async fn connect(conn: Connection, name: &str, opts: RunOptions) -> io::Result<C
         .await
         .map_err(|e| io::Error::other(format!("cannot connect to the bone server: {e}")))?;
     let (tx, rx) = mpsc::unbounded_channel();
-    // Saved settings apply before the user's tui.lua, so fetch them first.
     let settings = client
         .request::<SettingsGet>(Empty {})
         .await
@@ -101,17 +79,12 @@ async fn connect(conn: Connection, name: &str, opts: RunOptions) -> io::Result<C
     Ok((app, events, rx, opts.resume))
 }
 
-/// Run the TUI on `conn` until the user quits. Returns a message to print
-/// after the terminal is restored, if the session ended abnormally.
 pub async fn run(conn: Connection, opts: RunOptions) -> io::Result<Option<String>> {
     let reconnect_to = opts.reconnect.clone();
     let (mut app, mut server_events, mut rx, resume) = connect(conn, "bone-tui", opts).await?;
     let mut retry = None;
-    // Updates to bone or its plugins: checked in the background, once.
     app.exec_lua(r#"require("bone.update").check()"#);
     let mut watched_project = app.project_dir();
-    // A real interval: a sleep made anew each pass would never fire while
-    // output streams or a spinner draws.
     let mut lua_poll = tokio::time::interval(LUA_RELOAD_POLL);
     lua_poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut watching = true;
@@ -124,7 +97,6 @@ pub async fn run(conn: Connection, opts: RunOptions) -> io::Result<Option<String
     let mut term = terminal::enter()?;
     let mut mouse = app.options.mouse;
     terminal::set_mouse(mouse)?;
-    // Always typing, so always a bar cursor.
     crossterm::execute!(
         std::io::stdout(),
         crossterm::cursor::SetCursorStyle::SteadyBar
@@ -135,7 +107,6 @@ pub async fn run(conn: Connection, opts: RunOptions) -> io::Result<Option<String
     while app.quit.is_none() {
         if std::mem::take(&mut app.reload_requested) {
             let prev = app.library_prev.take();
-            // A library that does not load is not kept as the choice.
             if !app.reload_user_config()
                 && let (Some(prev), Some(dir)) = (prev, app.config_dir.clone())
             {
@@ -151,7 +122,6 @@ pub async fn run(conn: Connection, opts: RunOptions) -> io::Result<Option<String
         } else {
             None
         };
-        // Chat view timers and UI-only redraws share the frame rate limit.
         let expiry = app
             .chat_expiry
             .into_iter()
@@ -218,16 +188,12 @@ pub async fn run(conn: Connection, opts: RunOptions) -> io::Result<Option<String
                     watching = false;
                     continue;
                 }
-                // Turned back on: compare from now, not from before.
                 if !watching {
                     watching = true;
                     lua_pending = None;
                     lua_state = lua_snapshot(app.config_dir.as_deref(), watched_project.as_deref());
                     continue;
                 }
-                // Trusting or untrusting the project (or a reload) changes
-                // what is watched, and a plugin Lua loaded itself is already
-                // live: start comparing again, without a reload.
                 let project = app.project_dir();
                 if std::mem::take(&mut app.rewatch) || project != watched_project {
                     watched_project = project;
@@ -253,24 +219,18 @@ pub async fn run(conn: Connection, opts: RunOptions) -> io::Result<Option<String
     Ok(app.quit.flatten())
 }
 
-/// What each side's Lua files looked like, as hashes of paths and metadata.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct LuaSources {
     tui: u64,
     core: u64,
 }
 
-/// Which sides changed, once a change has settled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Changed {
     tui: bool,
     core: bool,
 }
 
-/// Take `next` only once it has stayed the same for a whole poll, so a file
-/// caught halfway through being written (or a save touching several files)
-/// is not loaded. `pending` is what the last poll saw that differed from
-/// `state`. Returns which sides changed when `state` moves on.
 fn settle(
     state: &mut LuaSources,
     pending: &mut Option<LuaSources>,
@@ -293,19 +253,14 @@ fn settle(
     Some(changed)
 }
 
-/// Which side loads a file, by its path under the config dir.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Watched {
     Tui,
     Core,
     Both,
-    /// The GUI's (`gui.lua`, `runtime/gui/`): neither side here.
     Gui,
 }
 
-/// `ui.lua`, `tui.lua`, `colors/` and libraries are the TUI's; `gui.lua`
-/// the GUI's; `core.lua` the core's, and the same inside a plugin. Modules
-/// (`lua/`) can be required by either.
 fn side_of(rel: &Path) -> Watched {
     let parts: Vec<&str> = rel.iter().filter_map(|p| p.to_str()).collect();
     let parts = match parts.as_slice() {
@@ -326,18 +281,11 @@ fn side_of(rel: &Path) -> Watched {
     }
 }
 
-/// A deliberately small, dependency-free watcher. Editors commonly save by
-/// replacing files, so we hash paths and metadata instead of holding file
-/// handles open. Reloading is handled on the TUI task, keeping Lua callbacks
-/// single-threaded and preserving the active session. A trusted project's
-/// `.bone/` (`project`) is the TUI's only.
 fn lua_snapshot(dir: Option<&Path>, project: Option<&Path>) -> LuaSources {
     let Some(dir) = dir else {
         return LuaSources { tui: 0, core: 0 };
     };
     let mut files = Vec::new();
-    // Only where Lua is loaded from: the config dir also holds sessions
-    // and other data that would be walked on every poll.
     for name in ["ui.lua", "tui.lua", "core.lua", "library"] {
         let path = dir.join(name);
         if path.is_file() {
@@ -347,11 +295,9 @@ fn lua_snapshot(dir: Option<&Path>, project: Option<&Path>) -> LuaSources {
     for sub in ["lua", "colors"] {
         collect_lua_files(&dir.join(sub), &mut files);
     }
-    // Only the library in use.
     if let Some(name) = bone_lua::tui_library(dir) {
         collect_lua_files(&dir.join("libraries").join(name), &mut files);
     }
-    // Only the plugins that load (not `_name` or `.name`).
     for plugin in bone_lua::plugins(dir) {
         collect_lua_files(&plugin, &mut files);
     }
@@ -389,7 +335,6 @@ fn hash_file(path: &Path, h: &mut DefaultHasher) {
     }
 }
 
-/// Every `*.lua` under `dir`, skipping hidden folders (a plugin's `.git`).
 fn collect_lua_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;

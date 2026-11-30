@@ -1,8 +1,3 @@
-//! Text for the node view: what to lay out (runs of styled text, a wrap
-//! width), and what came back (rows, and where each character is), so the
-//! view can measure, paint, hit-test and edit text with any renderer's
-//! shaper behind it.
-
 use std::any::Any;
 use std::ops::Range;
 use std::sync::Arc;
@@ -10,13 +5,10 @@ use std::sync::Arc;
 use super::geom::{Pos, Rect, Vec2, pos, vec2};
 use crate::node::{Rgba, TextAlign};
 
-/// A font family the view asks for. The faces are the proportional font's
-/// (when it has them); `Named` is one Lua registered (`bone.gui.font`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Family {
     Sans,
     SansBold,
-    /// Weight 500 of the sans family.
     SansMedium,
     SansItalic,
     Mono,
@@ -28,15 +20,11 @@ pub struct RunStyle {
     pub family: Family,
     pub size: f32,
     pub color: Rgba,
-    /// Slanted by the renderer (a face without an italic of its own).
     pub italic: bool,
     pub background: Option<Rgba>,
-    /// Room kept at each end of the run, inside its background: a code
-    /// span's chip, which stands clear of the text beside it.
     pub pad: f32,
     pub underline: bool,
     pub strike: bool,
-    /// Pixels from one line to the next (none: the font's own).
     pub line_height: Option<f32>,
     pub letter_spacing: f32,
 }
@@ -58,12 +46,8 @@ impl RunStyle {
     }
 }
 
-/// The room on each side of a code span's text, inside its chip.
 pub const CHIP_PAD: f32 = 3.0;
 
-/// Text to lay out: `text` in runs (byte ranges that cover it in order),
-/// wrapped at `wrap` (one line that ends in "…" with `ellipsis`), and
-/// aligned in a box of `box_width` (else the wrap width).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Job {
     pub text: String,
@@ -75,7 +59,6 @@ pub struct Job {
 }
 
 impl Job {
-    /// The width rows are aligned in, if they are.
     pub fn align_width(&self) -> Option<f32> {
         (self.align != TextAlign::Left)
             .then(|| self.box_width.or(self.wrap))
@@ -99,7 +82,6 @@ impl Job {
     pub fn append(&mut self, text: &str, style: RunStyle) {
         let start = self.text.len();
         self.text.push_str(text);
-        // Runs of the same style join, as they would be drawn alike.
         if let Some((r, s)) = self.runs.last_mut()
             && *s == style
             && r.end == start
@@ -110,7 +92,6 @@ impl Job {
         self.runs.push((start..self.text.len(), style));
     }
 
-    /// The tallest size in it, which a row is laid out at.
     pub fn max_size(&self) -> f32 {
         (self.runs.iter())
             .map(|(_, s)| s.size)
@@ -118,28 +99,20 @@ impl Job {
     }
 }
 
-/// One laid-out row of text.
 #[derive(Clone, Debug, Default)]
 pub struct Row {
-    /// Its top and height, from the text's top.
     pub y: f32,
     pub height: f32,
-    /// The first character on it (an index in chars, not bytes).
     pub start: usize,
-    /// The x of each character boundary on it from the text's left (one
-    /// more than its characters: the last is where it ends).
     pub xs: Vec<f32>,
-    /// It ends at a newline, which is one character more than `xs` has.
     pub newline: bool,
 }
 
 impl Row {
-    /// How many characters are drawn on it.
     pub fn chars(&self) -> usize {
         self.xs.len().saturating_sub(1)
     }
 
-    /// Where its characters end, a newline counted.
     pub fn end(&self) -> usize {
         self.start + self.chars() + usize::from(self.newline)
     }
@@ -149,13 +122,10 @@ impl Row {
     }
 }
 
-/// Text laid out by a [`Shaper`]: its size, rows, and the renderer's own
-/// form of it for painting.
 pub struct Shaped {
     pub text: String,
     pub size: Vec2,
     pub rows: Vec<Row>,
-    /// What the renderer paints from (its glyphs or galley).
     pub handle: Box<dyn Any + Send + Sync>,
 }
 
@@ -169,18 +139,14 @@ impl std::fmt::Debug for Shaped {
 }
 
 impl Shaped {
-    /// The box it covers, drawn with its top left at `at`.
     pub fn rect_at(&self, at: Pos) -> Rect {
         Rect::from_min_size(at, self.size)
     }
 
-    /// How many characters it has.
     pub fn char_count(&self) -> usize {
         self.rows.last().map_or(0, Row::end)
     }
 
-    /// The row character `index` is on (the end of a wrapped row is the
-    /// start of the next).
     pub fn row_of(&self, index: usize) -> usize {
         let last = self.rows.len().saturating_sub(1);
         for (i, r) in self.rows.iter().enumerate() {
@@ -191,8 +157,6 @@ impl Shaped {
         last
     }
 
-    /// Where a cursor before character `index` is drawn: the top of the
-    /// line, from the text's top left, and the line's height.
     pub fn cursor_pos(&self, index: usize) -> (Pos, f32) {
         let Some(row) = self.rows.get(self.row_of(index)) else {
             return (Pos::ZERO, 0.0);
@@ -202,7 +166,6 @@ impl Shaped {
         (pos(x, row.y), row.height)
     }
 
-    /// The character boundary nearest `p` (from the text's top left).
     pub fn index_at(&self, p: Pos) -> usize {
         let Some(row) = (self.rows.iter())
             .find(|r| p.y < r.y + r.height)
@@ -221,8 +184,6 @@ impl Shaped {
         row.start + best
     }
 
-    /// The rectangles covering characters `a..b` (from the text's top
-    /// left), a row each.
     pub fn range_rects(&self, a: usize, b: usize) -> Vec<Rect> {
         let (a, b) = (a.min(b), a.max(b));
         let mut out = Vec::new();
@@ -235,7 +196,6 @@ impl Shaped {
             let to = b.min(hi) - lo;
             let x0 = r.xs.get(from).copied().unwrap_or(r.right());
             let mut x1 = r.xs.get(to).copied().unwrap_or(r.right());
-            // A selected newline shows as a little room at the line's end.
             if r.newline && b > hi {
                 x1 += r.height * 0.3;
             }
@@ -247,47 +207,31 @@ impl Shaped {
     }
 }
 
-/// What the view lays text out with: the renderer's fonts.
 pub trait Shaper {
     fn shape(&self, job: Job) -> Arc<Shaped>;
-    /// The height of a line of `family` at `size`.
     fn row_height(&self, family: &Family, size: f32) -> f32;
-    /// A character cell of the monospace font at `size`: its advance and
-    /// line height.
     fn mono_cell(&self, size: f32) -> (f32, f32);
 }
 
-/// The fonts the window should use: `bone.o.font` (the monospace file),
-/// `font_size`, the proportional faces, fallbacks for symbols, and the
-/// families Lua registered, by name and file.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FontSet {
     pub mono: Option<String>,
     pub mono_size: f32,
-    /// Regular, bold and italic sans files (the options' or the system's).
     pub sans: [Option<String>; 3],
     pub symbols: Vec<String>,
     pub families: Vec<(String, String)>,
 }
 
-/// What applying a [`FontSet`] came to.
 #[derive(Clone, Debug, Default)]
 pub struct FontsApplied {
-    /// The sans font has a bold and an italic face of its own.
     pub faces: (bool, bool),
-    /// Files that could not be read.
     pub errors: Vec<String>,
 }
 
-/// Lay out `job` by fixed advances, for a window-less frame: each char a
-/// cell (`size` × 0.6 wide, `size` × 1.25 tall). Wraps at spaces where it
-/// can, else anywhere.
 pub fn fixed_layout(job: &Job) -> (Vec2, Vec<Row>) {
     fixed_layout_by(job, |_, _| None)
 }
 
-/// [`fixed_layout`] with the advance of some chars known: `advance` gives
-/// a char's width in ems in a run's style, or `None` for the fixed 0.6.
 pub fn fixed_layout_by(job: &Job, advance: impl Fn(&RunStyle, char) -> Option<f32>) -> (Vec2, Vec<Row>) {
     let chars: Vec<(char, f32, f32)> = {
         let mut out = Vec::new();
@@ -348,7 +292,6 @@ pub fn fixed_layout_by(job: &Job, advance: impl Fn(&RunStyle, char) -> Option<f3
             continue;
         }
         if x + w > max_w && row.chars() > 0 && !job.ellipsis {
-            // Back to after the last space, if the row has one.
             if let Some(s) = last_space.filter(|s| *s > row.start) {
                 let keep = s + 1 - row.start;
                 row.xs.truncate(keep + 1);
@@ -392,9 +335,6 @@ pub fn fixed_layout_by(job: &Job, advance: impl Fn(&RunStyle, char) -> Option<f3
     (vec2(width, height), rows)
 }
 
-/// Widen the first and the last char of a run (`chars`, those `newline`
-/// says are line breaks left out) by `pad`: the run's chip has room at
-/// either end.
 pub(crate) fn pad_ends<T>(
     chars: &mut [T],
     pad: f32,
@@ -412,7 +352,6 @@ pub(crate) fn pad_ends<T>(
     widen(&mut chars[b], pad);
 }
 
-/// The fixed-advance [`Shaper`] of window-less frames.
 pub struct FixedShaper;
 
 impl Shaper for FixedShaper {

@@ -1,4 +1,3 @@
--- bone.ui.panel: docked panels (shared state and ops; each frontend paints).
 local drawn
 local p = bone.ui.panel.open({
   id = "conf_panel",

@@ -1,6 +1,3 @@
-//! Keys and their names (from `bone-ui`), and crossterm's key events as
-//! keys.
-
 use crossterm::event::{self as ct, KeyEvent};
 
 pub use bone_ui::keys::*;

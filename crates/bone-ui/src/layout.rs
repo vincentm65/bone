@@ -1,6 +1,3 @@
-//! Per-area view state (scroll position for the chat and the prompt), and
-//! the layout solver: `bone.ui.layout` in an area of character units.
-
 use crate::model::{LayoutNode, Size};
 
 pub type WindowId = usize;
@@ -8,9 +5,7 @@ pub type BufferId = usize;
 
 #[derive(Debug, Clone)]
 pub struct Window {
-    /// First visible row.
     pub top: usize,
-    /// Keep the view pinned to the end as content grows.
     pub follow: bool,
 }
 
@@ -23,8 +18,6 @@ impl Default for Window {
     }
 }
 
-/// An area in character units: terminal cells in the TUI, columns of the
-/// monospace font's advance width and rows of its line height in the GUI.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Rect {
     pub x: u16,
@@ -56,24 +49,15 @@ impl Rect {
     }
 }
 
-/// Where the layout put things.
 #[derive(Debug, Default)]
 pub struct Plan {
-    /// Every leaf and its area.
     pub leaves: Vec<(String, Rect)>,
-    /// Regions to paint at their final dimensions.
     pub regions: Vec<(String, Rect)>,
-    /// Column separators: x, the split's area, the symbol, and the path
-    /// (1-based child indexes) to the column after it.
     pub seps: Vec<(u16, Rect, String, Vec<usize>)>,
 }
 
-/// The leaves the frontend draws itself; a leaf named anything else is a
-/// Lua region. Built-ins other than `message` take `:<session id>` for
-/// that session's chat.
 pub const BUILTIN: [&str; 5] = ["chat", "prompt", "divider", "statusline", "message"];
 
-/// What a leaf is: `panel`, a built-in, or (anything else) a region.
 pub fn kind(name: &str) -> &str {
     name.split(':').next().unwrap_or(name)
 }
@@ -82,25 +66,15 @@ pub fn is_region(name: &str) -> bool {
     !BUILTIN.contains(&kind(name)) && kind(name) != "panel"
 }
 
-/// What the layout asks the frontend while it sizes leaves.
 pub trait Measure {
-    /// Panel `id` is hidden or missing.
     fn panel_hidden(&self, id: &str) -> bool;
-    /// Prompt leaf `name`'s natural height at `width`, its border and
-    /// padding included.
     fn prompt_height(&mut self, name: &str, width: u16) -> u16;
-    /// Whether `bone.ui[name]` draws the statusline or divider row.
     fn line_defined(&self, name: &str) -> bool;
-    /// Rows the message line takes in `area`.
     fn message_rows(&self, area: Rect) -> u16;
-    /// Panel `id`'s natural size in `width` x `height` (rows of a stack, or
-    /// columns of a row).
     fn panel_size(&mut self, id: &str, width: u16, height: u16, rows: bool) -> u16;
-    /// Region `name`'s natural size, or `None` when it is not defined.
     fn region_size(&mut self, name: &str, width: u16, height: u16, rows: bool) -> Option<u16>;
 }
 
-/// Panel-only subtrees disappear when every referenced panel is hidden or missing.
 fn empty_panels(m: &impl Measure, node: &LayoutNode) -> bool {
     match node {
         LayoutNode::Leaf { name, .. } => name
@@ -110,10 +84,6 @@ fn empty_panels(m: &impl Measure, node: &LayoutNode) -> bool {
     }
 }
 
-/// Lay `node` out in `area`. In a split, fixed and percent sizes come first,
-/// then natural sizes (the prompt, one-row statusline and divider, the
-/// message line, then regions, which leave a filling sibling at least 3
-/// rows), and filling children share the rest.
 pub fn place(
     m: &mut impl Measure,
     node: &LayoutNode,
@@ -138,8 +108,6 @@ pub fn place(
     };
     let rows = *rows;
     let n = children.len();
-    // Separators go only between columns that have something in them; room
-    // for the most there could be is kept back while sizing regions.
     let sep = sep.as_ref().filter(|_| !rows);
     let most_seps = if sep.is_some() {
         n.saturating_sub(1) as u16

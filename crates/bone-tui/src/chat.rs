@@ -1,6 +1,3 @@
-//! Chat buffers (from `bone-ui`) caching ratatui lines, and the bare
-//! rendering used without Lua views.
-
 use ratatui::text::Line;
 use serde_json::Value;
 
@@ -10,12 +7,8 @@ use crate::text::{sanitize, wrap};
 
 pub type ChatBuffer = bone_ui::chat::ChatBuffer<Row>;
 
-/// A chat row: the line drawn, and how a mouse copy reads it.
 pub type Row = (Line<'static>, Option<bone_ui::model::LineCopy>);
 
-/// The bare rendering used when no Lua view applies: plain wrapped text with
-/// a blank line between items, no colors. Reasoning is hidden (a Lua view
-/// can show it). `first` is whether this is the first item.
 pub fn bare(data: &Value, width: usize, first: bool) -> Vec<Row> {
     let text = bone_ui::chat::bare_text(data);
     if text.is_empty() {
@@ -49,7 +42,6 @@ mod tests {
         }
     }
 
-    /// Render with the bare fallback, like a UI without Lua.
     fn rows(c: &mut ChatBuffer, width: usize) -> Vec<String> {
         for (item, index, key) in c.stale(width, (0, 0), Instant::now()) {
             let lines = bare(&c.item_data(item, index, true), width, index == 1);
@@ -65,11 +57,9 @@ mod tests {
         c.notice("x".into(), false);
         assert_eq!(rows(&mut c, 40), ["> one two three", "", "! x"]);
         assert!(c.stale(40, (0, 0), Instant::now()).is_empty());
-        // Width and generation changes redo everything.
         assert_eq!(c.stale(9, (0, 0), Instant::now()).len(), 2);
         assert_eq!(c.stale(40, (1, 0), Instant::now()).len(), 2);
         assert_eq!(rows(&mut c, 9), ["> one two", "three", "", "! x"]);
-        // A change to one entry redoes only its item.
         c.delta(&MessageDeltaParams {
             session_id: "s".into(),
             turn_id: 1,

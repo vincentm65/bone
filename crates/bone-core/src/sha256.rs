@@ -1,4 +1,3 @@
-//! SHA-256, from the library the TLS stack already brings.
 use ring::digest::{Context, SHA256};
 
 pub(crate) fn digest(data: impl AsRef<[u8]>) -> [u8; 32] {
@@ -11,7 +10,6 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// For hashing in several pieces.
 pub(crate) struct Hasher(Context);
 
 impl Hasher {

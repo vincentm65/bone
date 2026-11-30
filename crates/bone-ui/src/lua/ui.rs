@@ -1,7 +1,3 @@
-//! Reading `bone.ui`: the layout, regions, the statusline and divider,
-//! the prompt box, popups' lines, the spinner and the title, and the
-//! context each gets. Frontends lay the lines out and draw them.
-
 use mlua::{Function, Table, Value};
 use serde_json::{Value as Json, json};
 
@@ -44,8 +40,6 @@ pub fn popup_name<H: Host>(h: &mut H) -> Json {
     }
 }
 
-/// `bone.ui.spinner = { frames = { ... }, interval = ms }`, or the
-/// default; read once per frame.
 pub fn read_spinner<H: Host>(h: &mut H) -> Spinner {
     guarded(h, "spinner", |lua| {
         let ui: Table = lua.globals().get::<Table>("bone")?.get("ui")?;
@@ -66,7 +60,6 @@ pub fn read_spinner<H: Host>(h: &mut H) -> Spinner {
     .unwrap_or_default()
 }
 
-/// `bone.ui.title(ctx)`: the terminal's title, or None to leave it.
 pub fn ui_title<H: Host>(h: &mut H) -> Option<String> {
     if !ui_defined(h, "title") {
         return None;
@@ -82,7 +75,6 @@ pub fn ui_title<H: Host>(h: &mut H) -> Option<String> {
     .map(|t| crate::text::sanitize(&t))
 }
 
-/// What chat `buf`'s statusline and divider get.
 pub fn statusline_ctx<H: Host>(h: &mut H, width_cols: u16, buf: usize) -> Json {
     json!({
         "title": h.chat_store().chats[buf].title(),
@@ -95,10 +87,6 @@ pub fn statusline_ctx<H: Host>(h: &mut H, width_cols: u16, buf: usize) -> Json {
     })
 }
 
-/// `bone.ui.layout`: the rows of the screen, top to bottom. `chat`,
-/// `prompt`, `divider` and `statusline` are built in; any other name is
-/// a region from `bone.ui.regions`.
-/// `bone.ui.layout` as a tree: the top level is a stack of rows.
 pub fn layout<H: Host>(h: &mut H) -> LayoutNode {
     const DEFAULT: [&str; 6] = [
         "top",
@@ -108,8 +96,6 @@ pub fn layout<H: Host>(h: &mut H) -> LayoutNode {
         "prompt",
         "statusline",
     ];
-    // The chat with `left` and `right` columns beside it (empty unless
-    // those regions are defined).
     let default = || LayoutNode::Split {
         rows: true,
         sep: None,
@@ -152,8 +138,6 @@ pub fn layout<H: Host>(h: &mut H) -> LayoutNode {
     .unwrap_or_else(default)
 }
 
-/// Whether `bone.ui[name]` is a function (the statusline and divider
-/// rows only exist when Lua defines them).
 pub fn ui_defined<H: Host>(h: &H, name: &str) -> bool {
     let Some(lua) = h.lua() else { return false };
     let ui = || -> mlua::Result<bool> {
@@ -163,8 +147,6 @@ pub fn ui_defined<H: Host>(h: &H, name: &str) -> bool {
     ui().unwrap_or(false)
 }
 
-/// `bone.ui.prompt`, read with `ctx` (fields may be functions of it).
-/// Nothing set means a bare prompt.
 pub fn prompt_spec<H: Host>(h: &mut H, ctx: &Json) -> PromptSpec {
     guarded(h, "prompt", |lua| {
         let ui: Table = lua.globals().get::<Table>("bone")?.get("ui")?;
@@ -210,7 +192,6 @@ pub fn prompt_spec<H: Host>(h: &mut H, ctx: &Json) -> PromptSpec {
     .unwrap_or_default()
 }
 
-/// The line `bone.ui.prompt.top` or `.bottom` draws into that edge.
 pub fn prompt_edge<H: Host>(h: &mut H, edge: &str, ctx: &Json, hl: &str) -> Vec<Item> {
     guarded(h, "prompt", |lua| {
         let ui: Table = lua.globals().get::<Table>("bone")?.get("ui")?;
@@ -222,11 +203,6 @@ pub fn prompt_edge<H: Host>(h: &mut H, edge: &str, ctx: &Json, hl: &str) -> Vec<
     .unwrap_or_default()
 }
 
-/// What `bone.ui.prompt` functions get: the box and its state. Layout
-/// fields (`rows`, `height`, `text_width`, `cursor.screen`) only reach
-/// `top` and `bottom`, which are drawn after the text is laid out.
-/// `bone.ui.prompt_highlight(ctx)`: styles for ranges of the prompt's
-/// text, and ghost text to show after the cursor.
 pub fn prompt_highlight<H: Host>(h: &mut H, ctx: &Json) -> PromptMarks {
     guarded(h, "prompt_highlight", |lua| {
         let ui: Table = lua.globals().get::<Table>("bone")?.get("ui")?;
@@ -258,7 +234,6 @@ pub fn prompt_highlight<H: Host>(h: &mut H, ctx: &Json) -> PromptMarks {
     .unwrap_or_default()
 }
 
-/// Chat `buf`'s prompt box, holding `text`.
 pub fn prompt_ctx<H: Host>(h: &mut H, width_cols: u16, buf: usize, text: &TextBuffer) -> Json {
     let (row, col) = text.cursor();
     let selection = text.selection().map(
@@ -280,7 +255,6 @@ pub fn prompt_ctx<H: Host>(h: &mut H, width_cols: u16, buf: usize, text: &TextBu
     })
 }
 
-/// Call `bone.ui[name](ctx)` for a single row (statusline, divider).
 pub fn ui_items<H: Host>(h: &mut H, name: &str, ctx: Json, default_hl: &str) -> Option<Vec<Item>> {
     let default_hl = default_hl.to_owned();
     guarded(h, name, |lua| {
@@ -294,9 +268,6 @@ pub fn ui_items<H: Host>(h: &mut H, name: &str, ctx: Json, default_hl: &str) -> 
     .flatten()
 }
 
-/// A region in a stack of rows (`rows`: sized in rows, up to `height`)
-/// or a row of columns (sized in columns, up to half of `width_cols`).
-/// `exact` draws it at exactly `width_cols` × `height`, whatever its size.
 pub fn region_sized<H: Host>(
     h: &mut H,
     name: &str,
@@ -379,7 +350,6 @@ pub fn region_sized<H: Host>(
     Some((size, lines))
 }
 
-/// A popup's lines: its function called with `{ width }`, or its list.
 pub fn popup_lines<H: Host>(
     h: &mut H,
     id: u64,

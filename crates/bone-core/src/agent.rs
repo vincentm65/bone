@@ -1,12 +1,3 @@
-//! The agent loop: stream a completion, run its tool calls, repeat until the
-//! model answers without tools.
-//!
-//! Core-side Lua hooks (`bone.hook`) run at each step: `turn_start`,
-//! `system`, `context`, `request`, `request_error`, `message`, `tool_call`,
-//! `tool_result` and `turn_end`, plus `stream` (watching output) and
-//! `session_start`. A hook can change the step's data or refuse it, and may
-//! wait on the user.
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -31,25 +22,16 @@ use crate::runtime::Runtime;
 use crate::session::{SessionHandle, UsageRecord};
 use crate::tools::{ProcessView, ToolContext, ToolSpec, parse_args};
 
-/// After cancellation, how long a running tool gets to clean up (e.g. kill
-/// its process group) before its future is dropped.
 const TOOL_CANCEL_GRACE: Duration = Duration::from_millis(500);
-/// Grace for cleanup hooks on cancelled turns only.
 const TURN_END_CANCEL_GRACE: Duration = Duration::from_secs(1);
 
 const CANCELLED: &str = "Cancelled by the user before this tool call ran.";
 
-/// How long a turn waits for MCP servers that are still starting.
 const MCP_WAIT: Duration = Duration::from_secs(10);
-/// Most tool calls that run at the same time.
 const MAX_PARALLEL: usize = 8;
-/// Retries `request_error` hooks may ask for, per model call.
 const MAX_RETRIES: u32 = 5;
-/// How long `stream` hooks' input collects before they run.
 const STREAM_BATCH: Duration = Duration::from_millis(50);
 
-/// A model call as the hooks left it (`Agent::request`): messages, tools,
-/// and the provider, model and reasoning effort a request hook asked for.
 type Request = (
     Vec<ChatMessage>,
     Vec<ToolSpec>,
@@ -63,7 +45,6 @@ enum Stop {
     Failed(String),
 }
 
-/// Why a hook point did not go ahead.
 enum Refused {
     Denied(String),
     Cancelled,
@@ -71,14 +52,12 @@ enum Refused {
 
 struct Turn<'a> {
     inner: &'a Inner,
-    /// The configuration this turn runs with, start to end.
     rt: Arc<Runtime>,
     session: &'a SessionHandle,
     session_id: String,
     turn_id: TurnId,
     cwd: PathBuf,
     cancel: &'a CancellationToken,
-    /// Output for `stream` hooks, when there are any.
     stream: Option<tokio::sync::mpsc::UnboundedSender<(DeltaKind, String)>>,
 }
 
@@ -113,7 +92,6 @@ pub(crate) async fn run_turn(
         cancel: &cancel,
         stream,
     };
-    // A panic still ends the turn; otherwise the session stays busy for good.
     let drive = std::panic::AssertUnwindSafe(turn.drive(text, images, source));
     let outcome = match futures_util::FutureExt::catch_unwind(drive).await {
         Ok(Ok(())) => TurnOutcome::Completed,
@@ -131,7 +109,6 @@ pub(crate) async fn run_turn(
         s.safe_point = false;
         s.last_outcome = Some((turn_id, outcome.clone()));
         let active = s.active.take_if(|a| a.turn_id == turn_id);
-        // Timed from its user message: a turn refused before it has none.
         let timing = (active.as_ref().and_then(|a| a.started_at)).map(|started_at| TurnTiming {
             started_at,
             duration_ms: unix_ms().saturating_sub(started_at),
@@ -143,10 +120,6 @@ pub(crate) async fn run_turn(
     };
     let cancelled = matches!(outcome, TurnOutcome::Cancelled);
     let ev = json!({ "session_id": turn.session_id, "turn_id": turn_id, "outcome": outcome });
-    // Cleanup hooks must run even when the turn's cancellation token is set.
-    // Give cancelled turns a grace period so synchronous cleanup still runs,
-    // but an async hook waiting on bone.ask/sleep cannot hold up turn/finished
-    // forever. Normal turns retain their unbounded hook semantics.
     if let Some(s) = turn
         .rt
         .scripting
@@ -158,7 +131,6 @@ pub(crate) async fn run_turn(
                 .await
                 .is_err()
             {
-                // Dropping the await alone leaves Lua parked; resume it with nil.
                 s.cancel_session(&turn.session_id);
             }
         } else {
@@ -173,18 +145,14 @@ pub(crate) async fn run_turn(
         outcome,
         timing,
     });
-    // Then the next queued message, if any.
     inner.after_turn(&session, cancelled && !resumed);
 }
 
 impl Turn<'_> {
-    /// Run the hooks for `name`. `Ok(None)` when none are registered;
-    /// otherwise the event as the hooks left it.
     async fn hooks(&self, name: &str, event: Value) -> Result<Option<Value>, Refused> {
         let Some(s) = self.rt.scripting.as_deref().filter(|s| s.has_hook(name)) else {
             return Ok(None);
         };
-        // Hooks may wait on the user (bone.ask); a cancel drops the question.
         let Ok(out) = self.or_cancel(s.hooks(name, event)).await else {
             s.cancel_session(&self.session_id);
             return Err(Refused::Cancelled);
@@ -195,14 +163,10 @@ impl Turn<'_> {
         }
     }
 
-    /// Whether hooks for `name` are registered: events that carry the
-    /// whole transcript are only built for them.
     fn has_hook(&self, name: &str) -> bool {
         self.rt.scripting.as_deref().is_some_and(|s| s.has_hook(name))
     }
 
-    /// [`turn_hooks`](Self::turn_hooks) at a safe point: between model
-    /// calls, where Lua may change the transcript (`bone.session`).
     async fn safe_hooks(&self, name: &str, event: Value) -> Result<Option<Value>, Stop> {
         self.session.lock().unwrap().safe_point = true;
         let r = self.turn_hooks(name, event).await;
@@ -210,7 +174,6 @@ impl Turn<'_> {
         r
     }
 
-    /// Global compaction policy with the session provider's limit over it.
     fn compact_config(&self) -> crate::config::CompactConfig {
         let mut cfg = self.inner.compact_config();
         let s = self.session.lock().unwrap();
@@ -219,11 +182,6 @@ impl Turn<'_> {
         cfg
     }
 
-    /// Compact with the request the next model call would send (`system`
-    /// and the context, through the same hooks) as the summarizer's
-    /// prefix: a provider that caches prompts has all of it but the
-    /// instruction already (see `compact.rs`). A request hook that moves the
-    /// call to another provider or model, or refuses, gets the rendered transcript.
     async fn compact_in_place(&self, system: &ChatMessage, reason: &str) -> Result<bool, Stop> {
         let mut messages = vec![system.clone()];
         messages.extend(self.session.lock().unwrap().context());
@@ -237,8 +195,6 @@ impl Turn<'_> {
         self.compact(reason, prefix).await
     }
 
-    /// Whether the session's context (after `system`, when given) is
-    /// estimated over `limit` tokens.
     fn over_limit(&self, system: Option<&ChatMessage>, limit: u64) -> bool {
         let s = self.session.lock().unwrap();
         let mut all: Vec<ChatMessage> = system.into_iter().cloned().collect();
@@ -246,8 +202,6 @@ impl Turn<'_> {
         crate::compact::tokens(&s, &all) > limit
     }
 
-    /// The messages and tools of a model call after the `context` and
-    /// `request` hooks, and the provider or model a request hook asked for.
     async fn request(&self, mut messages: Vec<ChatMessage>) -> Result<Request, Stop> {
         if self.has_hook("context") {
             let ev = json!({ "session_id": self.session_id, "messages": messages });
@@ -258,7 +212,6 @@ impl Turn<'_> {
             }
         }
         let mut tools: Vec<ToolSpec> = self.rt.tools.specs().to_vec();
-        // MCP tools, unless a built-in or Lua tool has the name.
         for t in self.inner.mcp.tool_specs() {
             if !tools.iter().any(|have| have.name == t.name) {
                 tools.push(t);
@@ -283,19 +236,12 @@ impl Turn<'_> {
             tools = serde_json::from_value(list(&ev["tools"]))
                 .map_err(|e| Stop::Failed(format!("request hook returned bad tools: {e}")))?;
         }
-        // Schemas from Lua tables come out in Lua's iteration order, which
-        // changes with every Lua state (a restart, a core reload). Sorted,
-        // the tool definitions read the same each time, so the provider's
-        // prompt cache survives them.
         for t in &mut tools {
             sort_keys(&mut t.parameters);
         }
         Ok((messages, tools, provider, model, effort))
     }
 
-    /// Compact the session between model calls (see `compact.rs`); whether
-    /// it did. Failing to (nothing to compact yet, the summary failed) is
-    /// not the turn's failure.
     async fn compact(
         &self,
         reason: &str,
@@ -310,7 +256,6 @@ impl Turn<'_> {
         Ok(r.is_ok())
     }
 
-    /// `f`, unless the turn is cancelled first.
     async fn or_cancel<T>(&self, f: impl Future<Output = T>) -> Result<T, Stop> {
         tokio::select! {
             r = f => Ok(r),
@@ -318,7 +263,6 @@ impl Turn<'_> {
         }
     }
 
-    /// A hook point that stops the turn when refused.
     async fn turn_hooks(&self, name: &str, event: Value) -> Result<Option<Value>, Stop> {
         self.hooks(name, event).await.map_err(|r| match r {
             Refused::Denied(why) => Stop::Failed(why),
@@ -367,12 +311,10 @@ impl Turn<'_> {
             source,
         });
 
-        // A system_prompt function, unless BONE_SYSTEM_PROMPT replaces it.
         let dynamic = match &self.rt.scripting {
             Some(s) if s.has_system_prompt_fn() && self.rt.config.system_prompt.is_none() => {
                 let cwd = self.cwd.to_string_lossy();
                 let client = self.session.lock().unwrap().client.clone();
-                // It may wait (bone.ask, bone.http); a cancel stops it.
                 let prompt = s.system_prompt(&cwd, &self.session_id, client.as_deref());
                 let Ok(r) = self.or_cancel(prompt).await else {
                     s.cancel_session(&self.session_id);
@@ -389,13 +331,8 @@ impl Turn<'_> {
         {
             system = p.to_owned();
         }
-        // Compacting after a context overflow, once per model call.
         let mut overflowed = false;
-        // The limit compacted and the context is still over it (the system
-        // prompt and tools alone fill it, say): compacting again cannot
-        // help, and with `keep` 0 it would summarize before every call.
         let mut futile = false;
-        // An empty reply is asked for again once (see below).
         let mut retried_empty = false;
         'call: loop {
             self.take_steer()?;
@@ -403,12 +340,8 @@ impl Turn<'_> {
                 content: system.clone(),
             };
             let compact = self.compact_config();
-            // The context the limit was checked against, when it was not
-            // compacted after: no await between, so it is still current.
             let mut checked = None;
             if let Some(limit) = compact.limit {
-                // Proactive estimates describe the session's pinned provider,
-                // not a one-call request override or a previous retry target.
                 let pin = self
                     .session
                     .lock()
@@ -443,23 +376,15 @@ impl Turn<'_> {
             });
             let (messages, tools, use_provider, use_model, effort) = self.request(messages).await?;
 
-            // Tool definitions count toward the provider's input tokens; left
-            // out, a short transcript with many tools looks several times
-            // its size once the ratio is learned.
             let tool_chars = crate::compact::tool_chars(&tools);
             self.session.lock().unwrap().tool_chars = tool_chars;
             let mut attempt = 0;
-            // A request_error hook may move the rest of this call elsewhere.
-            // Which entry and model answered, for the usage record: the
-            // session's, which its first turn locks to the default.
             let pinned = self.session.lock().unwrap().model.clone();
             let mut served = pinned.unwrap_or_else(|| {
                 let pin = self.rt.model_of(None, &Value::Null);
                 let _ = self.session.lock().unwrap().pin(pin.clone());
                 pin
             });
-            // Request overrides last for this call only. A model or effort alone
-            // keeps the session's pinned entry, not the runtime's current default.
             let mut provider = if use_provider.is_some() || use_model.is_some() || effort.is_some()
             {
                 let mut options = use_model
@@ -471,7 +396,6 @@ impl Turn<'_> {
                 } else if let Some(model) = use_model {
                     served.1 = model;
                 }
-                // (and an effort alone, the session's model)
                 if let Some(effort) = effort {
                     options = json!({ "model": served.1, "reasoning_effort": effort });
                 }
@@ -487,9 +411,6 @@ impl Turn<'_> {
                 .attachments
                 .hydrate(messages)
                 .map_err(Stop::Failed)?;
-            // Where the model's writing began: after the last reasoning it
-            // streamed, else at the start of the call (its time, without the
-            // reasoning, goes with the reply's first tool call).
             let mut writing_from;
             let completion = loop {
                 if !self.rt.supports_images(served.0.as_deref(), has_images) {
@@ -534,22 +455,17 @@ impl Turn<'_> {
                 };
                 match result {
                     Some(Ok(c)) => break c,
-                    // Too long for the model: compact, then build the call
-                    // again with the summary.
                     Some(Err(e))
                         if text.is_empty()
                             && reasoning.is_empty()
                             && !overflowed
                             && compact.auto
                             && crate::compact::is_overflow(&e.0)
-                            // (the prompt is what overflowed: the rendered,
-                            // clipped transcript, not the prompt again)
                             && self.compact("overflow", None).await? =>
                     {
                         overflowed = true;
                         continue 'call;
                     }
-                    // Nothing streamed yet: `request_error` hooks may retry.
                     Some(Err(e))
                         if text.is_empty() && reasoning.is_empty() && attempt <= MAX_RETRIES =>
                     {
@@ -582,7 +498,6 @@ impl Turn<'_> {
                         self.or_cancel(tokio::time::sleep(Duration::from_millis(ms))).await?;
                     }
                     interrupted => {
-                        // Keep what the user already saw stream in.
                         if !text.is_empty() || !reasoning.is_empty() {
                             self.complete_message(text, reasoning, Vec::new(), None, None)?;
                         }
@@ -594,8 +509,6 @@ impl Turn<'_> {
                 }
             };
 
-            // Retries may have switched providers. Calibrate with the mode
-            // of the provider that actually answered, after all request hooks.
             let replays_reasoning = provider.replays_reasoning();
             let sent_chars = crate::compact::chars(&messages, replays_reasoning) + tool_chars;
             self.session
@@ -618,7 +531,6 @@ impl Turn<'_> {
                     cached_tokens: u.cached_tokens,
                     source: None,
                 };
-                // Losing a usage record is not worth failing the turn.
                 let _ = self.session.lock().unwrap().usage(record);
             }
             let generation_ms = writing_from.elapsed().as_millis() as u64;
@@ -636,10 +548,6 @@ impl Turn<'_> {
                 })?;
             }
             overflowed = false;
-            // An empty reply (no text, no tool call: say a call lost in the
-            // model's reasoning) would end the turn with nothing said, so the
-            // same request goes out once more. Saved without its reasoning
-            // state, the empty reply is not sent back to any provider.
             let retry = !retried_empty && calls.is_empty() && content.trim().is_empty();
             retried_empty = retry;
             self.complete_message(
@@ -663,8 +571,6 @@ impl Turn<'_> {
                         self.compact_in_place(&system, "limit").await?;
                     }
                 }
-                // A message steered in meanwhile gets an answer before the
-                // turn ends; otherwise no more are accepted.
                 let mut s = self.session.lock().unwrap();
                 if s.has_steer() {
                     continue;
@@ -688,15 +594,8 @@ impl Turn<'_> {
                     }
                     return Err(Stop::Cancelled);
                 }
-                // A run of calls that only read goes together; any other
-                // call runs on its own, in order.
                 let mut end = i + 1;
                 if self.rt.config.parallel_tools && self.parallel(&calls[i]) {
-                    // The subagent plugin has its own global concurrency
-                    // limit. Keep subagent calls in batches of their own,
-                    // without the generic read-tool cap, so its setting
-                    // (including 0 = unlimited) actually takes effect even
-                    // when reads and subagent calls share one reply.
                     let subagents = calls[i].name == "subagent";
                     while end < calls.len()
                         && self.parallel(&calls[end])
@@ -708,7 +607,6 @@ impl Turn<'_> {
                 }
                 let batch = &calls[i..end];
                 let started_at = unix_ms();
-                // The reply's writing goes with its first call only.
                 let generated = |n: usize| (i + n == 0).then_some(generation_ms);
                 for (n, call) in batch.iter().enumerate() {
                     self.inner.emit::<ToolStarted>(ToolStartedParams {
@@ -734,8 +632,6 @@ impl Turn<'_> {
                     (output, is_error, images, duration_ms)
                 }))
                 .await;
-                // The transcript keeps the calls' order; the file keeps when
-                // each ran, for clients that load the session later.
                 for (n, (call, (output, is_error, images, duration_ms))) in
                     batch.iter().zip(results).enumerate()
                 {
@@ -764,7 +660,6 @@ impl Turn<'_> {
         }
     }
 
-    /// Add the waiting `turn/steer` messages to the transcript.
     fn take_steer(&self) -> Result<(), Stop> {
         let queued = {
             let mut s = self.session.lock().unwrap();
@@ -823,7 +718,6 @@ impl Turn<'_> {
             .map_err(|e| Stop::Failed(format!("cannot save session: {e}")))
     }
 
-    /// Whether a call may run alongside others: its tool only reads.
     fn parallel(&self, call: &ToolCall) -> bool {
         match self.rt.tools.get(&call.name) {
             Some(t) => t.parallel(),
@@ -835,7 +729,6 @@ impl Turn<'_> {
         }
     }
 
-    /// Run one call, retaining stored images only on success.
     async fn run_tool(
         &self,
         call: &ToolCall,
@@ -892,7 +785,6 @@ impl Turn<'_> {
             let (session_id, turn_id, call_id) =
                 (self.session_id.clone(), self.turn_id, call.id.clone());
             Arc::new(move |text: &str| {
-                // No subscribers is not an error.
                 let _ = events.send(crate::Event::new::<ToolOutput>(ToolOutputParams {
                     session_id: session_id.clone(),
                     turn_id,
@@ -906,7 +798,6 @@ impl Turn<'_> {
             let session_id = self.session_id.clone();
             let scripting = self.rt.scripting.clone();
             Arc::new(move |mut view: ProcessView, version: u64| {
-                // A background job stopped: Lua decides who hears of it.
                 if view.terminal
                     && !view.running
                     && let Some(s) = &scripting
@@ -999,8 +890,6 @@ impl Turn<'_> {
     }
 }
 
-/// Feed `stream` hooks: output is collected for a moment and handed over in
-/// order, one batch at a time, without ever holding up the stream itself.
 fn stream_hooks(
     scripting: Arc<crate::scripting::Scripting>,
     session_id: String,
@@ -1026,7 +915,6 @@ fn stream_hooks(
     tx
 }
 
-/// Every object in `v`, at any depth, with its keys in sorted order.
 fn sort_keys(v: &mut Value) {
     match v {
         Value::Object(o) => {
@@ -1038,7 +926,6 @@ fn sort_keys(v: &mut Value) {
     }
 }
 
-/// Lua has one kind of table: an empty list comes back from a hook as `{}`.
 pub(crate) fn list(v: &Value) -> Value {
     match v {
         Value::Object(o) if o.is_empty() => Value::Array(Vec::new()),
@@ -1059,18 +946,15 @@ fn system_prompt(config: &CoreConfig, dynamic: Option<&str>, cwd: &Path) -> Stri
     .to_owned()
 }
 
-/// Today's local date as YYYY-MM-DD (UTC where the offset is unknown).
 fn today() -> String {
     let secs = (unix_ms() / 1000) as i64;
     #[cfg(unix)]
     let secs = {
         let t = secs as libc::time_t;
-        // SAFETY: localtime_r only writes the tm it is given.
         let mut tm: libc::tm = unsafe { std::mem::zeroed() };
         let local = unsafe { !libc::localtime_r(&t, &mut tm).is_null() };
         secs + if local { tm.tm_gmtoff as i64 } else { 0 }
     };
-    // Days since the epoch to a civil date (Howard Hinnant's algorithm).
     let z = secs.div_euclid(86_400) + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;
@@ -1083,15 +967,12 @@ fn today() -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-/// Milliseconds since the Unix epoch.
 fn unix_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64)
 }
 
-/// A hook's messages. Lua turns empty lists in saved reasoning (opaque
-/// provider data) into `{}`, so the items a hook kept are restored as sent.
 fn messages_from_lua(v: &Value, before: &[ChatMessage]) -> Result<Vec<ChatMessage>, String> {
     let mut messages = list(v)
         .as_array()

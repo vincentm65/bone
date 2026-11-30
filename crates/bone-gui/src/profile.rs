@@ -1,7 +1,3 @@
-//! Frame timings for finding GUI bottlenecks. Off unless
-//! [`enable`] is called, and then a relaxed flag check. Not a public
-//! feature: the perf test turns it on.
-
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};

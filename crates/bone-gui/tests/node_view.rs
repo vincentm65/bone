@@ -1,7 +1,3 @@
-//! The GUI's Lua host: what it loads and in which order, the bare library,
-//! and reloading with the TUI's rule (a reload with a new error keeps the
-//! configuration in use).
-
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,7 +11,6 @@ use bone_proto::methods::{
 use bone_proto::types::{ChatMessage, ToolCall, TurnOutcome};
 use bone_server::Server;
 
-/// A headless GUI with the shared defaults (unless a test chose a library).
 async fn gui(config: &Path, work: &Path) -> Headless {
     std::fs::write(
         config.join("core.lua"),
@@ -37,8 +32,6 @@ async fn gui(config: &Path, work: &Path) -> Headless {
         .unwrap()
 }
 
-/// The composer grows on the first wrap, and shrinks again without
-/// overflowing its card; its toolbar stays under the text.
 #[tokio::test(flavor = "multi_thread")]
 async fn composer_contains_input_at_each_wrap() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -76,7 +69,6 @@ async fn composer_contains_input_at_each_wrap() {
     );
 }
 
-/// The welcome copy and composer retain usable bounds on phone-sized windows.
 #[tokio::test(flavor = "multi_thread")]
 async fn narrow_new_session_scales_its_welcome_and_composer() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -113,15 +105,10 @@ async fn narrow_new_session_scales_its_welcome_and_composer() {
     }
 }
 
-/// The status bar's pieces (the spinner and what the turn is doing, the
-/// model, the token totals) keep to their own place when the window is
-/// too narrow for them: none of them is painted over another.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_status_bar_pieces_do_not_overlap_when_the_window_is_narrow() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let mut g = gui(config.path(), work.path()).await;
-    // The composer's toolbar (where the status bar's pieces are), with a
-    // model and a usage to show, and a turn running (the spinner and the time).
     g.gui
         .run_lua(
             "t",
@@ -150,8 +137,6 @@ async fn the_status_bar_pieces_do_not_overlap_when_the_window_is_narrow() {
             .filter(|(text, _)| text.chars().any(char::is_alphanumeric))
             .map(|(text, rect)| (text, *rect))
             .collect();
-        // A narrow one keeps the text and the turn, and drops the model and
-        // the context.
         assert!(texts.len() >= 2, "{width}: the bar is not drawn: {texts:?}");
         for (i, (text, rect)) in texts.iter().enumerate() {
             assert!(
@@ -173,8 +158,6 @@ async fn the_status_bar_pieces_do_not_overlap_when_the_window_is_narrow() {
     }
 }
 
-/// The canvas supplies the picker's 50% opacity only once; the chat keeps
-/// its opaque surface, without an outline, and the sidebar is a card on it.
 #[tokio::test(flavor = "multi_thread")]
 async fn translucent_picker_does_not_stack_backgrounds() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -268,9 +251,6 @@ async fn switching_chats_keeps_each_scroll_position() {
     assert_eq!(restored, first);
 }
 
-/// `bone.nodes.chat{ chat = n }` draws another chat as list `chat:<n>`, its
-/// views reading that chat; once it comes on screen, the list it had is
-/// the `chat` list.
 #[tokio::test(flavor = "multi_thread")]
 async fn another_chat_draws_beside_the_one_on_screen() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -326,8 +306,6 @@ async fn another_chat_draws_beside_the_one_on_screen() {
     assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
 }
 
-/// Tiled chats keep their composer and status bar geometry across focus,
-/// including wrapped drafts; clicking an inactive editor activates its chat.
 #[tokio::test(flavor = "multi_thread")]
 async fn tiled_composers_stay_put_when_focus_changes() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -420,8 +398,6 @@ async fn scroll_follow_and_input() {
     assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
 }
 
-/// Content that grows while the chat scrollbar is held must not pull the
-/// thumb back to the end before the next drag event arrives.
 #[tokio::test(flavor = "multi_thread")]
 async fn scrollbar_drag_holds_position_while_following_content_grows() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -452,7 +428,6 @@ async fn scrollbar_drag_holds_position_while_following_content_grows() {
         .parse()
         .unwrap();
 
-    // Grab the thumb at the bottom and leave the button held.
     g.button_at(996.0, 650.0, true);
     g.frame();
     g.gui
@@ -509,11 +484,9 @@ async fn a_long_list_makes_only_the_items_in_view() {
     g.gui
         .run_lua("t", "assert(made < 200, 'made ' .. made)")
         .unwrap();
-    // At the end: the offset is the maximum.
     g.gui
         .run_lua("t", "local i = bone.gui.scroll_info('chat'); assert(i.max > 100000 and i.offset == i.max, i.offset .. '/' .. i.max)")
         .unwrap();
-    // Still: Lua is not asked to build again.
     g.gui.run_lua("t", "builds0, made0 = builds, made").unwrap();
     for _ in 0..5 {
         g.frame();
@@ -524,8 +497,6 @@ async fn a_long_list_makes_only_the_items_in_view() {
             "assert(builds == builds0 and made == made0, builds .. ' ' .. made)",
         )
         .unwrap();
-    // Changing the list's key forgets what was measured; going to the top
-    // shows the first items.
     g.gui
         .run_lua("t", "bone.gui.scroll('chat', 'top'); bone.gui.invalidate()")
         .unwrap();
@@ -558,9 +529,7 @@ async fn the_nodes_library_draws_the_chat() {
              local i = bone.gui.scroll_info('chat'); assert(i, 'no chat list')",
         )
         .unwrap();
-    // In the chat, under its header (which shows the same words as the title).
     let hello = (g.painted.iter()).find(|(t, r)| t.contains("hello there") && r.min.y > 60.0);
-    // While the reply runs, the placeholder says what a message would do.
     let hint = (g.painted.iter()).find(|(t, _)| {
         t.contains("Ask bone") || t.contains("this turn") || t.contains("next turn")
     });
@@ -569,17 +538,14 @@ async fn the_nodes_library_draws_the_chat() {
         hint.expect("the composer is painted").1,
     );
     assert!(hello.max.y < hint.min.y, "{hello:?} {hint:?}");
-    // Your message is on the right.
     assert!(hello.min.x > 500.0, "{hello:?}");
 
-    // The sessions sidebar docks on the left.
     g.gui.run_lua("t", "bone.ui.sessions()").unwrap();
     for _ in 0..4 {
         g.frame();
     }
     let chats = (g.painted.iter()).find(|(t, _)| t == "Processes");
     assert!(chats.expect("the sidebar is painted").1.min.x < 200.0);
-    // The / menu shows its matches above the composer.
     g.gui
         .run_lua("t", "bone.ui.panel.focus(nil); bone.prompt.set('/he')")
         .unwrap();
@@ -617,7 +583,6 @@ async fn the_node_view_paints_where_the_tree_puts_things() {
         (top.min.x - 10.0).abs() < 1.0 && (top.min.y - 10.0).abs() < 1.0,
         "{top:?}"
     );
-    // The bar is 50 tall at the bottom of 700; its text ends 5 from the right.
     assert!((bottom.max.x - 995.0).abs() < 3.0, "{bottom:?}");
     assert!(bottom.min.y > 650.0, "{bottom:?}");
     assert!(
@@ -649,13 +614,11 @@ async fn a_question_from_the_core_is_a_modal_dialog() {
         "{:?}",
         g.painted
     );
-    // The dialog is centered, over a backdrop that covers the window.
     assert!(
         g.boxes
             .iter()
             .any(|b| b.width() >= 999.0 && b.height() >= 699.0)
     );
-    // No stray box from the window that catches its keys.
     assert!(
         !g.boxes
             .iter()
@@ -674,8 +637,6 @@ async fn a_question_from_the_core_is_a_modal_dialog() {
     assert!(!text(&g, "Allow shell?"), "closed when answered elsewhere");
 }
 
-/// A node-only modal takes keys before the panel underneath it, including
-/// its opening guard; paste must not reach a terminal's global paste hook.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_node_modal_takes_keys_before_a_focused_panel() {
     use bone_gui::{Key, Modifiers};
@@ -715,7 +676,6 @@ async fn a_node_modal_takes_keys_before_a_focused_panel() {
         .unwrap();
     g.frame();
     g.frame();
-    // Ordinary panel input, including paste, still uses the shared engine.
     g.text("x");
     g.key(Key::ArrowLeft, Modifiers::NONE);
     g.paste("panel paste");
@@ -742,7 +702,7 @@ async fn a_node_modal_takes_keys_before_a_focused_panel() {
     assert_eq!(g.gui.eval("#pastes").unwrap(), "1");
 
     tokio::time::sleep(Duration::from_millis(200)).await;
-    g.text("z"); // The callback declines it, but the modal still traps it.
+    g.text("z");
     g.key(Key::ArrowLeft, Modifiers::NONE);
     g.key(Key::Enter, Modifiers::NONE);
     g.paste("modal paste");
@@ -755,7 +715,6 @@ async fn a_node_modal_takes_keys_before_a_focused_panel() {
     assert_eq!(g.gui.eval("#pastes").unwrap(), "1");
     assert_eq!(g.gui.draft, "", "the prompt is also untouched");
 
-    // Declined editing keys stay trapped; tab and arrows navigate the modal.
     g.key(Key::ArrowRight, Modifiers::NONE);
     g.key(Key::Backspace, Modifiers::NONE);
     g.key(Key::Escape, Modifiers::NONE);
@@ -769,12 +728,10 @@ async fn a_node_modal_takes_keys_before_a_focused_panel() {
     assert_eq!(g.gui.eval("bone.gui.focused()").unwrap(), "dialog");
     assert_eq!(g.gui.eval("#panel_keys").unwrap(), "2");
 
-    // Non-editing shortcuts declined by the modal still reach the engine.
     g.key(Key::G, Modifiers::CTRL);
     g.frame();
     assert_eq!(g.gui.eval("shortcuts").unwrap(), "1");
 
-    // A modal without focusable nodes also shields the underlying terminal.
     g.gui
         .run_lua("t", "modal = 'empty'; bone.gui.invalidate()")
         .unwrap();
@@ -807,8 +764,6 @@ async fn a_node_modal_takes_keys_before_a_focused_panel() {
     assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
 }
 
-/// A modal text field keeps native editing and paste even while a terminal
-/// remains the shared engine's focused panel.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_modal_text_field_edits_before_a_focused_panel() {
     use bone_gui::{Key, Modifiers};
@@ -854,14 +809,12 @@ async fn a_modal_text_field_edits_before_a_focused_panel() {
     assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
 }
 
-/// A click anywhere on a sidebar row reaches the row, on its text too.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_sidebar_rows_take_clicks_on_their_text() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let mut g = gui(config.path(), work.path()).await;
     g.frame();
     g.gui.run_lua("t", "bone.ui.sessions()").unwrap();
-    // It slides out from under the chat first.
     for _ in 0..20 {
         g.frame();
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -876,7 +829,6 @@ async fn the_sidebar_rows_take_clicks_on_their_text() {
     for _ in 0..3 {
         g.frame();
     }
-    // The button's handler gave the keyboard back to the prompt.
     assert_eq!(
         g.gui.eval("tostring(bone.gui.focused())").unwrap(),
         "nil",
@@ -885,8 +837,6 @@ async fn the_sidebar_rows_take_clicks_on_their_text() {
     assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
 }
 
-/// Drag capture survives a Lua rebuild and a paint-only drop preview. Drag
-/// positions are window-relative, release positions remain node-relative.
 #[tokio::test(flavor = "multi_thread")]
 async fn dragging_survives_rebuilds_and_releases_outside_the_node() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -928,9 +878,8 @@ async fn dragging_survives_rebuilds_and_releases_outside_the_node() {
     for x in [500.0, 550.0, 600.0] {
         g.hover_at(x, 200.0);
         g.frame();
-        g.frame(); // rebuilt tree, and no movement while still held
+        g.frame();
     }
-    // Release somewhere other than the last drag position, over the overlay.
     g.button_at(620.0, 220.0, false);
     g.frame();
     g.frame();
@@ -948,7 +897,6 @@ async fn dragging_survives_rebuilds_and_releases_outside_the_node() {
     "##,
         )
         .unwrap();
-    // No held-motion frame at all: movement and up arrive in one frame.
     g.button_at(100.0, 50.0, true);
     g.frame();
     g.button_at(620.0, 220.0, false);
@@ -964,7 +912,6 @@ async fn dragging_survives_rebuilds_and_releases_outside_the_node() {
     "##,
         )
         .unwrap();
-    // Small click jitter is not a drag, even on a release-motion frame.
     g.button_at(100.0, 50.0, true);
     g.frame();
     g.button_at(101.0, 51.0, false);
@@ -976,8 +923,6 @@ async fn dragging_survives_rebuilds_and_releases_outside_the_node() {
     assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
 }
 
-/// `hover`, `active` and `focus` restyle a node while the pointer is over,
-/// pressing or has clicked it; `on_press` and `on_release` fire.
 #[tokio::test(flavor = "multi_thread")]
 async fn states_restyle_a_node_and_press_events_fire() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -1030,8 +975,6 @@ async fn states_restyle_a_node_and_press_events_fire() {
     assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
 }
 
-/// A window of `lines` is drawn as nodes where the shared placement puts it,
-/// in the look `bone.nodes.popups.chrome` says.
 #[tokio::test(flavor = "multi_thread")]
 async fn popups_are_nodes_in_a_look_lua_sets() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -1056,9 +999,7 @@ async fn popups_are_nodes_in_a_look_lua_sets() {
     );
     let red = g.fills.iter().find(|(_, c)| *c == [0xaa, 0, 0, 0xff]);
     let (rect, _) = red.expect("the card is Lua's color");
-    // Twenty cells wide, two rows tall, centered.
     assert!(rect.width() > 100.0 && rect.height() > 20.0, "{rect:?}");
-    // Closed, it is gone.
     g.gui.run_lua("t", "bone.ui.close(win)").unwrap();
     for _ in 0..3 {
         g.frame();
@@ -1067,9 +1008,6 @@ async fn popups_are_nodes_in_a_look_lua_sets() {
     assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
 }
 
-/// A window of nodes is a dialog on the composer's column, unless it asked
-/// for more room than a dialog has (a dashboard with `width = 10000`): then
-/// it has the room it asked for.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_window_that_asks_for_more_room_is_wider_than_the_composer() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -1099,11 +1037,9 @@ async fn a_window_that_asks_for_more_room_is_wider_than_the_composer() {
         let (a, b) = got.split_once(',').unwrap();
         (a.parse().unwrap(), b.parse().unwrap())
     };
-    // The card's padding and border, each side.
     let pad = 2.0 * (14.0 + 1.0);
     let (dialog, prompt) = widths(&mut g, "");
     assert_eq!(dialog, prompt - pad, "a dialog is the composer's width");
-    // In cells: 40 of them is less than a dialog, 10000 the whole window.
     let (small, prompt) = widths(&mut g, "width = 40, height = 10,");
     assert_eq!(small, prompt - pad, "a small window is still a dialog");
     let (wide, prompt) = widths(&mut g, "width = 10000, height = 10000,");
@@ -1111,8 +1047,6 @@ async fn a_window_that_asks_for_more_room_is_wider_than_the_composer() {
     assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
 }
 
-/// An `image` node reads its file once and draws it in the box its declared
-/// size gives it.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_image_node_draws_a_picture_from_a_file() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -1131,7 +1065,6 @@ async fn an_image_node_draws_a_picture_from_a_file() {
         }}
       end)
     "##,
-                // Quoted for Lua: a Windows path's backslashes are escapes.
                 serde_json::to_string(&path.display().to_string()).unwrap()
             ),
         )
@@ -1143,7 +1076,6 @@ async fn an_image_node_draws_a_picture_from_a_file() {
     assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
 }
 
-/// A view that fails leaves the fallback view, which says why.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_failing_view_shows_the_fallback() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -1167,7 +1099,6 @@ async fn a_failing_view_shows_the_fallback() {
     );
 }
 
-/// Plugins add nodes to the window's slots; the drop event is Lua's to handle.
 #[tokio::test(flavor = "multi_thread")]
 async fn slots_take_a_plugins_nodes_and_drops_are_events() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -1214,14 +1145,11 @@ async fn slots_take_a_plugins_nodes_and_drops_are_events() {
         g.frame();
     }
     assert!(at(&g, "slot-two").is_none(), "removed");
-    // A dropped file reaches Lua's handler first.
     g.drop_file(work.path().join("x.txt"));
     g.frame();
     assert!(g.gui.eval("dropped").unwrap().ends_with("x.txt"));
 }
 
-/// A text input of the view keeps its own text, tells Lua of each change and
-/// of enter, and does not touch the prompt.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_text_input_edits_natively_and_tells_lua() {
     use bone_gui::{Key, Modifiers};
@@ -1264,7 +1192,6 @@ async fn a_text_input_edits_natively_and_tells_lua() {
     g.frame();
     assert_eq!(g.gui.eval("sent").unwrap(), "hello", "enter sent it");
     assert_eq!(g.gui.draft, "", "the prompt was left alone");
-    // Lua can set it, and the multiline one started with its value.
     g.gui
         .run_lua("t", "bone.gui.set_input_text('search', 'from lua')")
         .unwrap();
@@ -1282,8 +1209,6 @@ async fn a_text_input_edits_natively_and_tells_lua() {
     assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
 }
 
-/// A press outside a text input takes the keyboard from it (as on the
-/// web): Lua sees it go (`bone.gui.focused`), and typing no longer edits it.
 #[tokio::test(flavor = "multi_thread")]
 async fn clicking_away_blurs_a_text_input() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -1326,8 +1251,6 @@ async fn clicking_away_blurs_a_text_input() {
     assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
 }
 
-/// The sidebar's search is a native text input that has the keyboard when
-/// the sidebar opens: typing filters, even though the panel has the keys.
 #[tokio::test(flavor = "multi_thread")]
 async fn typing_in_the_sidebar_searches() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -1355,8 +1278,6 @@ async fn typing_in_the_sidebar_searches() {
     assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
 }
 
-/// A canvas node is drawn by Lua's shapes, in its box; a fast one is drawn
-/// again as time goes, a still one only once.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_canvas_is_drawn_by_lua() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -1396,7 +1317,6 @@ async fn a_canvas_is_drawn_by_lua() {
         "{:?}",
         g.painted
     );
-    // The rectangle is where the box is (20, 20) plus (10, 10).
     let blue = (g.fills.iter())
         .find(|(_, c)| *c == [0x33, 0x66, 0x99, 0xff])
         .expect("the rect");
@@ -1406,7 +1326,6 @@ async fn a_canvas_is_drawn_by_lua() {
         blue.0
     );
     assert_eq!(g.gui.eval("seen_w").unwrap(), "200");
-    // A still canvas is drawn when the view is built, not every frame.
     let before = g.gui.eval("still_draws").unwrap();
     for _ in 0..4 {
         g.frame();
@@ -1419,7 +1338,6 @@ async fn a_canvas_is_drawn_by_lua() {
     );
     let live = g.gui.eval("live_draws").unwrap().parse::<u32>().unwrap();
     assert!(live >= 3, "a 60 fps canvas is drawn again: {live}");
-    // The failing one said so, once.
     let errors = g
         .gui
         .lua_errors()
@@ -1429,9 +1347,6 @@ async fn a_canvas_is_drawn_by_lua() {
     assert_eq!(errors, 1, "{:?}", g.gui.lua_errors());
 }
 
-/// A running call's node is kept a moment while its output streams in, and
-/// every event builds the window again: the kept node's functions come
-/// along, so its icon (a canvas) is still drawn rather than blinking out.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_running_calls_icon_stays_while_its_output_streams() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -1479,7 +1394,6 @@ async fn a_running_calls_icon_stays_while_its_output_streams() {
     assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
 }
 
-/// A font family Lua registers can be named by any node.
 #[tokio::test(flavor = "multi_thread")]
 async fn lua_registers_font_families() {
     let font = [
@@ -1491,7 +1405,7 @@ async fn lua_registers_font_families() {
     .into_iter()
     .find(|p| std::path::Path::new(p).exists());
     let Some(font) = font else {
-        return; // no font file to register on this machine
+        return;
     };
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let mut g = gui(config.path(), work.path()).await;
@@ -1534,8 +1448,6 @@ async fn lua_registers_font_families() {
     assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
 }
 
-/// `transition` fades a changed background over its duration instead of
-/// jumping: part way a moment after the hover, the new color once it is over.
 #[tokio::test(flavor = "multi_thread")]
 async fn transitions_fade_what_changes() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -1571,7 +1483,6 @@ async fn transitions_fade_what_changes() {
     tokio::time::sleep(Duration::from_millis(400)).await;
     g.frame();
     assert_eq!(fill(&g), Some(0xc8), "arrived");
-    // And back again when the pointer leaves.
     g.hover_at(500.0, 500.0);
     g.frame();
     tokio::time::sleep(Duration::from_millis(400)).await;
@@ -1579,8 +1490,6 @@ async fn transitions_fade_what_changes() {
     assert_eq!(fill(&g), Some(0));
 }
 
-/// A panel given a `view` docks as nodes: its elements are painted, and a
-/// click on a button presses it.
 #[tokio::test(flavor = "multi_thread")]
 async fn elements_dock_as_nodes_and_take_clicks() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -1639,9 +1548,6 @@ async fn elements_dock_as_nodes_and_take_clicks() {
     assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
 }
 
-/// Whether the prompt's caret is drawn: the only bar a point and a half
-/// wide. It counts only where its clip leaves it a width: at a line's start
-/// it stands left of the field's own area.
 fn caret_lit(g: &Headless) -> bool {
     let Some(i) = (g.fills.iter()).position(|(r, _)| (r.width() - 1.5).abs() < 0.01 && r.height() > 8.0)
     else {
@@ -1652,7 +1558,6 @@ fn caret_lit(g: &Headless) -> bool {
     true
 }
 
-/// Draw frames until the caret is lit (or away), for up to two of its cycles.
 async fn caret_becomes(g: &mut Headless, lit: bool) -> bool {
     for _ in 0..100 {
         g.frame();
@@ -1664,8 +1569,6 @@ async fn caret_becomes(g: &mut Headless, lit: bool) -> bool {
     false
 }
 
-/// The prompt's caret blinks: lit, then away for the rest of its cycle, and
-/// typing relights it at once.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_prompt_caret_blinks() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -1680,13 +1583,10 @@ async fn the_prompt_caret_blinks() {
     );
     assert!(caret_becomes(&mut g, false).await, "the caret never goes away");
     assert!(caret_becomes(&mut g, true).await, "the caret does not come back");
-    // Typed in the dark half of its cycle, it is lit in the next frame.
     assert!(caret_becomes(&mut g, false).await);
     g.text("h");
     g.frame();
     assert!(caret_lit(&g), "typing did not relight the caret");
-    // Out of the window's keyboard it is gone whole, not left standing mid
-    // blink, and it is back on the first frame that has the keyboard again.
     g.set_focused(false);
     g.frame();
     assert!(!caret_lit(&g), "an unfocused window still shows a caret");
@@ -1695,11 +1595,6 @@ async fn the_prompt_caret_blinks() {
     assert!(caret_lit(&g), "the caret does not come back with the focus");
 }
 
-/// What waits for you knows no tool: any question from the core (here of a
-/// kind no plugin draws) in another chat puts a dot on the header's chats
-/// button, and in its own chat the composer says "Waiting for you" where it
-/// said "Working". A turn that ends in another chat is a dot too, until
-/// that chat is seen.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_chat_waiting_for_you_shows_whatever_asked() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -1735,8 +1630,6 @@ async fn a_chat_waiting_for_you_shows_whatever_asked() {
             .unwrap(),
         "waiting"
     );
-    // The waiting dot pulses: one dot, no ring, its fill changing over a
-    // beat, every color a valid #rrggbbaa.
     g.gui
         .run_lua(
             "t",
@@ -1759,7 +1652,6 @@ async fn a_chat_waiting_for_you_shows_whatever_asked() {
         )
         .unwrap();
 
-    // In its own chat, the composer says so instead of "Working".
     g.gui
         .run_lua(
             "t",
@@ -1780,7 +1672,6 @@ async fn a_chat_waiting_for_you_shows_whatever_asked() {
     assert!(painted(&g, "Waiting for you"), "{:?}", g.painted);
     assert!(!painted(&g, "Working"), "{:?}", g.painted);
 
-    // Answered: back to "Working", and the dot goes.
     g.gui
         .handle_event(&event("ask/resolved", serde_json::json!({ "ask_id": 41 })));
     for _ in 0..3 {
@@ -1798,7 +1689,6 @@ async fn a_chat_waiting_for_you_shows_whatever_asked() {
         "nil"
     );
 
-    // A turn that ends in another chat: new to you until it is seen.
     g.gui
         .run_lua("t", "bone.gui.view(require('bone.nodes.window').view)")
         .unwrap();
@@ -1824,7 +1714,6 @@ async fn a_chat_waiting_for_you_shows_whatever_asked() {
     }
     assert!(!has(&mut g, "header-attention"));
 
-    // The sidebar draws the same states, and opens with them.
     g.gui
         .run_lua("t", "require('bone.desktop.sidebar').open()")
         .unwrap();

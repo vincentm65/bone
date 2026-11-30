@@ -1,8 +1,3 @@
-//! The window, on GPUI. A frame is drawn only when something asks for one:
-//! input, a message from the core, or a deadline a frame set (an animation,
-//! a timer, a fade); in between nothing is drawn. Each frame runs the GUI on
-//! the input gathered since the last, and paints its draw list.
-
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -30,10 +25,8 @@ use crate::node::{Corners, Gradient, Rgba};
 use crate::node::WindowControl;
 use crate::{Gui, GuiOptions, Titlebar};
 
-/// The window's side of a frame: GPUI's text system and fonts.
 struct GpuiBackend {
     shaper: GpuiShaper,
-    /// Font files added so far, by path, and the family each is.
     loaded: HashMap<String, Option<String>>,
 }
 
@@ -69,7 +62,6 @@ impl Backend for GpuiBackend {
                 }
             }
         }
-        // The built-in regular face brings its medium weight along.
         if set.sans[0].as_deref() == Some(crate::fonts::SANS[0]) {
             load(crate::fonts::SANS_MEDIUM);
         }
@@ -88,7 +80,6 @@ impl Backend for GpuiBackend {
                 None => errors.push(path.clone()),
             }
         }
-        // Symbol fallbacks are found by the text system itself.
         for path in &set.symbols {
             load(path);
         }
@@ -108,7 +99,6 @@ impl Backend for GpuiBackend {
     }
 }
 
-/// The family name a font file gives itself.
 fn family_name(bytes: &[u8]) -> Option<String> {
     let face = ttf_parser::Face::parse(bytes, 0).ok()?;
     let names = face.names();
@@ -121,8 +111,6 @@ fn family_name(bytes: &[u8]) -> Option<String> {
     find(ttf_parser::name_id::TYPOGRAPHIC_FAMILY).or_else(|| find(ttf_parser::name_id::FAMILY))
 }
 
-/// The window's one view: the GUI, and the input gathered for its next
-/// frame.
 struct Root {
     gui: Gui,
     backend: GpuiBackend,
@@ -130,36 +118,24 @@ struct Root {
     events: Vec<Event>,
     mods: Modifiers,
     title: String,
-    /// Where text is typed, for the input method.
     ime: Option<Rect>,
-    /// The frame a deadline asked for.
     timer: Option<(Instant, Task<()>)>,
-    /// Pictures uploaded, by id, and when each was last drawn.
     images: HashMap<u64, (Arc<RenderImage>, Instant)>,
-    /// The title bar's parts the system acts on, from the last frame, in
-    /// paint order: outermost (the drag area) first.
     controls: Vec<(WindowControl, Rect)>,
-    /// The view's zoom (`bone.o.zoom`): how many of the window's pixels
-    /// each of the view's is. Read at each frame.
     zoom: f32,
     _subscriptions: Vec<Subscription>,
     _messages: Task<()>,
 }
 
-/// The fastest an unfocused window repaints: sooner deadlines (spinners) wait
-/// this long, later ones (a clock) keep their own.
 const BACKGROUND_BEAT: Duration = Duration::from_millis(250);
 
 impl Root {
     fn new(mut gui: Gui, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus);
-        // A message from the core asks for a frame.
         let notify = Arc::new(tokio::sync::Notify::new());
         let n = notify.clone();
         gui.set_waker(Box::new(move || n.notify_one()));
-        // The system's fonts load behind the first frames; draw again with
-        // them for any glyph Geist lacks.
         let n = notify.clone();
         gpui::fonts::on_loaded(move || n.notify_one());
         let messages = cx.spawn_in(window, async move |this, cx| {
@@ -203,7 +179,6 @@ impl Root {
         let m = mods(&e.keystroke.modifiers);
         let k = &e.keystroke;
         self.mods = m;
-        // ctrl+v and shift+insert paste the clipboard's text.
         let paste = (k.key == "v" && m.command() && !m.alt && !m.shift)
             || (k.key == "insert" && m.shift && !m.ctrl);
         if paste && let Some(t) = cx.read_from_clipboard().and_then(|c| c.text()) {
@@ -228,12 +203,7 @@ impl Root {
         cx.notify();
     }
 
-    /// Run a frame in `bounds` and paint it.
     fn frame(&mut self, bounds: Bounds<Pixels>, hitbox: &Hitbox, window: &mut Window, cx: &mut Context<Self>) {
-        // The view lays out in its own pixels: the window's over the zoom.
-        // What comes in (the window's size, the pointer) is divided by it,
-        // what goes out (the paint, the input method's place, the title
-        // bar's parts, a size asked for) multiplied.
         let z = self.gui.zoom();
         self.zoom = z;
         let screen = Rect::from_xywh(
@@ -280,10 +250,6 @@ impl Root {
                 WindowCmd::TitlebarDoubleClick => window.titlebar_double_click(),
             }
         }
-        // The title bar's parts the system acts on (Windows: dragging, snap
-        // layouts, the caption buttons), placed by the next frame's prepaint.
-        // When they move (the first frame, a resize), that frame comes at
-        // once, so the system's hit test never waits on the pointer.
         if self.gui.titlebar == Some(Titlebar::Windows) {
             let controls: Vec<_> = (out.controls.iter()).map(|(a, r)| (*a, zoomed(*r, z))).collect();
             if self.controls != controls {
@@ -295,9 +261,7 @@ impl Root {
             cx.quit();
             return;
         }
-        // The next frame: at once, at a deadline, or on input.
         if let Some(after) = out.repaint_after {
-            // A window in the background animates slowly.
             let after = if window.is_window_active() { after } else { after.max(BACKGROUND_BEAT) };
             if after.is_zero() {
                 window.request_animation_frame();
@@ -312,7 +276,6 @@ impl Root {
                 }
             }
         }
-        // Pictures not drawn for a while are let go.
         let now = Instant::now();
         let stale: Vec<u64> = (self.images.iter())
             .filter(|(_, (_, used))| now.duration_since(*used) > Duration::from_secs(30))
@@ -327,8 +290,6 @@ impl Root {
 
     fn paint(&mut self, list: &DrawList, window: &mut Window) {
         let now = Instant::now();
-        // The list is in the view's pixels; each becomes the window's here,
-        // times the zoom (these stand in for the functions of those names).
         let z = self.zoom;
         let px = move |v: f32| gpui::px(v * z);
         let bounds = move |r: Rect| self::bounds(zoomed(r, z));
@@ -391,10 +352,6 @@ impl Root {
                     let Some(laid) = text.handle.downcast_ref::<Laid>() else {
                         return;
                     };
-                    // A span's background (a code span's chip) is a pill as
-                    // wide as layout made it (its glyphs and the room at
-                    // its ends, `RunStyle::pad`) and a little shorter than
-                    // its line, with soft corners.
                     for d in laid.decos.iter().filter(|d| d.under) {
                         let r = d.rect.translate(at.to_vec2());
                         let trim = if r.height() > 14.0 { 2.0 } else { 0.0 };
@@ -430,7 +387,6 @@ impl Root {
                     picture,
                 } => {
                     let (img, used) = self.images.entry(picture.id).or_insert_with(|| {
-                        // GPUI's pictures are BGRA.
                         let mut bgra = picture.rgba.clone();
                         for px in bgra.as_chunks_mut::<4>().0 {
                             px.swap(0, 2);
@@ -441,8 +397,6 @@ impl Root {
                         (Arc::new(RenderImage::new([frame])), now)
                     });
                     *used = now;
-                    // Only the `uv` part shows: the whole picture is drawn
-                    // larger, cut to the box.
                     let (uw, uh) = (uv.width().max(1e-6), uv.height().max(1e-6));
                     let full = Rect::from_xywh(
                         rect.min.x - uv.min.x / uw * rect.width(),
@@ -530,7 +484,6 @@ impl Render for Root {
         div()
             .size_full()
             .track_focus(&self.focus)
-            // Keys go along the focus: they are heard on the focused box.
             .on_key_down(cx.listener(|root, e: &KeyDownEvent, _window, cx| root.key_down(e, cx)))
             .on_key_up(cx.listener(|root, e: &KeyUpEvent, _window, cx| {
                 let m = mods(&e.keystroke.modifiers);
@@ -581,8 +534,6 @@ impl Render for Root {
     }
 }
 
-/// This frame's listeners: the keyboard and the pointer, into the input
-/// of the next frame.
 fn listen(this: &Entity<Root>, window: &mut Window) {
     use gpui::DispatchPhase::Bubble;
     let r = this.clone();
@@ -645,7 +596,6 @@ fn listen(this: &Entity<Root>, window: &mut Window) {
     });
 }
 
-/// Typing and the input method's text come through here.
 impl EntityInputHandler for Root {
     fn text_for_range(
         &mut self,
@@ -736,7 +686,6 @@ fn radii(c: Corners) -> gpui::Corners<Pixels> {
     }
 }
 
-/// Box `r` of the view in the window's pixels: times the zoom `z`.
 fn zoomed(r: Rect, z: f32) -> Rect {
     Rect::from_xywh(r.min.x * z, r.min.y * z, r.width() * z, r.height() * z)
 }
@@ -750,8 +699,6 @@ fn zoomed_corners(c: Corners, z: f32) -> Corners {
     }
 }
 
-/// Event `e` of the window's in the view's pixels: the pointer's place, and
-/// a wheel's distance in pixels, over the zoom `z`.
 fn unzoom(e: Event, z: f32) -> Event {
     if z == 1.0 {
         return e;
@@ -796,8 +743,6 @@ fn faded(c: Rgba, opacity: f32) -> Rgba {
     crate::backend::draw::faded(c, opacity)
 }
 
-/// A gradient: GPUI blends two stops; more are slabs of two along an
-/// upright or level box, else the first and last.
 fn paint_gradient(window: &mut Window, r: Rect, c: Corners, g: &Gradient, o: f32) {
     let stop = |(at, color): (f32, Rgba)| gpui::linear_color_stop(hsla(faded(color, o)), at);
     let (Some(first), Some(last)) = (g.stops.first(), g.stops.last()) else {
@@ -816,7 +761,6 @@ fn paint_gradient(window: &mut Window, r: Rect, c: Corners, g: &Gradient, o: f32
         if b.0 <= a.0 {
             continue;
         }
-        // The slab between the two stops, along the gradient.
         let slab = match angle as u32 {
             180 => Rect::from_xywh(r.min.x, r.min.y + r.height() * a.0, r.width(), r.height() * (b.0 - a.0)),
             0 => Rect::from_xywh(r.min.x, r.max.y - r.height() * b.0, r.width(), r.height() * (b.0 - a.0)),
@@ -847,7 +791,6 @@ fn button(b: MouseButton) -> Button {
     }
 }
 
-/// GPUI's name of a key as the GUI's key.
 fn key_of(k: &str) -> Option<Key> {
     Some(match k {
         "down" => Key::ArrowDown,
@@ -902,20 +845,8 @@ fn cursor(c: Cursor) -> CursorStyle {
     }
 }
 
-/// The top edge left to the system's resize when the window is not
-/// maximized, in logical pixels (Windows' sizing frame, `SM_CYFRAME`).
 const RESIZE_EDGE: f32 = 4.0;
 
-/// The hitboxes of the title bar's parts the system acts on, placed before
-/// the paint, as the last frame drew them (`parts`, in paint order).
-///
-/// Each one blocks the mouse from what is under it, the root's focus
-/// tracking above all: GPUI moves the focus on a press and marks the press
-/// handled (`prevent_default`), and Windows' backend then keeps a press on
-/// the bar, the caption buttons or a resize edge from the system, which
-/// left the window unable to move, resize, minimize or close. The pointer
-/// events still reach the GUI (its listeners are the window's), so the
-/// buttons' hover keeps working.
 fn control_hitboxes(
     parts: &[(WindowControl, Rect)],
     bounds: Bounds<Pixels>,
@@ -926,7 +857,6 @@ fn control_hitboxes(
     }
     let edge = if window.is_maximized() || window.is_fullscreen() { 0.0 } else { RESIZE_EDGE };
     if edge > 0.0 {
-        // The top edge stays the system's (resize), and is no press of ours.
         let strip = Rect::from_xywh(
             f32::from(bounds.origin.x),
             f32::from(bounds.origin.y),
@@ -936,8 +866,6 @@ fn control_hitboxes(
         window.insert_hitbox(self::bounds(strip), HitboxBehavior::BlockMouse);
     }
     let top = f32::from(bounds.origin.y) + edge;
-    // In paint order, so the innermost (a caption button in the bar) is on
-    // top and is the one the system finds.
     (parts.iter())
         .map(|(area, r)| {
             let mut r = *r;
@@ -957,18 +885,12 @@ fn control_area(c: WindowControl) -> WindowControlArea {
     }
 }
 
-/// The traffic lights' place on macOS, from the window's top left: in the
-/// middle of the title bar Lua draws (`bone.nodes.titlebar`, 34px tall).
 const TRAFFIC_LIGHTS: (f32, f32) = (13.0, 10.0);
 
-/// Open the GUI on `conn` and run it until the window closes. Call from
-/// the main thread, inside a multi-threaded Tokio runtime.
 pub async fn run(conn: Connection, opts: GuiOptions) -> Result<(), String> {
     run_with(conn, opts, false).await
 }
 
-/// [`run`], but `resident` serves the control socket later `bone --gui`
-/// launches use to open their window in this process.
 pub async fn run_with(conn: Connection, opts: GuiOptions, resident: bool) -> Result<(), String> {
     let gui = Gui::connect(conn, opts).await?;
     gui.watch_config();
@@ -1006,7 +928,6 @@ fn open(gui: Gui, resident: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// A window's size, from Lua, or the default.
 fn window_size(gui: &Gui) -> (f32, f32) {
     (
         gui.window_info["width"]
@@ -1020,8 +941,6 @@ fn window_size(gui: &Gui) -> (f32, f32) {
     )
 }
 
-/// Closing the last window would end the process and drop the GPU.
-/// Bring this process's window onto the workspace the user is on.
 fn reveal_window() {
     let pid = std::process::id();
     let target = format!("+0,pid:{pid}");
@@ -1042,15 +961,10 @@ fn hyprctl(args: &[&str]) {
         .status();
 }
 
-/// Open `gui` in a new window.
 fn present(cx: &mut App, mut gui: Gui) -> Result<WindowHandle<Root>, String> {
     let (w, h) = window_size(&gui);
-    // See-through only if asked for when the window opens: an opaque
-    // window draws faster, and works without a compositor.
     let transparent = gui.opacity() < 1.0;
     gui.transparent = transparent;
-    // The window draws its own title bar where the system lets it, unless
-    // the `titlebar` option asks for the system's.
     let titlebar = Titlebar::native().filter(|_| gui.bool_option("titlebar", true));
     gui.titlebar = titlebar;
     let bounds = Bounds::centered(None, size(px(w), px(h)), cx);
@@ -1074,8 +988,6 @@ fn present(cx: &mut App, mut gui: Gui) -> Result<WindowHandle<Root>, String> {
         .map_err(|e| e.to_string())
 }
 
-/// Focus the window already open. Without one this process is on its way
-/// out, and the refused asker becomes the GUI itself.
 fn show_window(cx: &mut App) -> String {
     let Some(handle) = cx.active_window().or_else(|| cx.windows().first().copied()) else {
         return "err closing\n".into();
@@ -1086,11 +998,8 @@ fn show_window(cx: &mut App) -> String {
     "ok\n".into()
 }
 
-/// Another `bone --gui`'s ask to open the window here: the reply line it
-/// is owed ("ok" or "err …").
 type Ask = std::sync::mpsc::Sender<String>;
 
-/// Removes the control socket when this process leaves.
 struct Unlink(PathBuf);
 
 impl Drop for Unlink {
@@ -1099,27 +1008,20 @@ impl Drop for Unlink {
     }
 }
 
-/// Where a running GUI listens for `open` and `quit`.
 fn gui_socket_path() -> PathBuf {
     let mut path = bone_proto::transport::default_socket_path();
     path.set_file_name("gui.sock");
     path
 }
 
-/// Ask the GUI that is already running to show its window. False when none
-/// is, which is also when this process should become that GUI.
 pub fn request_window() -> bool {
     #[cfg(unix)]
     {
         let path = gui_socket_path();
-        // A refused connect may be a dead GUI's socket or a live one with
-        // a full backlog; bind_gui_socket tells them apart, so a stale
-        // file is not removed here.
         let Ok(mut stream) = std::os::unix::net::UnixStream::connect(&path) else {
             return false;
         };
         let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
-        // Longer than the server's 5s wait for its event loop to answer.
         let _ = stream.set_read_timeout(Some(Duration::from_secs(8)));
         if stream.write_all(b"open\n").is_err() {
             return false;
@@ -1138,9 +1040,6 @@ fn bind_gui_socket() -> Option<std::os::unix::net::UnixListener> {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    // A dead GUI's socket is replaced at once. A live holder that would
-    // not show a window is a GUI on its way out: give it a moment to
-    // leave (unlinking its socket) before giving up on being resident.
     let deadline = Instant::now() + Duration::from_millis(1500);
     loop {
         match std::os::unix::net::UnixListener::bind(&path) {
@@ -1157,7 +1056,6 @@ fn bind_gui_socket() -> Option<std::os::unix::net::UnixListener> {
     }
 }
 
-/// The control socket, when this process is the one later launches talk to.
 fn start_resident(
     resident: bool,
 ) -> Option<(Unlink, tokio::sync::mpsc::UnboundedReceiver<Ask>)> {
@@ -1185,7 +1083,6 @@ fn serve_gui_socket(
     for conn in listener.incoming() {
         let Ok(mut conn) = conn else { continue };
         let tx = tx.clone();
-        // A thread each: one stalled connector must not hold up the next.
         std::thread::spawn(move || {
             let _ = conn.set_read_timeout(Some(Duration::from_secs(1)));
             let _ = conn.set_write_timeout(Some(Duration::from_secs(3)));
@@ -1209,16 +1106,12 @@ fn serve_gui_socket(
 }
 
 
-/// The app's icon in the Dock and the app switcher. A bare binary has
-/// none of its own (an app bundle's `Info.plist` would give it one).
 #[cfg(target_os = "macos")]
 fn dock_icon() {
     use cocoa::appkit::{NSApp, NSApplication, NSImage};
     use cocoa::base::nil;
     use cocoa::foundation::NSData;
     const PNG: &[u8] = include_bytes!("../assets/icon-512.png");
-    // SAFETY: on the main thread, after the application exists (in the
-    // callback of `Application::run`); the image is retained by AppKit.
     unsafe {
         let data = NSData::dataWithBytes_length_(nil, PNG.as_ptr().cast(), PNG.len() as u64);
         let image = NSImage::initWithData_(NSImage::alloc(nil), data);

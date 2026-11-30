@@ -1,39 +1,23 @@
-//! Terminal views of managed shell processes: the output as written (from
-//! `process/changed` chunks and `process/read`), played into a `vt100`
-//! screen of the size Lua asks for, and given back as lines of styled text
-//! (`bone.processes.screen`).
-
 use crate::style::{Color, Modifier, Style};
 
 use crate::model::Item;
 use crate::theme::Theme;
 
-/// Output kept per process, like the core keeps.
 const MAX_TEXT: usize = 1 << 20;
 const SCROLLBACK: usize = 5000;
 
 pub struct Term {
-    /// The output as written (its last MAX_TEXT bytes), which ends at byte
-    /// `end` of the stream.
     text: String,
     end: u64,
-    /// Chunks went missing (or none came yet): read it all again.
     pub stale: bool,
     pub reading: bool,
-    /// Chunks received while the full output read is in flight. They are
-    /// replayed after the read so an older response cannot erase them.
     pending: Vec<(u64, String)>,
-    /// The screen at its size (rows, cols).
     screen: Option<(u16, u16, vt100::Parser)>,
-    /// A live terminal (a `pty` job): no copy of the output is kept, and a
-    /// new size resizes the screen, since the program redraws it itself.
     live: bool,
-    /// The last bytes a live terminal was fed, for spotting queries.
     recent: [u8; 4],
 }
 
 impl Default for Term {
-    /// Empty, and stale until its output is read.
     fn default() -> Self {
         Term {
             text: String::new(),
@@ -49,7 +33,6 @@ impl Default for Term {
 }
 
 impl Term {
-    /// The screen of a `pty` job, `rows` × `cols`.
     pub fn live(rows: u16, cols: u16) -> Self {
         Term {
             stale: false,
@@ -59,10 +42,6 @@ impl Term {
         }
     }
 
-    /// Output of a live terminal, as it arrives. Returns the replies to the
-    /// queries in it that `vt100` does not answer (programs like fish and vim
-    /// wait for them): device attributes and the cursor position. A query
-    /// can be split across chunks.
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<u8> {
         let Some((_, _, p)) = &mut self.screen else {
             return Vec::new();
@@ -73,7 +52,6 @@ impl Term {
             self.recent[3] = b;
             match self.recent {
                 [0x1b, b'[', b'6', b'n'] => {
-                    // The cursor where it asked from.
                     p.process(&bytes[from..=i]);
                     from = i + 1;
                     let (row, col) = p.screen().cursor_position();
@@ -87,17 +65,14 @@ impl Term {
         reply
     }
 
-    /// Modes a live terminal's keys and paste depend on, and its cursor.
     pub fn state(&self) -> Option<&vt100::Screen> {
         self.screen.as_ref().map(|(_, _, p)| p.screen())
     }
-    /// Start a full output read.
     pub fn begin_read(&mut self) {
         self.reading = true;
         self.pending.clear();
     }
 
-    /// A `process/changed` chunk.
     pub fn chunk(&mut self, offset: u64, data: &str) {
         if self.reading {
             self.pending.push((offset, data.to_owned()));
@@ -122,8 +97,6 @@ impl Term {
         self.push(&data[skip..]);
     }
 
-    /// Complete a full output read and then apply chunks that arrived while
-    /// it was in flight.
     pub fn finish_read(&mut self, offset: u64, data: &str) {
         let pending = std::mem::take(&mut self.pending);
         self.load(offset, data);
@@ -133,19 +106,15 @@ impl Term {
         }
     }
 
-    /// Keep chunks received before a failed read rather than dropping them.
     pub fn fail_read(&mut self) {
         let pending = std::mem::take(&mut self.pending);
         self.reading = false;
         for (offset, data) in pending {
             self.apply_chunk(offset, &data);
         }
-        // A failed read is treated as an unavailable optional feature, as it
-        // was before terminal output loading was added.
         self.stale = false;
     }
 
-    /// What `process/read` gave: all of it from `offset`.
     pub fn load(&mut self, offset: u64, data: &str) {
         self.pending.clear();
         self.text.clear();
@@ -170,9 +139,6 @@ impl Term {
         }
     }
 
-    /// The screen `rows` × `cols`, scrolled back `scroll` rows: its lines,
-    /// how far it did scroll, and how far it could. Styles are registered in
-    /// `theme` as `@term…` groups.
     pub fn lines(
         &mut self,
         rows: u16,
@@ -189,7 +155,6 @@ impl Term {
             (*r, *c) = (rows, cols);
         }
         if !matches!(&self.screen, Some((r, c, _)) if (*r, *c) == (rows, cols)) {
-            // vt100 does not reflow: play everything again at the new size.
             let mut p = vt100::Parser::new(rows, cols, SCROLLBACK);
             p.process(self.text.as_bytes());
             self.screen = Some((rows, cols, p));
@@ -223,7 +188,6 @@ impl Term {
                 run.push_str(if c.is_empty() { " " } else { &c });
             }
             if let Some(g) = run_style {
-                // Trailing blanks in the plain style are not worth drawing.
                 if g == "Normal" {
                     run.truncate(run.trim_end().len());
                 }
@@ -238,9 +202,6 @@ impl Term {
     }
 }
 
-/// The highlight group for a cell's look: "Normal", or an `@term…` group
-/// made on first use. It links to `Normal`, so the colors the terminal left
-/// at their default follow the colorscheme.
 fn group_of(cell: &vt100::Cell, theme: &mut Theme) -> String {
     let (fg, bg) = (cell.fgcolor(), cell.bgcolor());
     let flags = [
@@ -308,7 +269,7 @@ mod tests {
             0,
             "build\r\n\u{1b}[32mgreen\u{1b}[0m plain\r\n10%\r100%\r\n",
         );
-        t.chunk(0, "build\r\n"); // already there
+        t.chunk(0, "build\r\n");
         let (lines, scroll, max) = t.lines(4, 12, 0, &mut theme);
         assert_eq!((scroll, max), (0, 0));
         assert_eq!(text(&lines[0]), "build");
@@ -319,7 +280,6 @@ mod tests {
         assert!(matches!(&lines[1][1], Item::Text(t, g) if t == " plain" && g == "Normal"));
         assert!(theme.has("@term/2/-/"));
 
-        // More output scrolls; earlier rows can be scrolled back to.
         t.chunk(t.end, "a\r\nb\r\n");
         let (lines, _, max) = t.lines(4, 12, 0, &mut theme);
         assert_eq!(max, 2);

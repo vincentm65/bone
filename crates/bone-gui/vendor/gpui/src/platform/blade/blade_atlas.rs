@@ -48,7 +48,7 @@ impl BladeAtlas {
             upload_belt: BufferBelt::new(BufferBeltDescriptor {
                 memory: gpu::Memory::Upload,
                 min_chunk_size: 0x10000,
-                alignment: 64, // Vulkan `optimalBufferCopyOffsetAlignment` on Intel XE
+                alignment: 64,
             }),
             storage: BladeAtlasStorage::default(),
             tiles_by_key: Default::default(),

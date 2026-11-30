@@ -1,11 +1,7 @@
-//! Shell command highlighting: programs, flags, paths, strings, variables,
-//! operators and comments.
-
 const OPERATORS: &[&str] = &[
     "&&", "||", ">>", "2>&1", "2>", "&>", "|", ";", "&", ">", "<", "(", ")",
 ];
 
-/// `(text, highlight group)` pieces covering all of `cmd`.
 pub fn highlight(cmd: &str) -> Vec<(String, &'static str)> {
     let c: Vec<char> = cmd.chars().collect();
     let n = c.len();
@@ -35,7 +31,6 @@ pub fn highlight(cmd: &str) -> Vec<(String, &'static str)> {
             expect_cmd = !matches!(*op, ">" | ">>" | "<" | "2>" | "&>" | "2>&1" | ")");
             continue;
         }
-        // A word, with quotes allowed inside it.
         let start = i;
         while i < n && !c[i].is_whitespace() && !"|;&<>()".contains(c[i]) {
             if c[i] == '\'' || c[i] == '"' {
@@ -55,7 +50,6 @@ pub fn highlight(cmd: &str) -> Vec<(String, &'static str)> {
         } else if word.starts_with('$') {
             "ShellVariable"
         } else if expect_cmd && word.contains('=') && !word.starts_with('=') {
-            // FOO=bar before a command.
             push(&mut out, word, "ShellVariable");
             continue;
         } else if expect_cmd {

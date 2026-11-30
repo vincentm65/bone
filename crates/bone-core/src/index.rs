@@ -1,12 +1,3 @@
-//! The session index: a SQLite database over the session files, for
-//! listing, searching and counting what sessions did (`store/query`).
-//!
-//! The session files stay the record. The index follows each one by
-//! reading what was appended since it last looked, so the same code indexes
-//! a live turn, catches up at startup, and rebuilds from nothing — delete
-//! `index.db` and it comes back. It holds no transcript copies beyond the
-//! user and assistant text kept for search.
-
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
@@ -23,7 +14,6 @@ use serde_json::{Value as Json, json};
 
 use crate::session::{Line, Record, title_of};
 
-/// Bump when the tables change; an index of another version is rebuilt.
 const VERSION: i64 = 7;
 
 const SCHEMA: &str = "
@@ -96,17 +86,13 @@ const TABLES: [&str; 6] = [
     "tool_calls",
 ];
 
-/// Rows one query may return.
 const MAX_ROWS: usize = 10_000;
-/// How long one query may run.
 const QUERY_TIME: Duration = Duration::from_secs(5);
 
 pub struct Index {
     path: PathBuf,
     conn: Mutex<Connection>,
-    /// When a failed sync last checked the database for corruption.
     checked: Mutex<Option<Instant>>,
-    /// It was started over while running, empty until caught up again.
     reset: AtomicBool,
 }
 
@@ -117,12 +103,8 @@ fn err(e: impl std::fmt::Display) -> String {
 }
 
 impl Index {
-    /// Open the index; a corrupt one is moved aside and started over (the
-    /// session files fill it again).
     pub fn open(path: &Path) -> Result<Self> {
         Self::open_once(path).or_else(|e| {
-            // Anything else (busy, permissions) is left alone: another core
-            // may be using this database.
             if !Connection::open(path).is_ok_and(|c| corrupt(&c)) {
                 return Err(e);
             }
@@ -161,18 +143,11 @@ impl Index {
         })
     }
 
-    /// Index what was appended to session `id`'s file since last time. A
-    /// file that shrank, or was never seen, is indexed from the start.
-    /// Whether there was anything new.
-    ///
-    /// A failure checks the database (at most once a minute); a corrupt one
-    /// is moved aside and started over (see [`Index::take_reset`]).
     pub fn sync(&self, id: &str, path: &Path) -> Result<bool> {
         let result = self.sync_once(id, path);
         if result.is_err() && self.check_due() && corrupt(&self.conn.lock().unwrap()) {
             eprintln!("bone: session index is corrupt; starting it over");
             let mut conn = self.conn.lock().unwrap();
-            // Close the corrupt database before moving it.
             *conn = Connection::open_in_memory().map_err(err)?;
             quarantine(&self.path);
             *conn = Self::open_once(&self.path)?.conn.into_inner().unwrap();
@@ -181,13 +156,10 @@ impl Index {
         result
     }
 
-    /// Whether it was started over since last asked: every session file
-    /// must be synced again.
     pub fn take_reset(&self) -> bool {
         self.reset.swap(false, Ordering::Relaxed)
     }
 
-    /// Whether a failure may pay for an integrity check (once a minute).
     fn check_due(&self) -> bool {
         let mut checked = self.checked.lock().unwrap();
         if checked.is_some_and(|t| t.elapsed() < Duration::from_secs(60)) {
@@ -213,8 +185,6 @@ impl Index {
         let len = std::fs::metadata(path).map_err(err)?.len();
         let (mut offset, mut seq, mut last_at) = known.unwrap_or_default();
         let start = offset;
-        // A session's rows are written with its `files` row, so one never
-        // seen has none to clear.
         if offset > len {
             clear(&tx, id)?;
             (offset, seq) = (0, 0);
@@ -223,12 +193,10 @@ impl Index {
             let mut file = File::open(path).map_err(err)?;
             file.seek(SeekFrom::Start(offset)).map_err(err)?;
             let mut reader = BufReader::new(file);
-            // Bytes, so a damaged (non-UTF-8) line is skipped like any other.
             let mut text = Vec::new();
             loop {
                 text.clear();
                 let n = reader.read_until(b'\n', &mut text).map_err(err)?;
-                // Stop at the end, or at a line still being written.
                 if n == 0 || !text.ends_with(b"\n") {
                     break;
                 }
@@ -237,7 +205,6 @@ impl Index {
                     continue;
                 };
                 let at = line.at.unwrap_or(last_at);
-                // Only messages and turns are activity (not a rename or a pin).
                 if matches!(line.record, Record::Message(_) | Record::Turn(_)) {
                     last_at = last_at.max(at);
                 }
@@ -259,7 +226,6 @@ impl Index {
         Ok(offset != start)
     }
 
-    /// Every indexed session as listed, by id.
     pub fn sessions(&self) -> Result<HashMap<String, SessionInfo>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn
@@ -278,7 +244,6 @@ impl Index {
                 owner: (r.get::<_, Option<String>>(5)?).and_then(|o| serde_json::from_str(&o).ok()),
                 pinned: r.get(6)?,
                 archived: r.get(7)?,
-                // Incognito sessions are never indexed.
                 incognito: false,
             })
         });
@@ -293,7 +258,6 @@ impl Index {
         tx.commit().map_err(err)
     }
 
-    /// Drop sessions whose files are gone.
     pub fn retain(&self, ids: &[String]) -> Result<()> {
         let stale: Vec<String> = {
             let conn = self.conn.lock().unwrap();
@@ -310,9 +274,6 @@ impl Index {
         Ok(())
     }
 
-    /// Run one read-only SQL statement. `params` is a list (`?1`, `?2`…) or
-    /// an object (`:name`). At most [`MAX_ROWS`] rows come back; `truncated`
-    /// says there were more.
     pub fn query(&self, sql: &str, params: &Json) -> Result<Json> {
         let conn = Connection::open_with_flags(
             &self.path,
@@ -374,8 +335,6 @@ impl Index {
     }
 }
 
-/// Whether SQLite finds the database damaged. A check that cannot run for
-/// another reason (busy, say) does not count.
 fn corrupt(conn: &Connection) -> bool {
     match conn.query_row("PRAGMA quick_check", [], |r| r.get::<_, String>(0)) {
         Ok(result) => result != "ok",
@@ -386,8 +345,6 @@ fn corrupt(conn: &Connection) -> bool {
     }
 }
 
-/// Move a broken database aside as `index.db.corrupt` (replacing an older
-/// one) and drop its WAL.
 fn quarantine(path: &Path) {
     let _ = std::fs::rename(path, path.with_extension("db.corrupt"));
     for wal in ["db-wal", "db-shm"] {
@@ -395,7 +352,6 @@ fn quarantine(path: &Path) {
     }
 }
 
-/// Remove a session's rows (its file makes them all again).
 fn clear(tx: &Transaction, id: &str) -> Result<()> {
     for t in ["files", "messages", "search", "usage", "tool_calls"] {
         tx.execute(&format!("DELETE FROM {t} WHERE session_id = ?1"), [id])
@@ -409,8 +365,6 @@ fn clear(tx: &Transaction, id: &str) -> Result<()> {
 fn index_record(tx: &Transaction, id: &str, record: Record, at: u64, seq: &mut u64) -> Result<()> {
     let run = |sql: &str, p: &[&dyn rusqlite::ToSql]| tx.execute(sql, p).map(drop).map_err(err);
     match record {
-        // An agent's root is its owner's (the owner until that is indexed,
-        // which then moves its agents over).
         Record::Session(h) => run(
             "INSERT INTO sessions (id, parent, root, cwd, created_at, updated_at, owner)
                  VALUES (?1, ?2, (SELECT coalesce(max(root), ?3) FROM sessions WHERE id = ?3), ?4, ?5, ?5, ?6)
@@ -549,8 +503,6 @@ mod tests {
             done_tx.send(index.sync("s", &file)).unwrap();
         });
         started.recv_timeout(Duration::from_secs(2)).unwrap();
-        // A deferred transaction reads first, then fails its write upgrade
-        // immediately instead of waiting for the existing writer to finish.
         let early = done.recv_timeout(Duration::from_millis(100));
         writer.commit().unwrap();
         let result = done.recv_timeout(Duration::from_secs(2));
@@ -579,14 +531,11 @@ mod tests {
         let file = dir.path().join("session.jsonl");
         std::fs::write(&file, "").unwrap();
 
-        // Not a database at all.
         std::fs::write(&db, vec![0x55u8; 8192]).unwrap();
         let index = Index::open(&db).unwrap();
         index.sync("s", &file).unwrap();
         assert!(dir.path().join("index.db.corrupt").exists());
 
-        // Corrupted while open: a mangled schema, its version bumped so the
-        // index's connection reads it again.
         let other = Connection::open(&db).unwrap();
         let v: i64 = other
             .query_row("PRAGMA schema_version", [], |r| r.get(0))

@@ -1,11 +1,3 @@
-//! The TUI's Lua state and the `bone._api` bridge.
-//!
-//! Lua code only ever runs inside [`App::with_api`], which lends the whole
-//! `App` to a scoped dispatch function for the duration of the call. The
-//! persistent `bone._api(op, ...)` forwards to whichever dispatcher is
-//! current, so API calls act on live state and nested calls (a mapping that
-//! runs a command that calls Lua) reborrow safely.
-
 use std::path::PathBuf;
 
 use bone_lua::{Side, short_error, to_lua};
@@ -16,17 +8,11 @@ use crate::keymap::{Builtin, Context};
 use bone_ui::lua::{CALLBACKS, args, err, ret};
 use serde_json::Value as Json;
 
-/// What a plugin, the user's config, or a project runs in the TUI, in
-/// order: the UI code it shares with the GUI, then the TUI's own.
 pub const CONFIG_FILES: [&str; 2] = ["ui.lua", "tui.lua"];
 
 use bone_ui::lua::canonical_event;
 pub use bone_ui::lua::{Autocmd, UserCommand};
 
-/// Create the TUI Lua state with the runtime API and default keymaps.
-/// What identifies a load error across reloads: where it happened and what
-/// it said, with numbers blanked so the same error on another line (after an
-/// edit above it) still matches.
 fn failure_key((context, message): &(String, String)) -> String {
     let mut key = format!("{context}\n");
     let mut digits = false;
@@ -56,7 +42,6 @@ pub fn init(app: &mut App, config_dir: Option<PathBuf>) {
         }
     };
     app.lua = Some(lua);
-    // Bare loads its own small file in place of the standard UI's.
     let bare = config_dir
         .as_deref()
         .and_then(bone_lua::tui_library)
@@ -83,7 +68,6 @@ pub fn init(app: &mut App, config_dir: Option<PathBuf>) {
     }
 }
 
-/// A prompt position from Lua: `{ row, col }` (from 0) or a char offset.
 fn pos_arg(app: &App, v: Value) -> mlua::Result<crate::editor::Pos> {
     let n = |v: Value, what: &str| -> mlua::Result<usize> {
         match v {
@@ -112,7 +96,6 @@ fn pos_out(lua: &Lua, (row, col): crate::editor::Pos) -> mlua::Result<Table> {
 }
 
 impl App {
-    /// Run Lua with the API bound to this app.
     pub fn with_api<R>(&mut self, body: impl FnOnce(&Lua) -> mlua::Result<R>) -> mlua::Result<R> {
         let Some(lua) = self.lua.clone() else {
             return Err(mlua::Error::runtime("Lua is not available"));
@@ -125,7 +108,6 @@ impl App {
             errors.push((context.to_owned(), short_error(e)));
         }
         self.log.push(format!("{context}: {e}"));
-        // The last few in full, for /health.
         self.lua_errors.push(format!("{context}: {e}"));
         if self.lua_errors.len() > 3 {
             self.lua_errors.remove(0);
@@ -133,9 +115,6 @@ impl App {
         self.error(format!("{context}: {}", short_error(e)));
     }
 
-    /// Load each plugin's `ui.lua` and `tui.lua` (as that plugin), then
-    /// `<config dir>/ui.lua` and `tui.lua`, then a trusted project's, then
-    /// fire `ready`. Where this had errors is remembered for reloads.
     pub fn load_user_config(&mut self) {
         self.load_user_files();
         self.fire("ready", serde_json::Value::Null);
@@ -150,7 +129,6 @@ impl App {
 
     fn load_user_files(&mut self) {
         if let Some(dir) = self.config_dir.clone() {
-            // Plugins switched off in settings.json are listed, not loaded.
             let disabled: Vec<String> = self
                 .settings
                 .get("plugins")
@@ -170,11 +148,7 @@ impl App {
                     self.load_plugin(&name, &plugin, crate::plugins::Kind::Plugin);
                 }
             }
-            // Saved settings, after the defaults and plugins (which define
-            // the options) and before tui.lua, which runs last.
             self.apply_tui_settings(None);
-            // Bare is the plain UI: tui.lua and the project's would build
-            // a full one on top of it.
             if bone_lua::tui_library(&dir).as_deref() == Some("bare") {
                 return;
             }
@@ -187,8 +161,6 @@ impl App {
         }
     }
 
-    /// Apply saved TUI options, skipping values unchanged from `previous`.
-    /// Unknown or invalid options are reported, as with `bone.o.<name> = value`.
     pub fn apply_tui_settings(&mut self, previous: Option<&Json>) {
         let Some(tui) = self
             .settings
@@ -198,7 +170,6 @@ impl App {
         else {
             return;
         };
-        // Bare defines none of the standard options these may be saved for.
         let bare = self
             .config_dir
             .as_deref()
@@ -227,19 +198,8 @@ impl App {
         self.apply_tui_settings(Some(&previous["tui"]));
     }
 
-    /// Load the Lua configuration again after a file changed, the way
-    /// startup does (API, defaults, plugins, `tui.lua`, then `ready` with
-    /// `{ reload = true, panels = { ids open before } }`), into a fresh state
-    /// while the current one waits. The new one is taken only if it loaded
-    /// without a Lua error the current one did not also have; otherwise the
-    /// current one and the built-in options stay as they were and the error
-    /// is shown. On success the old state's shutdown hooks run and it is
-    /// dropped. The session, prompt, chats and options' values are Rust's
-    /// and stay.
     pub fn reload_user_config(&mut self) -> bool {
-        // The new state reads plugin state from disk, so write it first.
         self.save_plugin_states(None);
-        // What the old state hands the new one in memory (bone.plugin.carry).
         bone_ui::lua::handover::collect(self);
         self.carried_options = self
             .dynamic_options
@@ -254,7 +214,6 @@ impl App {
         init(self, dir);
         self.load_user_files();
         self.carried_options.clear();
-        // Its handlers are part of the new config: an error there counts too.
         self.fire(
             "ready",
             serde_json::json!({ "reload": true, "panels": panels }),
@@ -271,7 +230,6 @@ impl App {
             self.retire_lua_side(new);
             self.options = options;
             let (context, message) = fresh.unwrap_or_else(|| ("lua".into(), "cannot start".into()));
-            // The restored state's list, for /health.
             self.lua_errors
                 .push(format!("reload: {context}: {message}"));
             if self.lua_errors.len() > 3 {
@@ -283,19 +241,14 @@ impl App {
             return false;
         }
         self.load_failures = errors.iter().map(failure_key).collect();
-        // The jobs the new state took over (bone.job.adopt) move to it
-        // before the old state's shutdown hooks could stop them.
         let mut old = old;
         bone_ui::lua::handover::accept(self, &mut old.jobs);
         bone_ui::lua::handover::finish(self);
         let focus = old.panel_focus.clone();
-        // The old state's shutdown hooks run on it, just before it goes.
         let new = self.swap_lua_side(old);
         self.run_shutdown(None);
         let old = self.swap_lua_side(new);
         self.retire_lua_side(old);
-        // The keyboard stays where it was: the prompt, or a panel the new
-        // state opened again.
         if focus.is_none() || self.panels.iter().any(|p| Some(&p.id) == focus.as_ref()) {
             self.panel_focus = focus;
         }
@@ -303,13 +256,10 @@ impl App {
         true
     }
 
-    /// Run `f` as the plugin that owns callback `cb` (or as the user's
-    /// config), so what it creates belongs to that plugin.
     pub fn as_owner_of<R>(&mut self, cb: u64, f: impl FnOnce(&mut App) -> R) -> R {
         <App as bone_ui::lua::Host>::as_owner_of(self, cb, f)
     }
 
-    /// Call a stored callback with one argument built in Lua.
     pub fn call_callback(
         &mut self,
         id: u64,
@@ -352,7 +302,6 @@ impl App {
         }
     }
 
-    /// Run `event` autocommands with `data`. Returns their results in order.
     pub fn fire(&mut self, event: &str, data: serde_json::Value) -> Vec<Value> {
         bone_ui::lua::fire(self, event, data)
     }
@@ -362,7 +311,6 @@ impl App {
         self.autocmds.iter().any(|a| a.event == event)
     }
 
-    /// Run Lua (`bone.api.exec_lua`): `code`, or `=expr` to show a value.
     pub fn exec_lua(&mut self, code: &str) {
         let (code, show) = match code.strip_prefix('=') {
             Some(expr) => (format!("return {expr}"), true),
@@ -414,7 +362,6 @@ fn dispatch(app: &mut App, lua: &Lua, op: &str, a: MultiValue) -> mlua::Result<M
             ret(lua, ())
         }
         "open_session" => {
-            // No session: a new chat (for a window to show).
             let (id, show): (Option<String>, Option<bool>) = args(lua, a)?;
             let buf = match id {
                 Some(id) => app.open_session(id, show.unwrap_or(true)),
@@ -431,7 +378,6 @@ fn dispatch(app: &mut App, lua: &Lua, op: &str, a: MultiValue) -> mlua::Result<M
             ret(lua, app.log[start..].to_vec())
         }
         "show_message" => {
-            // Shown without adding to the log (for showing the log itself).
             let text: String = args(lua, a)?;
             app.message = (!text.is_empty()).then_some((text, crate::app::Level::Info));
             app.dirty = true;
@@ -498,7 +444,6 @@ fn dispatch(app: &mut App, lua: &Lua, op: &str, a: MultiValue) -> mlua::Result<M
             ret(lua, app.prompt.range_text(from, to))
         }
         "prompt_edit" => {
-            // Every prompt change from Lua: then the event and a redraw.
             let (op, x, y, text): (String, Value, Value, Option<String>) = args(lua, a)?;
             match op.as_str() {
                 "cursor" => {
@@ -731,7 +676,6 @@ impl bone_ui::lua::Host for App {
         App::history_add(self, text);
     }
 
-    /// Copied after the next draw, like a mouse selection.
     fn clipboard_copy(&mut self, text: String) {
         (self.clipboard, self.dirty) = (Some(text), true);
     }
@@ -816,7 +760,6 @@ impl bone_ui::lua::Host for App {
 
     fn library_changed(&mut self, prev: String) {
         self.library_prev = Some(prev);
-        // Not from inside the op: the reload replaces its state.
         self.reload_requested = true;
     }
 

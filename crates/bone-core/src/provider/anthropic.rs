@@ -1,13 +1,3 @@
-//! Anthropic's Messages API (`/messages`): streaming, prompt-cache
-//! breakpoints, images, and thinking.
-//!
-//! Thinking blocks go back to the model unchanged, but Anthropic accepts
-//! them only while everything before them (system, tools, earlier messages)
-//! is byte-for-byte what it was when they were written. Each assistant
-//! message keeps a fingerprint of that history; once the history differs
-//! (compaction, a new system prompt, a tool added) its thinking is left out
-//! instead of failing the request.
-
 use std::collections::BTreeMap;
 
 use bone_proto::types::{ChatMessage, ImageAttachment, ReasoningState, ToolCall, Usage};
@@ -21,7 +11,6 @@ use crate::sha256;
 pub(crate) const DEFAULT_URL: &str = "https://api.anthropic.com/v1";
 const DEFAULT_MAX_TOKENS: u64 = 32_000;
 
-/// One completion over Anthropic's `/messages`.
 pub(super) async fn stream(
     http: &reqwest::Client,
     config: &ProviderConfig,
@@ -48,15 +37,11 @@ pub(super) async fn stream(
     acc.finish(&config.model, prefix)
 }
 
-/// The request, and the fingerprint of its history for the reply's thinking.
 fn request_body(config: &ProviderConfig, req: &CompletionRequest<'_>) -> (Value, String) {
-    // Cache breakpoints unless the entry says `cache = false`.
     let cache = config.options.get("cache") != Some(&Value::Bool(false));
     let effort = config.effort();
-    // Effort "none", or `body = { thinking = null }`, turns thinking off.
     let replay = effort != Some("none") && !config.body.get("thinking").is_some_and(Value::is_null);
     let mut history = History::default();
-    // The open tool loop's thinking could not go back.
     let mut lost = false;
     let mut tools: Vec<Value> = req
         .tools
@@ -102,7 +87,6 @@ fn request_body(config: &ProviderConfig, req: &CompletionRequest<'_>) -> (Value,
                 reasoning_state,
                 ..
             } => {
-                // Thinking goes back only to its model, in its conversation.
                 let fingerprint = history.fingerprint(&system, &tools, &messages);
                 let state = reasoning_state.as_ref().filter(|s| {
                     replay
@@ -117,14 +101,12 @@ fn request_body(config: &ProviderConfig, req: &CompletionRequest<'_>) -> (Value,
         if blocks.is_empty() {
             continue;
         }
-        // Tool results share one user turn: merge adjacent roles.
         match messages.last_mut().filter(|m| m["role"] == role) {
             Some(last) => last["content"].as_array_mut().unwrap().append(&mut blocks),
             None => messages.push(json!({ "role": role, "content": blocks })),
         }
     }
     let fingerprint = history.fingerprint(&system, &tools, &messages);
-    // Thinking stays on unless the tool loop under way lost its own.
     let thinking =
         replay && !(lost && matches!(req.messages.last(), Some(ChatMessage::Tool { .. })));
     if cache {
@@ -151,7 +133,6 @@ fn request_body(config: &ProviderConfig, req: &CompletionRequest<'_>) -> (Value,
     (body, fingerprint)
 }
 
-/// A text block, unless the text is blank (Anthropic rejects those).
 fn text(text: &str) -> Option<Value> {
     (!text.trim().is_empty()).then(|| json!({ "type": "text", "text": text }))
 }
@@ -164,7 +145,6 @@ fn image(image: &ImageAttachment) -> Value {
 }
 
 fn tool_use(call: &ToolCall) -> Value {
-    // Arguments the model got wrong still go back, as something valid.
     let input = serde_json::from_str::<Value>(&call.arguments)
         .ok()
         .filter(Value::is_object)
@@ -172,9 +152,6 @@ fn tool_use(call: &ToolCall) -> Value {
     json!({ "type": "tool_use", "id": call.id, "name": call.name, "input": input })
 }
 
-/// An assistant message's blocks. With saved thinking, the saved blocks go
-/// back in their order, unchanged where the message still matches them (a
-/// hook may have edited its text or calls).
 fn assistant_blocks(
     content: &str,
     tool_calls: &[ToolCall],
@@ -214,7 +191,6 @@ fn assistant_blocks(
             _ => {}
         }
     }
-    // Thinking that led to nothing left cannot stand alone.
     while out.last().is_some_and(is_thinking) {
         out.pop();
     }
@@ -240,11 +216,8 @@ fn is_thinking(block: &Value) -> bool {
     )
 }
 
-/// Fingerprints of what precedes each message. A finished message is
-/// serialized once; only the last, which may still grow by merging, again.
 #[derive(Default)]
 struct History {
-    /// System and tools, hashed again only when a system message adds to them.
     head: Option<(usize, [u8; 32])>,
     done: Vec<[u8; 32]>,
 }
@@ -268,10 +241,6 @@ impl History {
     }
 }
 
-/// Mark up to four cache breakpoints: the tools, the system prompt, the end
-/// of the previous turn and the newest block. The previous turn's mark keeps
-/// last request's cache in reach even when this turn added more than the 20
-/// blocks a breakpoint looks back.
 fn breakpoints(tools: &mut [Value], system: &mut [Value], messages: &mut [Value]) {
     let mark = |block: &mut Value| block["cache_control"] = json!({ "type": "ephemeral" });
     if let Some(last) = tools.last_mut() {
@@ -285,7 +254,6 @@ fn breakpoints(tools: &mut [Value], system: &mut [Value], messages: &mut [Value]
         .rposition(|m| m["role"] == "assistant")
         .and_then(|i| i.checked_sub(1));
     for i in previous.into_iter().chain(messages.len().checked_sub(1)) {
-        // Thinking blocks cannot carry a breakpoint.
         let block = messages[i]["content"]
             .as_array_mut()
             .and_then(|blocks| blocks.iter_mut().rev().find(|b| !is_thinking(b)));
@@ -294,8 +262,6 @@ fn breakpoints(tools: &mut [Value], system: &mut [Value], messages: &mut [Value]
         }
     }
 }
-
-// ---- stream events -------------------------------------------------------
 
 enum Block {
     Thinking {
@@ -326,7 +292,6 @@ struct Accumulator {
 }
 
 impl Accumulator {
-    /// Apply one SSE data payload. Returns true at `message_stop`.
     fn apply(&mut self, data: &str, on_delta: DeltaSink<'_>) -> Result<bool, ProviderError> {
         let ev: Value = serde_json::from_str(data)
             .map_err(|e| ProviderError(format!("bad stream event ({e}): {data}")))?;
@@ -363,7 +328,6 @@ impl Accumulator {
                         json: String::new(),
                         initial: b.get("input").cloned().unwrap_or_else(|| json!({})),
                     },
-                    // Unknown kinds (server tools) are not ours to replay.
                     _ => return Ok(false),
                 };
                 self.blocks.insert(index, block);
@@ -403,7 +367,7 @@ impl Accumulator {
                 }
                 return Ok(true);
             }
-            _ => {} // ping, content_block_stop, and newer event types
+            _ => {}
         }
         Ok(false)
     }
@@ -422,7 +386,6 @@ impl Accumulator {
         }
     }
 
-    /// Usage fields arrive cumulatively; each event replaces what it names.
     fn update_usage(&mut self, usage: &Value) {
         if let Some(n) = usage["input_tokens"].as_u64() {
             self.input_tokens = n;
@@ -444,7 +407,6 @@ impl Accumulator {
     fn finish(self, model: &str, prefix: String) -> Result<Completion, ProviderError> {
         let why = match self.stop_reason.as_deref() {
             Some("max_tokens") => "response incomplete: max_tokens was reached",
-            // Worded for the overflow check, which compacts and retries.
             Some("model_context_window_exceeded") => "the context window is full",
             Some("refusal") => "the model declined to answer (refusal)",
             _ => "",

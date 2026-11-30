@@ -1,9 +1,6 @@
--- bone.elements: one view for both frontends, drawn by each one's library,
--- and default highlight groups under the colorscheme.
 local E = require("bone.elements")
 local side = bone.api_info().side
 
--- A default group sits under the colorscheme and follows its link live.
 bone.hl.set("ConfDefault", { link = "Success", bold = true, default = true })
 eq(bone.hl.get("ConfDefault").fg, bone.hl.get("Success").fg, "a default follows its link")
 bone.colorscheme("black")
@@ -36,7 +33,6 @@ local function tree()
   }
 end
 
--- Both renderers draw every kind, in either frontend.
 local st = {}
 local lines = E.lines(tree(), 30, st, true)
 eq(#st.targets, 7, "two tabs, two checks, two entries and a button are targets")
@@ -56,7 +52,6 @@ if side == "gui" then
   eq(type(node), "table", "a node")
 end
 
--- The cursor: up/down through the targets, left/right on tabs, enter presses.
 eq(E.key(st, "right"), true, "right on a tab")
 eq(picked, 2, "picks the next tab")
 E.lines(tree(), 30, st, true)
@@ -68,8 +63,6 @@ E.key(st, "space")
 eq(pressed[2], "go", "the cursor stops at the last target")
 eq(E.key({ targets = {} }, "down"), false, "a view with no targets leaves the keys")
 
--- An image: the desktop draws the picture, a terminal cannot and says what
--- it is; pressing it is the plugin's own (opening it outside).
 local function picture(on_press)
   return { kind = "image", path = "photo.png", alt = "a photo", detail = "PNG · 1920×1200",
     on_press = on_press }
@@ -88,8 +81,6 @@ if side == "gui" then
   eq(node.image ~= nil and node.image.path == "photo.png", true, "the desktop draws the picture")
 end
 
--- A list that keeps its plugin's selection: the cursor starts on it, moving
--- selects, and the list's own keys come first.
 local sel, folded = 2, nil
 local function picker()
   return { kind = "split",
@@ -113,7 +104,6 @@ local narrow = E.lines({ kind = "text", text = "a long detail that does not fit"
 eq(#narrow, 1, "a truncated text keeps to one line")
 if side == "gui" then eq(type(E.node(picker(), { width = 400, height = 300 }, {}, true)), "table", "as nodes") end
 
--- A panel and a window given a view.
 local p = bone.ui.panel.open({ id = "conf_view", dock = "right", size = 24, view = tree, focus = true })
 eq(p:info() ~= nil, true, "a panel opens from a view")
 if side == "gui" then

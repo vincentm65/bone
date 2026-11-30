@@ -1,12 +1,7 @@
-//! Colors and text styles, independent of any renderer. They mirror the
-//! terminal model (16 ANSI colors, a 256-color palette, RGB, and attribute
-//! flags); a frontend converts them for drawing.
-
 use bitflags::bitflags;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Color {
-    /// The frontend's default color.
     Reset,
     Black,
     Red,
@@ -25,7 +20,6 @@ pub enum Color {
     LightCyan,
     White,
     Rgb(u8, u8, u8),
-    /// A 0-255 palette index.
     Indexed(u8),
 }
 
@@ -41,8 +35,6 @@ bitflags! {
     }
 }
 
-/// Colors and attributes to apply on top of whatever is underneath: `None`
-/// colors and attributes in neither set are left as they are.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Style {
     pub fg: Option<Color>,
@@ -68,7 +60,6 @@ impl Style {
         self
     }
 
-    /// `other` applied on top of this style.
     pub fn patch(mut self, other: Style) -> Self {
         self.fg = other.fg.or(self.fg);
         self.bg = other.bg.or(self.bg);

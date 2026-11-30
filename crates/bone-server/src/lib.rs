@@ -1,13 +1,3 @@
-//! Hosts a [`Core`] and serves it to clients over any [`Connection`].
-//!
-//! Per connection the server enforces the `initialize` handshake, routes
-//! requests to the core, and forwards core events as notifications. After the
-//! handshake each request runs on its own task, so a slow one (a health check
-//! waiting on the network) never holds up the others; replies carry their
-//! request's id and may come back in any order.
-//! Connections come from [`Server::connect_in_process`], [`Server::serve_stdio`]
-//! or a [`Listener`] (a Unix socket, or a named pipe on Windows).
-
 #[cfg(windows)]
 mod pipe;
 #[cfg(unix)]
@@ -41,8 +31,6 @@ impl Server {
         Server { core }
     }
 
-    /// Start serving an in-process connection on a background task and return
-    /// the client end.
     pub fn connect_in_process(&self) -> Connection {
         let (client, server) = transport::in_process();
         let this = self.clone();
@@ -50,21 +38,15 @@ impl Server {
         client
     }
 
-    /// Serve one client over this process's stdin/stdout (like `nvim --embed`).
-    /// Nothing else may write to stdout meanwhile.
     pub async fn serve_stdio(&self) {
         let (conn, writer) = transport::framed_with_writer(tokio::io::stdin(), tokio::io::stdout());
         self.serve(conn).await;
-        // The process exits right after this; make sure the last replies
-        // (e.g. to `shutdown`) have reached stdout.
         let _ = writer.await;
     }
 
-    /// Serve one connection until the client disconnects or sends `shutdown`.
     pub async fn serve(&self, conn: Connection) {
         let Connection { tx, mut rx } = conn;
         let mut events: Option<broadcast::Receiver<Event>> = None;
-        // The name the client gave in `initialize` (`bone-tui`, `bone-gui`…).
         let mut client: Option<String> = None;
 
         loop {
@@ -85,7 +67,6 @@ impl Server {
                 }
             };
 
-            // Clients send no notifications or responses yet; ignore them.
             let Message::Request { id, method, params } = msg else {
                 continue;
             };
@@ -117,7 +98,6 @@ impl Server {
                     return;
                 }
                 _ => {
-                    // A message to a session says which client sent it.
                     let mut params = params;
                     if let (Some(Value::Object(p)), Some(name)) = (&mut params, &client)
                         && [TurnStart::METHOD, TurnSteer::METHOD, QueueAdd::METHOD]
@@ -171,9 +151,6 @@ async fn respond(
         .map_err(|_| ())
 }
 
-/// Next core event, or pending forever before the handshake. A receiver that
-/// fell behind gets `session/updated` with `reason: "lagged"` and no session
-/// in place of what it missed, so it loads its sessions again.
 async fn recv_event(events: &mut Option<broadcast::Receiver<Event>>) -> Event {
     let Some(rx) = events else {
         return std::future::pending().await;
@@ -190,8 +167,6 @@ async fn recv_event(events: &mut Option<broadcast::Receiver<Event>>) -> Event {
     }
 }
 
-/// A failed accept (out of descriptors, a client gone mid-handshake) must not
-/// end a core other clients use: say so now and then, wait a little, go on.
 #[cfg(any(unix, windows))]
 async fn accept_failed(e: std::io::Error, failures: &mut u32) {
     if *failures % 100 == 0 {

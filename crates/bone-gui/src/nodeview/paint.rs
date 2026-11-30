@@ -1,5 +1,3 @@
-//! Paint a placed tree: boxes, text, inputs, images, scrollbars and fades.
-
 use std::collections::HashMap;
 
 use bone_ui::lua::Host;
@@ -15,7 +13,6 @@ use super::edit::{Field, Look};
 use super::shapes::{cursor_icon, draw_border};
 use super::{Arg, Focusable, Fonts, Frame, Fx, Hit, Tween, needs_key};
 
-/// The text selection's color when the scheme sets none.
 const SELECTION: Rgba = Rgba(0x2a, 0x3f, 0x55, 0xff);
 
 impl Gui {
@@ -35,8 +32,6 @@ impl Gui {
         let r = Rect::from(p.rect);
         let s = &p.node.style;
         let h = &p.node.handlers;
-        // A string key only for a node something will look up again. The
-        // rest of the tree is addressed by the path hash.
         let key = if let Some(id) = listed {
             id.to_owned()
         } else if let Some(id) = &p.node.id {
@@ -47,8 +42,6 @@ impl Gui {
             String::new()
         };
         let outer_clip = clip;
-        // An eased height (`transition = { height = true }`) cuts what it
-        // holds at its edge while it is on its way.
         let eased = s.transition.is_some_and(|t| t.height);
         let clip = if s.clips() || eased { clip.intersect(r) } else { clip };
         if s.block_input {
@@ -57,8 +50,6 @@ impl Gui {
             frame.trap = Some(frame.scope_count);
         }
 
-        // Pointer: registered before the children, so they sit above it,
-        // and before the paint, which follows the hover.
         let visible = r.intersect(clip);
         if s.block_input && visible.is_positive() {
             self.view
@@ -75,8 +66,6 @@ impl Gui {
         }
         let (mut hovered, mut pressed, mut sensed) = (false, false, false);
         let styled = s.hover.is_some() || s.active.is_some() || s.focus.is_some();
-        // Asks for the focus: a press gives it, not only tab. A text input
-        // has the keyboard its own way, and its `on_key` beside it.
         let input = matches!(p.node.kind, Kind::TextInput(_));
         if let (true, Some(f)) = (input, h.key) {
             frame.input_keys.insert(key.clone(), f);
@@ -108,12 +97,8 @@ impl Gui {
             let resp = self.view.pointer.sense(&format!("node:{key}"), visible, sense);
             sensed = true;
             let pointer = &self.view.pointer;
-            // Over a child that takes the pointer is still over this one,
-            // as last frame found (see after the children).
             hovered = resp.hovered
                 || (self.view.hover.contains(&key) && resp.contains_pointer);
-            // A `mouse` handler took the gesture (`route_pointer`): the node
-            // hears none of it.
             let quiet = self.view.mouse_taken != super::MouseTaken::No;
             pressed = resp.pressed_on && pointer.is_down(Button::Primary) && !quiet;
             if hovered {
@@ -121,8 +106,6 @@ impl Gui {
                     fx.out.cursor = icon;
                 }
                 frame.hover.insert(key.clone());
-                // The innermost node under a press that wants it has the
-                // focus (see `settle_focus`).
                 if wants_focus && pointer.primary_pressed() {
                     frame.press_focus = Some(key.clone());
                 }
@@ -145,13 +128,10 @@ impl Gui {
                     frame.events.push((f, pos.clone()));
                 }
             } else if was || clicked {
-                // Down and up within one frame are both still heard.
                 if let (Some(f), false) = (h.press, was) {
                     frame.events.push((f, pos.clone()));
                 }
             }
-            // Motion and release can arrive together (a quick drag between
-            // frames): the final position comes before `on_release`.
             if let (Some(f), true) = (h.drag, (resp.dragged || resp.drag_released) && !quiet)
                 && pointer.delta != crate::backend::Vec2::ZERO
                 && let Some(q) = pointer.pos
@@ -180,14 +160,11 @@ impl Gui {
         }
 
         let hover_before = frame.hover.len();
-        // What is in a node that follows the pointer follows it too.
         let group = frame.group_hover;
         if sensed {
             frame.group_hover = hovered;
         }
 
-        // The style now: the node's own, then what hover, focus and press
-        // change, in that order.
         let mut bg = s.bg;
         let mut gradient = s.gradient.as_ref();
         let mut border_color = s.border_color;
@@ -212,10 +189,7 @@ impl Gui {
             opacity = state.opacity.or(opacity);
             tint = state.color.or(tint);
         }
-        // A border with a color of its own that fades to nothing is not drawn,
-        // rather than drawn in the default gray.
         let own_border = border_color.is_some();
-        // `transition`: what changed is faded in, from where it was.
         let mut bg_rgba = bg;
         if let Some(tr) = s.transition {
             bg_rgba = self.fade_color(fx, frame, &key, "bg", bg, &tr);
@@ -235,7 +209,6 @@ impl Gui {
         if let Some(o) = opacity {
             fx.opacity = previous_opacity * o.clamp(0.0, 1.0);
         }
-        // `enter = { dx, dy }`: it and what it holds slide in from there.
         let previous_offset = fx.offset;
         if let Some(tr) = s.transition.filter(|t| t.enter && t.enter_offset != (0.0, 0.0)) {
             let o = self.fade(fx, frame, &key, "offset", [0.0; 4], &tr);
@@ -243,7 +216,6 @@ impl Gui {
         }
 
         let corners = s.radius;
-        // Under the box, and not cut by its own clip.
         for sh in shadows {
             fx.paint(
                 Shape::Shadow {
@@ -297,7 +269,6 @@ impl Gui {
                 outer_clip,
             );
         }
-        // Reached with the keyboard and no `focus` look of its own: a ring.
         if focused && self.view.focus_visible && s.focus.is_none() {
             let c = (self.group("FocusRing", false))
                 .or_else(|| self.group("Accent", false))
@@ -331,8 +302,6 @@ impl Gui {
             r.max - vec2(pad.right + s.border.right, pad.bottom + s.border.bottom),
         );
         match &p.node.kind {
-            // Text out of the clip is not shaped: a long item has most of its
-            // text out of view.
             Kind::Text(t)
                 if clip.intersects(
                     inner.expand(t.shadow.map_or(0.0, |s| s.dx.abs().max(s.dy.abs()))),
@@ -346,10 +315,6 @@ impl Gui {
                 }
                 let galley = fonts.shaper.shape(job);
                 drop(_span);
-                // Text wider than its box stays in it: a row too narrow for
-                // its pieces cuts them, rather than painting one over the
-                // next. The height is left alone: a text taller than its
-                // box keeps the lines it has.
                 let text_clip = if galley.size.x > inner.width() + 0.5 {
                     Rect::from_min_max(
                         pos(inner.min.x.max(clip.min.x), clip.min.y),
@@ -422,25 +387,17 @@ impl Gui {
                         .wrapping_add(n as u64 + 1);
                     self.paint(fx, fonts, c, clip, child, None, lists, frame, tint);
                 }
-                // The bar is over what scrolls under it.
                 if let (Overflow::Scroll, Some(id)) = (s.overflow, &p.node.id) {
                     self.scrollbar(fx, clip, id, p);
                 }
             }
             Kind::List(l) => {
                 if let Some(id) = &p.node.id {
-                    // Keyed by the item's place in the list, not in the
-                    // window: scrolling must not renumber what is in view.
                     if let Some((first, items)) = lists.get(id) {
                         for (n, c) in items.iter().enumerate() {
-                            // The list's path, so item 0 is not the root's
-                            // path and two lists do not share item ids.
                             let at = path
                                 .wrapping_mul(0x517cc1b727220a95)
                                 .wrapping_add((first + n) as u64 + 1);
-                            // Include the list key so a rebuilt chat cannot
-                            // reuse a transition's key for another chat's
-                            // item at the same index.
                             let key = format!("{id}:{}/{}", l.key, first + n);
                             self.paint(fx, fonts, c, clip, at, Some(&key), lists, frame, tint);
                         }
@@ -452,9 +409,6 @@ impl Gui {
         fx.opacity = previous_opacity;
         fx.offset = previous_offset;
         frame.group_hover = group;
-        // A child under the pointer keeps its parents hovered, as in CSS:
-        // otherwise a button that shows on a row's hover hides as soon as
-        // the pointer reaches it.
         if sensed && !hovered && frame.hover.len() > hover_before {
             hovered = true;
             frame.hover.insert(key.clone());
@@ -471,8 +425,6 @@ impl Gui {
         }
     }
 
-    /// `value` faded toward from where it was: the tween for `prop` of node
-    /// `key`. The first time there is nothing to fade from.
     fn fade(
         &mut self,
         fx: &mut Fx,
@@ -485,9 +437,6 @@ impl Gui {
         let id = format!("{key}#{prop}");
         frame.tweened.insert(id.clone());
         let now = std::time::Instant::now();
-        // The first time there is nothing to fade from, but where what
-        // enters starts (`enter`): clear, and `enter_offset` away; a frame
-        // in already, so what appears is seen at once.
         let start = match prop {
             "opacity" if tr.enter => Some([0.0; 4]),
             "offset" if tr.enter => Some([tr.enter_offset.0, tr.enter_offset.1, 0.0, 0.0]),
@@ -508,20 +457,17 @@ impl Gui {
         let mix =
             |t: &Tween, k: f32| std::array::from_fn(|i| t.from[i] + (t.to[i] - t.from[i]) * k);
         if tween.to != value {
-            // From wherever it had got to.
             tween.from = mix(tween, progress(tween));
             tween.to = value;
             tween.at = now;
         }
         let k = progress(tween);
         if k < 1.0 {
-            // The display's next frame; a fade is short.
             fx.out.repaint_after(std::time::Duration::from_millis(16));
         }
         mix(tween, k)
     }
 
-    /// A color (none is clear) faded the same way.
     fn fade_color(
         &mut self,
         fx: &mut Fx,
@@ -531,11 +477,6 @@ impl Gui {
         color: Option<Rgba>,
         tr: &node::Transition,
     ) -> Option<Rgba> {
-        // Faded premultiplied: each channel weighted by its alpha. Straight
-        // channels would pass through the color of a faint one at half
-        // strength (a hover's white at 4% to a solid gray goes pale gray at
-        // 50%: a flash). Appearing or going away is then a fade of the
-        // alpha, in the color that was there.
         let id = format!("{key}#{prop}");
         let seen = self.view.tweens.contains_key(&id);
         let target = match (color, seen) {
@@ -555,8 +496,6 @@ impl Gui {
         Some(Rgba(channel(v[0]), channel(v[1]), channel(v[2]), v[3].round() as u8))
     }
 
-    /// A thin bar on the right edge when the content is longer. Drag it, or
-    /// press on the track to jump there and drag on from it.
     fn scrollbar(&mut self, fx: &mut Fx, clip: Rect, id: &str, p: &Placed) {
         let style = p.node.style.scrollbar;
         let Some(s) = self.view.scroll.get(id).filter(|s| s.max > 0.0) else {
@@ -577,7 +516,6 @@ impl Gui {
         let sideways = p.node.style.direction == crate::node::Direction::Row;
         let (max, viewport) = (s.max, s.viewport);
         let total = viewport + max;
-        // Along the bar's axis: where the track is, and how long the thumb.
         let (lo, span) = if sideways {
             (view.min.x, view.width())
         } else {
@@ -600,7 +538,6 @@ impl Gui {
             }
         };
         let mut offset = s.offset;
-        // The grab is easier than the bar is thin: a track at least this wide.
         let grab = style.width.max(12.0);
         let track = if sideways {
             Rect::from_min_max(pos(view.min.x, view.max.y - grab), view.max)
@@ -617,16 +554,11 @@ impl Gui {
             && let Some(q) = resp.pointer
         {
             let start = thumb_at(offset);
-            // On the thumb, it stays under the pointer where it was
-            // taken; on the track, its middle goes there.
             let hold = if (start..=start + len).contains(&along(q)) {
                 along(q) - start
             } else {
                 len / 2.0
             };
-            // Keep the drag in pointer-delta space. A list can be rebuilt
-            // while the pointer is down; remapping the unchanged pointer
-            // position through a new max would make the thumb jump.
             let offset_at_pointer = ((along(q) - hold - lo) / room * max).clamp(0.0, max);
             held = Some([along(q), offset_at_pointer, max, room]);
             offset = offset_at_pointer;
@@ -668,8 +600,6 @@ impl Gui {
         );
     }
 
-    /// A text field of its own in `area`: its text is kept here by id, Lua
-    /// hears of each change and of enter.
     fn text_input_ui(
         &mut self,
         fx: &mut Fx,
@@ -685,15 +615,12 @@ impl Gui {
         let key = t.id.clone();
         let vs = &mut self.view;
         let buf = vs.inputs.entry(key.clone()).or_default();
-        // Lua pushed a new value.
         if let Some(v) = t.value.as_ref().filter(|v| buf.pushed.as_ref() != Some(*v)) {
             super::push_text(buf, v.clone());
         }
-        // Asked to take the keyboard, or appearing with `focus`.
         if vs.focus_request.as_deref() == Some(&key)
             || (t.focus && vs.focused_once.insert(key.clone()))
         {
-            // One thing has the keyboard.
             (vs.focus_request, vs.focused) = (None, None);
             vs.input_focus = Some(key.clone());
             if t.select {
@@ -723,7 +650,6 @@ impl Gui {
         let out = self.field_ui(fx, &key, area, clip, &mut field, has_keys, &look);
         let vs = &mut self.view;
         if out.pressed {
-            // A press on it is not one on the node around it.
             frame.press_focus = None;
             frame.input_pressed = true;
             vs.input_focus = Some(key.clone());
@@ -754,8 +680,6 @@ impl Gui {
         }
     }
 
-    /// A picture in `area`, as its `fit` says; the pixels are read the first
-    /// time it is asked for.
     pub(crate) fn image_ui(
         &self,
         fx: &mut Fx,
@@ -801,7 +725,6 @@ impl Gui {
                     ),
                     Fit::None => (Rect::from_center_size(area.center(), size), whole),
                     Fit::Cover => {
-                        // The part of the picture the box shows.
                         let drawn = scale_to(area.size(), true);
                         let (kx, ky) = (area.width() / drawn.x, area.height() / drawn.y);
                         let uv = Rect::from_center_size(pos(0.5, 0.5), vec2(kx, ky));
@@ -821,8 +744,6 @@ impl Gui {
         }
     }
 
-    /// The prompt's text field in `area`: the shared prompt's text, cursor
-    /// and selection, edited here, with Lua's highlights and ghost text.
     fn input_ui(
         &mut self,
         fx: &mut Fx,
@@ -837,14 +758,11 @@ impl Gui {
         }
         let style = fonts.field_style(&i.text);
         let hint = (self.group("Placeholder", false)).unwrap_or(Rgba(0x66, 0x66, 0x66, 0xff));
-        // `bone.ui.prompt_highlight`: styles over ranges of the text, and
-        // ghost text after the cursor.
         let cols = self
             .view
             .cell
             .map_or(80, |(w, _)| (area.width() / w) as u16);
         let marks = self.prompt_marks(cols);
-        // Rows and columns as the text's char offsets.
         let mut starts = vec![0];
         for line in self.draft.split('\n') {
             starts.push(starts.last().copied().unwrap_or(0) + line.chars().count() + 1);
@@ -876,7 +794,6 @@ impl Gui {
             marks: styled,
             ghost,
         };
-        // The prompt has the keyboard when no node and no text input does.
         let has_keys = self.view.focused_node().is_none() && self.view.input_focus.is_none();
         let mut field = Field::new(
             std::mem::take(&mut self.draft),
@@ -891,12 +808,10 @@ impl Gui {
             frame.input_pressed = true;
             self.view.input_focus = None;
         }
-        // A click on the prompt gives it the keyboard back from a panel.
         if out.clicked && self.focused_panel().is_some() {
             let _ = bone_ui::lua::panels::focus_panel(self, None);
         }
         self.prompt_changed();
-        // Typed this frame: the highlights follow on the next.
         if !self.marks_fresh() {
             fx.out.repaint();
         }
@@ -904,7 +819,6 @@ impl Gui {
 }
 
 impl Gui {
-    /// How a `prompt_highlight` range in group `hl` is drawn over `base`.
     fn mark_style(
         &self,
         hl: &str,
@@ -920,9 +834,6 @@ impl Gui {
         }
     }
 
-    /// The text nodes selected with the pointer: a press on one starts a
-    /// selection in it, a drag extends it, a double click takes a word, and
-    /// a press anywhere else ends it.
     pub(in crate::nodeview) fn select_text(
         &mut self,
         fx: &mut Fx,
@@ -967,13 +878,11 @@ impl Gui {
         }
     }
 
-    /// The text selected in a text node, if any.
     pub(crate) fn selected_text(&self) -> Option<String> {
         self.view.text_selection.as_ref()?;
         self.view.selection_text.clone()
     }
 
-    /// A tooltip by the pointer once it has rested on its node a moment.
     pub(in crate::nodeview) fn tooltip(&mut self, fx: &mut Fx, tip: Option<(String, String)>) {
         const DELAY: std::time::Duration = std::time::Duration::from_millis(500);
         let Some((key, text)) = tip else {

@@ -1,7 +1,3 @@
-//! Reloading Lua when its files change: a failed TUI reload keeps the old
-//! configuration, ctrl+c survives a broken one, and the watcher tells the
-//! TUI's files from the core's.
-
 use std::path::Path;
 
 use super::*;
@@ -46,7 +42,6 @@ async fn a_syntax_error_keeps_the_previous_config() {
     );
     assert!(h.app.lua_errors.iter().any(|e| e.starts_with("reload: ")));
 
-    // Fixing the file is picked up by the next reload.
     std::fs::write(&tui, r#"MARK = "new""#).unwrap();
     h.app.reload_user_config();
     assert_eq!(last_log(&h), "Lua configuration reloaded");
@@ -152,7 +147,6 @@ async fn ready_after_a_reload_names_the_panels_that_were_open() {
 #[tokio::test]
 async fn ctrl_c_quits_when_lua_maps_no_keys() {
     let dir = tempfile::tempdir().unwrap();
-    // A library with empty defaults drops every default keymap.
     let defaults = dir.path().join("libraries/x/tui/defaults.lua");
     std::fs::create_dir_all(defaults.parent().unwrap()).unwrap();
     std::fs::write(dir.path().join("library"), "x\n").unwrap();
@@ -251,12 +245,10 @@ async fn a_new_error_in_a_file_that_already_failed_is_rejected() {
     let mut h = Harness::build(Some(dir.path().to_owned())).await;
     h.app.load_user_config();
 
-    // A syntax error is not the error the file already had.
     std::fs::write(&tui, "MARK = = 1\nerror('late')").unwrap();
     h.app.reload_user_config();
     assert_eq!(eval(&mut h, "return MARK"), "old");
 
-    // The old error, moved down a line by an edit above it, is.
     std::fs::write(&tui, "MARK = 'new'\n\nerror('late')").unwrap();
     h.app.reload_user_config();
     assert_eq!(eval(&mut h, "return MARK"), "new");
@@ -282,8 +274,6 @@ async fn an_error_in_a_ready_handler_rejects_the_reload() {
 
 #[tokio::test]
 async fn a_mapped_ctrl_c_does_what_lua_says() {
-    // A handler that runs keeps the prompt; one that errors or returns
-    // false passes the key on, so it still interrupts.
     for (handler, interrupts) in [
         ("function() PRESSED = 'yes' end", false),
         ("function() error('oops') end", true),
@@ -362,11 +352,9 @@ fn the_snapshot_changes_only_for_the_side_that_loads_a_file() {
     assert_ne!(after_both.tui, after_tui.tui);
     assert_ne!(after_both.core, after_tui.core);
 
-    // Hidden folders (a cloned plugin's .git) are not walked.
     write("plugins/p/.git/hooks/x.lua", "");
     assert_eq!(lua_snapshot(Some(d), None), after_both);
 
-    // A trusted project's .bone/ is the TUI's.
     let project = tempfile::tempdir().unwrap();
     std::fs::write(project.path().join("tui.lua"), "").unwrap();
     let with_project = lua_snapshot(Some(d), Some(project.path()));
@@ -379,13 +367,9 @@ fn a_change_reloads_only_once_it_has_settled() {
     let at = |tui, core| LuaSources { tui, core };
     let mut state = at(1, 1);
     let mut pending = None;
-    // Nothing changed.
     assert_eq!(settle(&mut state, &mut pending, at(1, 1)), None);
-    // Seen once: maybe still being written.
     assert_eq!(settle(&mut state, &mut pending, at(2, 1)), None);
-    // Still changing: wait again.
     assert_eq!(settle(&mut state, &mut pending, at(3, 1)), None);
-    // The same twice: reload what changed.
     assert_eq!(
         settle(&mut state, &mut pending, at(3, 1)),
         Some(Changed {
@@ -394,7 +378,6 @@ fn a_change_reloads_only_once_it_has_settled() {
         })
     );
     assert_eq!(state, at(3, 1));
-    // An edit undone before it settled reloads nothing.
     assert_eq!(settle(&mut state, &mut pending, at(3, 2)), None);
     assert_eq!(settle(&mut state, &mut pending, at(3, 1)), None);
     assert_eq!(pending, None);

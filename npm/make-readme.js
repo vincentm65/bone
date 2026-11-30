@@ -1,13 +1,5 @@
 #!/usr/bin/env node
 
-// Writes npm/bone-agent/README.md from the repository's README.md, so the
-// npm page shows the same text. The package is published from a subfolder,
-// where npm cannot resolve the README's relative links and images, so each
-// one is pointed at GitHub.
-//
-//   node npm/make-readme.js [ref]    ref: a tag, branch or commit for the
-//                                    links (default: $GITHUB_SHA, then main)
-
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -21,7 +13,7 @@ const image = /\.(?:png|jpe?g|gif|webp|svg)$/i;
 function url(target) {
   if (absolute.test(target)) return target;
   const [file, hash = ''] = target.split(/(?=#)/);
-  const clean = file.replace(/^\.?\//, '');
+  const clean = file.replace(/^\.?\
   if (!fs.existsSync(path.join(root, clean))) {
     throw new Error(`README.md links to ${clean}, which does not exist`);
   }
@@ -32,9 +24,7 @@ function url(target) {
 
 const readme = fs
   .readFileSync(path.join(root, 'README.md'), 'utf8')
-  // Markdown links and images: [text](target) and ![alt](target)
   .replace(/(\]\()([^)\s]+)(\))/g, (_, open, target, close) => open + url(target) + close)
-  // HTML: src="target" and href="target"
   .replace(/\b(src|href)="([^"]+)"/g, (_, attr, target) => `${attr}="${url(target)}"`);
 
 const out = path.join(root, 'npm', 'bone-agent', 'README.md');

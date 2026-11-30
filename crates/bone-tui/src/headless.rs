@@ -1,7 +1,3 @@
-//! Drive the TUI without a terminal: type and press keys, pump server events, read the
-//! screen as text. Used by end-to-end tests; it runs exactly the same code as
-//! [`crate::run`] except that frames go to an in-memory buffer.
-
 use std::io;
 use std::time::{Duration, Instant};
 
@@ -23,7 +19,6 @@ pub struct Headless {
 }
 
 impl Headless {
-    /// Connect, load the config (like `run`), and size the virtual screen.
     pub async fn start(
         conn: Connection,
         opts: RunOptions,
@@ -43,7 +38,6 @@ impl Headless {
         })
     }
 
-    /// Type text, one key per character (newlines press enter).
     pub fn type_text(&mut self, text: &str) {
         for c in text.chars() {
             let key = if c == '\n' {
@@ -55,7 +49,6 @@ impl Headless {
         }
     }
 
-    /// Press keys by name, space-separated: `"enter"`, `"ctrl+c ctrl+c"`.
     pub fn press(&mut self, names: &str) -> Result<(), String> {
         for name in names.split_whitespace() {
             self.app.handle_key(keys::parse(name)?);
@@ -63,14 +56,12 @@ impl Headless {
         Ok(())
     }
 
-    /// Run a Lua chunk named `name` with the API bound; its error, if any.
     pub fn run_lua(&mut self, name: &str, code: &str) -> Result<(), String> {
         self.app
             .with_api(|lua| lua.load(code).set_name(name).exec())
             .map_err(|e| e.to_string())
     }
 
-    /// A Lua expression's value, as a string.
     pub fn eval(&mut self, expr: &str) -> Result<String, String> {
         self.app
             .with_api(|lua| {
@@ -80,7 +71,6 @@ impl Headless {
             .map_err(|e| e.to_string())
     }
 
-    /// Press and release the left button over cell `(x, y)`.
     pub fn click(&mut self, x: u16, y: u16) {
         self.app.mouse("down", "left", (x, y));
         self.app.mouse("up", "left", (x, y));
@@ -90,7 +80,6 @@ impl Headless {
         self.app.paste(text);
     }
 
-    /// The draft's image references, after asynchronous reads have settled.
     pub fn images(&self) -> &[bone_proto::types::ImageAttachment] {
         self.app.prompt_images()
     }
@@ -112,8 +101,6 @@ impl Headless {
         self.app.resize(width, height);
     }
 
-    /// Handle replies, server events and key timeouts until nothing has
-    /// happened for `quiet`.
     pub async fn settle(&mut self, quiet: Duration) {
         loop {
             let timeout_at = self.app.key_sequence_deadline();
@@ -128,8 +115,6 @@ impl Headless {
         }
     }
 
-    /// Keep handling events until the screen satisfies `pred`, or fail with
-    /// the last screen after `timeout`.
     pub async fn wait_for(
         &mut self,
         timeout: Duration,
@@ -148,8 +133,6 @@ impl Headless {
         }
     }
 
-    /// Draw a frame and return it as text, one line per row, trailing spaces
-    /// trimmed.
     pub fn screen(&mut self) -> String {
         let app = &mut self.app;
         crate::stats::begin();
@@ -171,12 +154,10 @@ impl Headless {
             .join("\n")
     }
 
-    /// Which keymap context is active: `main`, `popup`, or a named context.
     pub fn context(&self) -> String {
         self.app.context().name().to_owned()
     }
 
-    /// Set once `/quit` ran or the server went away; `Some(reason)` for the latter.
     pub fn quit(&self) -> Option<Option<String>> {
         self.app.quit.clone()
     }

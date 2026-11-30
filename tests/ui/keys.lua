@@ -1,5 +1,3 @@
--- The shared key engine, through bone.press: keymaps with Lua functions,
--- key sequences, named contexts, raw interceptors, windows' and panels' keys.
 local log = {}
 local function note(s) return function() log[#log + 1] = s end end
 

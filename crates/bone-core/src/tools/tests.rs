@@ -170,7 +170,7 @@ async fn shell_timeout_and_cancel_kill_the_process() {
 
 #[test]
 fn truncate_middle_respects_char_boundaries() {
-    let s = "ééééé"; // 10 bytes
+    let s = "ééééé";
     let t = truncate_middle(s, 3, 3);
     assert!(t.starts_with("é\n") && t.ends_with("\né"), "{t}");
     assert_eq!(truncate_middle("short", 3, 3), "short");
@@ -381,7 +381,6 @@ async fn shell_streams_output_while_it_runs() {
     .unwrap();
     assert_eq!(out, "a\nb é\n[exit code: 0]");
     let chunks = got.lock().unwrap().clone();
-    // The first line came on its own, before the sleep ended.
     assert_eq!(
         chunks.first().map(String::as_str),
         Some("a\n"),
@@ -442,11 +441,9 @@ async fn shell_manages_background_jobs_and_reports_completion() {
 
 #[test]
 fn trim_front_cuts_in_batches_on_char_boundaries() {
-    let mut s = "é".repeat(5); // 10 bytes
-    // Up to a quarter past the cap is left alone.
+    let mut s = "é".repeat(5);
     assert_eq!(shell::trim_front(&mut s, 8), 0);
     s.push_str("abc");
-    // Past it, back to about the cap, never inside a character.
     assert_eq!(shell::trim_front(&mut s, 8), 6);
     assert_eq!(s, "ééabc");
 }
@@ -455,7 +452,6 @@ fn trim_front_cuts_in_batches_on_char_boundaries() {
 fn the_cleaner_settles_progress_lines_and_drops_escapes() {
     let mut c = shell::Cleaner::default();
     let mut out = String::new();
-    // Split mid-escape and mid-CRLF, as reads can be.
     for part in [
         "a\u{1b}[3",
         "1mred\u{1b}[0m\r",
@@ -473,7 +469,6 @@ async fn edits_keep_crlf_and_bytes_that_are_not_utf8() {
     let dir = tempfile::tempdir().unwrap();
     let ctx = ctx(&dir);
     std::fs::write(dir.path().join("a"), b"one\r\ntwo\r\n\x93caf\xe9\x94\r\n").unwrap();
-    // As read_file shows it: no \r, and a legacy file as Windows-1252.
     let shown = call(&ctx, "read_file", json!({"path": "a"})).await.unwrap();
     assert_eq!(shown, "one\ntwo\n“café”\n");
     let edits = json!([{"old_string": "one", "new_string": "1\n1b"},
@@ -485,7 +480,6 @@ async fn edits_keep_crlf_and_bytes_that_are_not_utf8() {
         std::fs::read(dir.path().join("a")).unwrap(),
         b"1\r\n1b\r\n2\r\n\x91caf\xe8\x92\r\n"
     );
-    // Windows-1252 has no 🙂, and UTF-8 with a stray byte is not edited.
     let edits = json!([{"old_string": "1b", "new_string": "🙂"}]);
     let err = call(&ctx, "edit_file", json!({"path": "a", "edits": edits})).await;
     assert!(err.unwrap_err().contains("Windows-1252"));
@@ -526,7 +520,6 @@ async fn reads_are_capped_and_tilde_is_home() {
 async fn shell_stdin_cannot_block_output_and_old_jobs_go_first() {
     let dir = tempfile::tempdir().unwrap();
     let ctx = ctx(&dir);
-    // Writes more than a pipe holds before it reads its stdin.
     let cmd = "head -c 300000 /dev/zero | tr '\\0' y; wc -c";
     let args = json!({"command": cmd, "stdin": "x".repeat(2_000_000), "timeout_secs": 5});
     let out = tokio::time::timeout(Duration::from_secs(10), call(&ctx, "shell", args));

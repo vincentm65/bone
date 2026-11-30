@@ -1,5 +1,3 @@
-//! End-to-end: client <-> in-process transport <-> server <-> core.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -16,7 +14,6 @@ fn server() -> Server {
 }
 
 fn server_at(base_url: &str) -> Server {
-    // Leaked so the directory outlives the server task.
     let data = Box::leak(Box::new(tempfile::tempdir().unwrap()));
     Server::new(Arc::new(Core::new(CoreConfig {
         provider: ProviderConfig {
@@ -61,7 +58,6 @@ async fn echo_round_trip_with_event() {
 
 #[tokio::test]
 async fn handshake_errors() {
-    // 1. Any request before initialize is rejected.
     let (client, _events) = connect();
     let err = client
         .request::<Echo>(EchoParams { text: "x".into() })
@@ -69,7 +65,6 @@ async fn handshake_errors() {
         .unwrap_err();
     assert_eq!(rpc_code(err), RpcError::NOT_INITIALIZED);
 
-    // 2. A version mismatch is rejected, but the connection stays usable.
     let (client, _events) = connect();
     let err = client
         .request::<Initialize>(InitializeParams {
@@ -81,7 +76,6 @@ async fn handshake_errors() {
     assert_eq!(rpc_code(err), RpcError::VERSION_MISMATCH);
     client.initialize("test").await.unwrap();
 
-    // 3. Initializing twice on the same connection is rejected.
     let err = client.initialize("test").await.unwrap_err();
     assert_eq!(rpc_code(err), RpcError::INVALID_REQUEST);
 }
@@ -105,8 +99,6 @@ async fn shutdown_closes_connection() {
     assert!(matches!(err, ClientError::Disconnected), "{err:?}");
 }
 
-/// Every method in the protocol list reaches a handler: none is
-/// "method not found", even if the empty params are rejected.
 #[tokio::test]
 async fn every_protocol_method_is_handled() {
     let (client, _events) = connect();
@@ -134,8 +126,6 @@ async fn every_protocol_method_is_handled() {
 #[tokio::test]
 async fn a_slow_request_does_not_hold_up_others() {
     use bone_proto::methods::{Empty, HealthCheck};
-    // A provider address that accepts connections and never answers, so the
-    // health check waits for its timeout.
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {

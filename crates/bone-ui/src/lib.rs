@@ -1,7 +1,3 @@
-//! Client UI state shared by the bone frontends: everything that is not
-//! drawing. No terminal or windowing dependency; frontends convert these
-//! values for their renderer.
-
 pub mod chat;
 pub mod clipboard;
 pub mod commands;

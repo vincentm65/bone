@@ -1,10 +1,8 @@
-//! The clipboard helper process (see `bone_ui::clipboard`, which runs it).
 use std::io::Write;
 use std::process::ExitCode;
 
 pub(crate) use bone_ui::clipboard::{Content, Input, read};
 
-/// Internal CLI entry point, invoked before loading any user configuration.
 #[doc(hidden)]
 pub fn run_clipboard_helper() -> ExitCode {
     let (tag, bytes) = match clipboard() {
@@ -22,8 +20,6 @@ pub fn run_clipboard_helper() -> ExitCode {
     }
 }
 
-/// Linux: through `wl-paste` (Wayland) or `xclip` (X11), the programs copying
-/// already uses, so no clipboard library is built in.
 #[cfg(target_os = "linux")]
 fn clipboard() -> Result<Content, String> {
     tools::read(|key| std::env::var_os(key).is_some_and(|v| !v.is_empty()))
@@ -37,9 +33,6 @@ mod tools {
 
     use super::Content;
 
-    /// A clipboard program: how to list what the clipboard offers and how to
-    /// read one type (the type is appended), and what it says on stderr when
-    /// the clipboard is empty.
     pub(super) struct Tool {
         pub program: &'static str,
         package: &'static str,
@@ -64,14 +57,11 @@ mod tools {
     };
 
     enum Problem {
-        /// The program is not installed.
         Missing,
-        /// It ran and the clipboard holds nothing to paste.
         Empty,
         Failed(String),
     }
 
-    /// The image type to ask for, of those the core can decode.
     pub(super) fn image_type(types: &str) -> Option<&str> {
         ["image/png", "image/jpeg", "image/webp"]
             .into_iter()
@@ -79,7 +69,6 @@ mod tools {
             .map(str::trim)
     }
 
-    /// The text type to ask for, UTF-8 ones first.
     pub(super) fn text_type(types: &str) -> Option<&str> {
         [
             "text/plain;charset=utf-8",
@@ -94,8 +83,6 @@ mod tools {
     }
 
     impl Tool {
-        /// Run it and collect its output, at most one image's worth. The
-        /// child dies with this helper, which is killed when a read hangs.
         fn run(&self, args: &[&str]) -> Result<Vec<u8>, Problem> {
             let mut cmd = Command::new(self.program);
             cmd.args(args)
@@ -116,7 +103,6 @@ mod tools {
             let errors = std::thread::spawn(move || {
                 let mut text = Vec::new();
                 let _ = (&mut stderr).take(4096).read_to_end(&mut text);
-                // The rest is drained, so a chatty helper never blocks on a full pipe.
                 let _ = std::io::copy(&mut stderr, &mut std::io::sink());
                 String::from_utf8_lossy(&text).into_owned()
             });
@@ -149,7 +135,6 @@ mod tools {
             self.run(&args)
         }
 
-        /// An image when the clipboard offers one, else its text.
         fn read(&self) -> Result<Content, Problem> {
             let types = String::from_utf8_lossy(&self.run(self.list)?).into_owned();
             if let Some(kind) = image_type(&types) {
@@ -169,8 +154,6 @@ mod tools {
         }
     }
 
-    /// Read with the program of each display there is, Wayland first.
-    /// `set` tells whether an environment variable has a value.
     pub(super) fn read(set: impl Fn(&str) -> bool) -> Result<Content, String> {
         const REMOTE: &str = "Use /attach PATH when running remotely or without a desktop.";
         let tools: Vec<&Tool> = [("WAYLAND_DISPLAY", &WL_PASTE), ("DISPLAY", &XCLIP)]
@@ -272,8 +255,6 @@ mod tests {
         assert!(none.contains("no display") && none.contains("/attach PATH"));
     }
 
-    /// Put `data` on the clipboard as `kind` (text when `None`), the way a
-    /// desktop program would: `wl-copy`, or `xclip` under X11.
     #[cfg(target_os = "linux")]
     fn own(kind: Option<&str>, data: &[u8]) {
         use std::process::{Command, Stdio};
@@ -287,8 +268,6 @@ mod tests {
             cmd.args(kind.iter().flat_map(|k| ["-t", k]));
             cmd
         };
-        // The program stays behind to serve the data; it must not hold the
-        // test's output open.
         let mut child = cmd
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
@@ -299,8 +278,6 @@ mod tests {
         assert!(child.wait().unwrap().success());
     }
 
-    /// Run on a desktop: exercises the real clipboard programs. It replaces
-    /// what the clipboard holds.
     #[cfg(target_os = "linux")]
     #[test]
     #[ignore = "requires a graphical clipboard; run with DISPLAY or WAYLAND_DISPLAY"]
@@ -326,7 +303,6 @@ mod tests {
         }
     }
 
-    /// Run under a desktop: exercises actual native clipboard decoding.
     #[cfg(any(target_os = "macos", windows))]
     #[test]
     #[ignore = "requires a graphical clipboard; run on a desktop"]

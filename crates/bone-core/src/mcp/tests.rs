@@ -1,11 +1,7 @@
-//! The MCP client against a fake server on an in-memory pipe, and one real
-//! stdio server (a bash script).
-
 use std::sync::atomic::AtomicUsize;
 
 use super::*;
 
-/// What the fake server saw and does.
 #[derive(Default)]
 struct Fake {
     connections: AtomicUsize,
@@ -17,7 +13,6 @@ fn tool(name: &str, annotations: Value) -> Value {
     json!({ "name": name, "description": format!("the {name} tool"), "inputSchema": { "type": "object" }, "annotations": annotations })
 }
 
-/// Answer one connection like a small MCP server would.
 async fn serve(fake: Arc<Fake>, io: tokio::io::DuplexStream) {
     fake.connections.fetch_add(1, Ordering::SeqCst);
     let (r, mut w) = tokio::io::split(io);
@@ -59,7 +54,7 @@ async fn serve(fake: Arc<Fake>, io: tokio::io::DuplexStream) {
                     w.write_all(format!("{note}\n").as_bytes()).await.unwrap();
                     json!({ "content": [{ "type": "text", "text": "changed" }] })
                 }
-                _ => continue, // slow: never answers
+                _ => continue,
             },
             "notifications/cancelled" => {
                 fake.cancelled.lock().unwrap().push(msg["params"].clone());
@@ -193,7 +188,6 @@ async fn calls_can_be_cancelled_or_time_out() {
         cancel.cancel();
     });
     assert_eq!(slow.call(json!({}), &c).await, Err("cancelled".into()));
-    // The server heard about both.
     eventually("cancel notifications", || {
         fake.cancelled.lock().unwrap().len() == 2
     })
@@ -213,7 +207,6 @@ async fn config_filters_laziness_and_reapplying() {
     m.ensure_ready(Duration::from_secs(5)).await;
     assert_eq!(names(&m), ["fk_echo"]);
     assert!(m.tool("fk_fail").is_none());
-    // The same config keeps the running server; a changed one restarts it.
     m.apply(vec![c.clone()]);
     assert_eq!(m.list()[0].state, "ready");
     c.deny.clear();
@@ -244,7 +237,6 @@ fn results_become_text() {
     assert!(ServerConfig::from_lua_json(json!({ "name": "x" })).is_err());
 }
 
-/// A real stdio server: bash answering with canned lines.
 pub const BASH_SERVER: &str = r#"
 [ -n "$STARTS" ] && echo started >> "$STARTS"
 echo "a log line on stderr" >&2
@@ -280,7 +272,6 @@ async fn talks_to_a_real_stdio_server() {
         m.tool("sh_hello").unwrap().call(json!({}), &ctx()).await,
         Ok("hi from bash".into())
     );
-    // A server that cannot start says why.
     let m = McpManager::default();
     m.apply(vec![
         ServerConfig::from_lua_json(json!({ "name": "no", "command": "/nonexistent/mcp" }))
@@ -291,7 +282,6 @@ async fn talks_to_a_real_stdio_server() {
     assert!(m.list()[0].error.as_ref().unwrap().contains("cannot run"));
 }
 
-/// One HTTP request: its head in lower case, and its JSON body.
 async fn http_request(sock: &mut tokio::net::TcpStream) -> (String, Value) {
     use tokio::io::AsyncReadExt;
     let mut buf = Vec::new();
@@ -319,7 +309,6 @@ async fn http_request(sock: &mut tokio::net::TcpStream) -> (String, Value) {
     }
 }
 
-/// Streamable HTTP: JSON and SSE answers, and the session id round trip.
 #[tokio::test]
 async fn talks_to_an_http_server() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -345,7 +334,6 @@ async fn talks_to_an_http_server() {
                     )
                 }
                 "tools/list" => {
-                    // As an event stream, with a notification before the answer.
                     let note = json!({ "jsonrpc": "2.0", "method": "notifications/message", "params": {} });
                     let b = reply(
                         json!({ "tools": [{ "name": "search", "inputSchema": { "type": "object" } }] }),
@@ -387,7 +375,6 @@ async fn talks_to_an_http_server() {
             .all(|(h, _)| h.contains("authorization: bearer t"))
     );
     assert!(!seen[0].0.contains("mcp-session-id"));
-    // Every message after initialize carries the session.
     assert!(
         seen[1..]
             .iter()
@@ -396,8 +383,6 @@ async fn talks_to_an_http_server() {
     assert_eq!(seen[1].1["method"], "notifications/initialized");
 }
 
-/// A server that no longer knows the session answers 404: a new session
-/// is started and the call made once more, not for ever.
 #[tokio::test]
 async fn an_http_session_that_ended_is_started_again() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -428,7 +413,6 @@ async fn an_http_session_that_ended_is_started_again() {
                     "",
                     json!({ "tools": [{ "name": "search", "inputSchema": { "type": "object" } }, { "name": "void", "inputSchema": { "type": "object" } }] }),
                 ),
-                // The first session is forgotten; `void` forgets them all.
                 "tools/call"
                     if body["params"]["name"] == "void"
                         || head.contains("mcp-session-id: sess-1\r") =>
@@ -458,7 +442,6 @@ async fn an_http_session_that_ended_is_started_again() {
     );
     assert_eq!(sessions.load(Ordering::SeqCst), 2);
     assert_eq!(m.list()[0].state, "ready");
-    // The new session works without another start.
     assert_eq!(
         m.call("web", "search", json!({ "q": "more" })).await,
         Ok(("found \"more\"".into(), false))
@@ -468,7 +451,6 @@ async fn an_http_session_that_ended_is_started_again() {
     assert!(lost.starts_with(SESSION_LOST), "{lost}");
 }
 
-/// `on_call`: not started for a turn, only when asked or called.
 #[tokio::test]
 async fn a_server_can_wait_for_its_first_call() {
     let (m, fake) = manager();
@@ -479,14 +461,12 @@ async fn a_server_can_wait_for_its_first_call() {
     assert!(m.list().iter().all(|s| s.state == "idle"), "{:?}", m.list());
     assert_eq!(fake.connections.load(Ordering::SeqCst), 0);
     assert!(names(&m).is_empty());
-    // A call starts the server and waits for it.
     assert_eq!(
         m.call("fk", "echo", json!({ "text": "hi" })).await,
         Ok(("echo: hi".into(), false))
     );
     assert_eq!(fake.connections.load(Ordering::SeqCst), 1);
     assert_eq!(m.list()[1].state, "idle");
-    // So does asking; the turn then waits for it like for any other.
     m.wake("other").unwrap();
     m.wake("other").unwrap();
     m.ensure_ready(Duration::from_secs(5)).await;

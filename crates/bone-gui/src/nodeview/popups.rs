@@ -1,7 +1,3 @@
-//! Lua's windows (`bone.ui.popup`, `win`) in the node view. A window of
-//! `lines` is sized in monospace cells and placed in pixels. A window with
-//! a node callback is given its anchor instead, and Lua sizes the card.
-
 use bone_ui::lua::drop_callback;
 use mlua::{Lua, Value};
 
@@ -11,18 +7,12 @@ use crate::backend::{Rect, Vec2, pos, vec2};
 
 use super::Fx;
 
-/// A character cell of the monospace font at `size`: its advance and the
-/// height a line of it is laid out at.
 pub(crate) fn cell_size(shaper: &dyn Shaper, size: f32) -> (f32, f32) {
     let (col, row) = shaper.mono_cell(size);
     (col.max(1.0), row.max(1.0))
 }
 
 impl Gui {
-    /// The character cell, the unit of Lua's windows (`bone.ui.popup`, `win`:
-    /// sizes and offsets in columns and rows) and of the `resize` event;
-    /// and where the window's anchors (all of it, the chat, the prompt)
-    /// are, in pixels.
     pub(super) fn window_units(
         &mut self,
         fx: &mut Fx,
@@ -35,20 +25,13 @@ impl Gui {
         let cols = (area.width() / col).floor().max(1.0) as u16;
         let rows = (area.height() / row).floor().max(1.0) as u16;
         self.view.screen_cols = cols;
-        // `resize` is the shared event, in columns and rows.
         if self.view.screen_size != (cols, rows) {
             self.view.screen_size = (cols, rows);
             let size = serde_json::json!({ "width": cols, "height": rows });
             self.fire_event("resize", size);
-            // The event may update state used by the node tree.  It fires
-            // after this frame's tree was built, so ensure that state is
-            // reflected on the next frame.
             self.view.invalidate();
             fx.out.repaint();
         }
-        // Panel callbacks use their last allocated size. Correct the initial
-        // estimate (and resizes) on the next build; positions alone do not
-        // affect their content. A zero-basis growing panel keeps this stable.
         fn panel_sizes(leaves: &[(String, Rect)]) -> impl Iterator<Item = (&str, Vec2)> {
             leaves
                 .iter()
@@ -58,27 +41,18 @@ impl Gui {
         let panels_changed = !panel_sizes(&self.view.leaves).eq(panel_sizes(&leaves));
         self.view.area = Some(area);
         self.view.leaves = leaves;
-        // Windows are placed by the next build, which asks for them.
         if first || panels_changed {
             self.view.invalidate();
             fx.out.repaint();
         }
     }
 
-    /// Place every window (`bone.ui.popup` and `win`). A window of `lines`
-    /// follows the TUI: its size in cells of the monospace font, centered in
-    /// its anchor or `row`/`col` cells from its edges, returned in pixels. A
-    /// window with a node callback is not placed in cells: `x`/`y`/`w`/`h`
-    /// are the anchor in pixels, `bounds` is true, and `want_w`/`want_h` are
-    /// its `width`/`height` in pixels when it gave them. Lua draws both
-    /// (`bone.nodes.popups`).
     pub(crate) fn popups_for_lua(&mut self, lua: &Lua) -> mlua::Result<mlua::Table> {
         self.forget_window_nodes(lua)?;
         let out = lua.create_table()?;
         if self.lua.popups.is_empty() {
             return Ok(out);
         }
-        // Before the first frame is drawn the cell is measured here.
         let Some((col, row)) = self.view.cell.or(self.view.mono_cell) else {
             return Ok(out);
         };
@@ -93,7 +67,6 @@ impl Gui {
         };
         let chat = leaf("chat").unwrap_or(screen);
         let prompt_top = leaf("prompt").map_or(screen.max.y, |r| r.min.y);
-        // Everything above the prompt, the window's width.
         let above_prompt = Rect::from_min_max(
             pos(screen.min.x, chat.min.y),
             pos(screen.max.x, prompt_top.max(chat.min.y)),
@@ -109,8 +82,6 @@ impl Gui {
                 "prompt" => above_prompt,
                 _ => screen,
             };
-            // A node window is not measured in cells. The anchor is the room
-            // the card may occupy; Lua sizes and centers the card inside it.
             if let Some(cb) = self
                 .view
                 .bound
@@ -119,7 +90,6 @@ impl Gui {
                 .copied()
             {
                 if let Some(q) = self.lua.popups.iter_mut().find(|q| q.id == p.id) {
-                    // The anchor, in cells, for what reads the cell rect back.
                     q.rect = Some(bone_ui::layout::Rect::new(
                         ((area.min.x - screen.min.x) / col).round() as u16,
                         ((area.min.y - screen.min.y) / row).round() as u16,
@@ -134,7 +104,6 @@ impl Gui {
                 t.set("w", area.width())?;
                 t.set("h", area.height())?;
                 t.set("bounds", true)?;
-                // The size it asked for, in pixels: room beyond the usual cap.
                 if let Some(w) = p.width {
                     t.set("want_w", f32::from(w) * col)?;
                 }
@@ -157,7 +126,6 @@ impl Gui {
             let avail_w = p.width.unwrap_or(cols).min(cols);
             let avail_h = p.height.unwrap_or(rows).min(rows);
             let lines = bone_ui::lua::ui::popup_lines(self, p.id, p.lines, avail_w, avail_h);
-            // A render callback may have closed the window.
             if !self.lua.popups.iter().any(|q| q.id == p.id) {
                 continue;
             }
@@ -175,7 +143,6 @@ impl Gui {
                 continue;
             }
             let (wpx, hpx) = (f32::from(w) * col, f32::from(h) * row);
-            // Centered, or `n` cells from the start (negative: from the end).
             let at = |n: Option<i32>, size: f32, total: f32, unit: f32| {
                 let free = (total - size).max(0.0);
                 match n {
@@ -184,11 +151,9 @@ impl Gui {
                     Some(n) => (n as f32 * unit).min(free),
                 }
             };
-            // Above the prompt, a window sits right on it at the left.
             let x = area.min.x + at(p.col.or(prompt.then_some(0)), wpx, area.width(), col);
             let y = area.min.y + at(p.row.or(prompt.then_some(-1)), hpx, area.height(), row);
             if let Some(q) = self.lua.popups.iter_mut().find(|q| q.id == p.id) {
-                // In cells of the window, for what reads it back.
                 q.rect = Some(bone_ui::layout::Rect::new(
                     ((x - screen.min.x) / col).round() as u16,
                     ((y - screen.min.y) / row).round() as u16,
@@ -228,7 +193,6 @@ impl Gui {
         Ok(out)
     }
 
-    /// Let go of the content functions of windows and panels that closed.
     pub(in crate::nodeview) fn forget_window_nodes(&mut self, lua: &Lua) -> mlua::Result<()> {
         let (popups, panels) = (&self.lua.popups, &self.lua.panels);
         let gone: Vec<String> = (self.view.bound.window_nodes.keys())
@@ -247,7 +211,6 @@ impl Gui {
         Ok(())
     }
 
-    /// A function stored with `store_callback`.
     pub(in crate::nodeview) fn stored_function(&self, lua: &Lua, cb: u64) -> mlua::Result<Value> {
         lua.named_registry_value::<mlua::Table>(bone_ui::lua::CALLBACKS)?
             .get(cb)

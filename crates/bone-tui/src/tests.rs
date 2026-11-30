@@ -1,6 +1,3 @@
-//! Drive the app with keys and server events against a fake server, and check
-//! what it requests and draws.
-
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -29,7 +26,6 @@ struct Harness {
     log: Log,
     push: mpsc::Sender<Message>,
     fail: Arc<Mutex<Option<String>>>,
-    /// The config dir, when the harness made one.
     _dir: Option<tempfile::TempDir>,
 }
 
@@ -37,8 +33,6 @@ fn info(id: &str, title: Option<&str>) -> Value {
     json!({ "session_id": id, "cwd": "/work", "created_at": 0, "title": title })
 }
 
-/// A session as `session/messages` gives it; `child-*` sessions are
-/// sub-agents of s-new.
 fn loaded_info(id: &str) -> Value {
     let mut i = info(id, Some("loaded"));
     if id.starts_with("child-") {
@@ -47,10 +41,7 @@ fn loaded_info(id: &str) -> Value {
     i
 }
 
-/// Canned replies by method.
 fn reply(method: &str, params: &Value) -> Result<Value, RpcError> {
-    // The fake core has one core plugin, `corepart`; any other name is a
-    // TUI-only plugin to it.
     if let "plugin/load" | "plugin/unload" | "plugin/reload" = method {
         let name = params["name"].as_str().unwrap_or_default();
         if name != "corepart" {
@@ -64,7 +55,6 @@ fn reply(method: &str, params: &Value) -> Result<Value, RpcError> {
         );
     }
     Ok(match method {
-        // Core RPC replies used by the API-contract tests.
         "session/compact" => json!({
             "session_id": params["session_id"],
             "messages": if params["clear"] == json!(true) { 0 } else { 12 },
@@ -84,7 +74,6 @@ fn reply(method: &str, params: &Value) -> Result<Value, RpcError> {
                 ));
             }
         },
-        // Usage for the runtime session picker and statusline.
         "store/query" => {
             let rows = if params["sql"]
                 .as_str()
@@ -137,8 +126,6 @@ fn reply(method: &str, params: &Value) -> Result<Value, RpcError> {
     })
 }
 
-/// The fake core: `reply`, but its sessions are as `session/set` requests
-/// so far (`log`) changed them, and a change is sent on as `session/changed`.
 type Reply = (Result<Value, RpcError>, Option<Value>);
 fn fake(method: &str, params: &Value, log: &[(String, Value)]) -> Reply {
     if method != "session/list" && method != "session/set" {
@@ -166,7 +153,6 @@ fn fake(method: &str, params: &Value, log: &[(String, Value)]) -> Reply {
 }
 
 impl Harness {
-    /// The standard runtime UI, with an isolated user config.
     async fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let mut h = Self::build(Some(dir.path().to_owned())).await;
@@ -176,8 +162,6 @@ impl Harness {
         h
     }
 
-    /// No config and the standard UI taken off again: the blank slate the
-    /// Rust fallbacks draw (the defaults' keys and actions, a blank divider).
     async fn blank() -> Self {
         let mut h = Self::build(None).await;
         h.app
@@ -198,8 +182,6 @@ impl Harness {
         h
     }
 
-    /// With a config dir containing `tui.lua`,
-    /// loaded like at startup.
     async fn with_config(tui_lua: &str) -> (Self, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("tui.lua"), tui_lua).unwrap();
@@ -254,7 +236,6 @@ impl Harness {
         h
     }
 
-    /// Process replies and server events until nothing arrives for a bit.
     async fn settle(&mut self) {
         loop {
             tokio::select! {
@@ -265,7 +246,6 @@ impl Harness {
         }
     }
 
-    /// Type text; `{name}` presses a key, e.g. `"hi{alt+enter}there{enter}"`.
     async fn input(&mut self, s: &str) {
         let mut rest = s;
         while let Some(c) = rest.chars().next() {
@@ -291,8 +271,6 @@ impl Harness {
         self.settle().await;
     }
 
-    /// Unfold the sidebar's archive: its fold is saved as a setting, which
-    /// the core then announces.
     async fn unfold_archive(&mut self) {
         self.lua("require('bone.chats').toggle_folded(4)").await;
         let set = self.requests("settings/set").pop().unwrap();
@@ -443,7 +421,6 @@ async fn first_message_creates_a_session_and_streams_the_reply() {
     );
     assert!(!screen.contains("working"), "{screen}");
 
-    // Events for other sessions are ignored.
     h.emit::<TurnStarted>(started("other", "x")).await;
     assert!(!h.screen(80, 24).contains("› x"));
 }
@@ -500,8 +477,6 @@ async fn approval_popup_answers_questions() {
     let screen = h.screen(80, 24);
     assert!(screen.contains("Allow shell?"), "{screen}");
 
-    // Keys right after the popup appears are swallowed, and `y` never
-    // reaches the prompt.
     h.input("y").await;
     assert!(h.requests("ask/respond").is_empty());
     tokio::time::sleep(Duration::from_millis(350)).await;
@@ -513,7 +488,6 @@ async fn approval_popup_answers_questions() {
     assert_eq!(h.app.context(), Context::Main);
     assert_eq!(h.prompt(), "typing");
 
-    // Another client answering (or a cancel) closes the popup.
     h.emit::<AskRequested>(approval(
         8,
         "write_file",
@@ -528,7 +502,6 @@ async fn approval_popup_answers_questions() {
     .await;
     assert_eq!(h.app.context(), Context::Main);
 
-    // The handler ignores unrelated questions.
     h.emit::<AskRequested>(AskRequestedParams {
         ask_id: 9,
         session_id: None,
@@ -555,15 +528,12 @@ async fn lua_popups_take_the_keyboard() {
             && screen.contains("│ red      │"),
         "{screen}"
     );
-    // Unmapped keys do nothing; mapped ones run.
     h.input("x").await;
     assert_eq!(h.prompt(), "");
     h.input("r").await;
     assert_eq!(h.app.context(), Context::Main);
     assert_eq!(h.lua("=picked").await, "\"red\"");
 
-    // Lua draws every cell: no border unless it makes one, placed where it
-    // asks. on_key sees the keys `keys` doesn't name.
     h.lua("pid = bone.ui.popup({ lines = { 'TL' }, row = 0, col = 0, on_key = function(k) last = k; return true end })")
         .await;
     let screen = h.screen(60, 16);
@@ -577,7 +547,6 @@ async fn lua_popups_take_the_keyboard() {
     let screen = h.screen(60, 16);
     assert!(screen.lines().last().unwrap().ends_with("BR"), "{screen}");
     h.lua("bone.ui.close(pid)").await;
-    // ctrl+c in a popup still cancels a running turn.
     h.input("go{enter}").await;
     h.emit::<TurnStarted>(started("s-new", "go")).await;
     h.lua("bone.ui.popup({ lines = { 'busy' }, keys = {} })")
@@ -618,14 +587,12 @@ async fn slash_commands_suggest_complete_and_run() {
         screen.contains("/new") && screen.contains("start a new session"),
         "{screen}"
     );
-    // Tab completes the selected suggestion; enter runs it.
     h.input("{tab}").await;
     assert_eq!(h.prompt(), "/new ");
     h.input("{enter}").await;
     assert_eq!(h.message(), "");
     assert_eq!(h.prompt(), "");
 
-    // Enter on a partial name runs the selected suggestion.
     h.input("/hel{enter}").await;
     assert_eq!(h.app.context(), Context::Popup);
     h.input("sessions").await;
@@ -636,13 +603,11 @@ async fn slash_commands_suggest_complete_and_run() {
     );
     h.input("{esc}").await;
 
-    // Unknown commands stay in the prompt with an error.
     h.input("/bogus{enter}").await;
     assert!(h.message().contains("Unknown command /bogus"));
     assert_eq!(h.prompt(), "/bogus");
     h.input("{ctrl+u}").await;
 
-    // Esc hides suggestions; `//` and paths are messages.
     h.input("/s{esc}").await;
     assert!(!h.screen(80, 24).contains("/sessions"));
     h.input("{ctrl+u}//not a command{enter}").await;
@@ -665,7 +630,6 @@ async fn slash_menu_lists_arguments_without_a_slash() {
         "bone.cmd.create('zzarg', function() end, { complete = function() return { 'alpha', 'beta' } end })",
     )
     .await;
-    // A command's name keeps its slash; what completes its argument has none.
     h.input("/zzar").await;
     assert!(h.screen(80, 24).contains("/zzarg"));
     h.input("g a").await;
@@ -689,7 +653,6 @@ async fn incognito_chat_creates_an_incognito_session() {
         h.requests("session/create"),
         vec![json!({ "cwd": "/work", "incognito": true })]
     );
-    // /new opens a plain chat.
     h.input("/new{enter}").await;
     assert_eq!(h.app.chats.len(), 2);
     assert!(!h.screen(80, 24).contains("◐ incognito"));
@@ -698,8 +661,6 @@ async fn incognito_chat_creates_an_incognito_session() {
 #[tokio::test]
 async fn slash_menu_scrolls_when_it_overflows() {
     let mut h = Harness::new().await;
-    // 32 extra commands overflow the window (the builtin names/aliases
-    // alone do not).
     h.lua(
         "for i = 1, 32 do bone.cmd.create('zz' .. i, function() end, { desc = 'generated ' .. i }) end",
     )
@@ -710,16 +671,13 @@ async fn slash_menu_scrolls_when_it_overflows() {
         screen.contains("/?") && !screen.contains(" of 55"),
         "{screen}"
     );
-    // The wheel and pages scroll the menu.
     h.input("{wheeldown}").await;
     h.input("{wheeldown}").await;
     for _ in 0..2 {
         h.input("{pagedown}").await;
     }
     let screen = h.screen(80, 24);
-    // Two pages down (plus the wheel) has scrolled to the queue command.
     assert!(screen.contains("/queue"), "{screen}");
-    // The selection, scrolled to with the menu, completes into the prompt.
     h.input("{tab}").await;
     let picked = h.prompt();
     assert!(
@@ -743,7 +701,6 @@ async fn session_sidebar_groups_live_and_recent_chats() {
         screen.contains("Running 1") && screen.contains("Archived 1"),
         "{screen}"
     );
-    // Archived is folded by default: only the running chat's rows show.
     assert!(screen.contains("first"), "{screen}");
     assert!(
         screen.contains("first") && screen.contains("0:00"),
@@ -757,8 +714,6 @@ async fn session_sidebar_groups_live_and_recent_chats() {
         !screen.contains("Running") && screen.contains("Active 1"),
         "{screen}"
     );
-    // How long a finished chat waits for review applies at once (s-two
-    // last did something in 2023).
     h.lua("bone.ui.sessions_archive_after = 1e10").await;
     let screen = h.screen(80, 24);
     assert!(
@@ -779,7 +734,6 @@ async fn session_sidebar_groups_live_and_recent_chats() {
         screen.contains("first") && screen.contains("second"),
         "{screen}"
     );
-    // Header lines don't open a transcript; selection stays on its session.
     h.app.mouse("down", "left", (5, 5));
     h.settle().await;
     assert!(h.requests("session/messages").is_empty());
@@ -799,7 +753,6 @@ async fn session_sidebar_groups_live_and_recent_chats() {
 async fn session_sidebar_pins_with_ctrl_t_in_the_core() {
     let mut h = Harness::new().await;
     h.input("{ctrl+o}").await;
-    // The first row is selected: "first", which runs.
     h.input("{ctrl+t}").await;
     let screen = h.screen(80, 24);
     assert!(
@@ -808,7 +761,6 @@ async fn session_sidebar_pins_with_ctrl_t_in_the_core() {
     );
     let pin = json!({ "session_id": "s-one", "pinned": true });
     assert_eq!(h.requests("session/set"), [pin]);
-    // Pinned in the desktop: the core says so.
     h.lua("bone.request('session/set', { session_id = 's-two', pinned = true })")
         .await;
     assert!(h.screen(80, 24).contains("Pinned 2"));
@@ -838,7 +790,6 @@ async fn session_picker_filters_and_opens() {
     h.input("{ctrl+o}").await;
     h.unfold_archive().await;
     h.settle().await;
-    // Conversations use a docked Lua panel, not a floating picker.
     assert_eq!(
         h.app.context(),
         Context::Panel,
@@ -853,7 +804,6 @@ async fn session_picker_filters_and_opens() {
             && screen.contains("Nov 14 2023"),
         "{screen}"
     );
-    // Typing filters.
     h.input("firs").await;
     let screen = h.screen(80, 24);
     assert!(
@@ -872,7 +822,6 @@ async fn session_picker_filters_and_opens() {
         "{screen}"
     );
 
-    // Prompts go to the opened session; /new starts another.
     h.input("next{enter}").await;
     assert_eq!(h.requests("turn/start")[0]["session_id"], "s-one");
     h.emit::<TurnStarted>(started("s-one", "next")).await;
@@ -885,8 +834,6 @@ async fn session_picker_filters_and_opens() {
     h.input("{ctrl+o}{tab}{tab}{esc}").await;
     assert!(h.screen(80, 24).contains("⌕ firs"));
 
-    // A click on a session's row opens it too. The panel is still open
-    // with the "firs" filter, so close it and open a fresh one.
     h.input("{ctrl+o}{ctrl+o}{ctrl+o}").await;
     h.settle().await;
     let screen = h.screen(80, 24);
@@ -968,12 +915,10 @@ async fn tui_lua_keys_commands_options_and_events() {
         "false"
     );
 
-    // A Lua keymap calling a user command (nested Lua calls).
     h.input("{ctrl+g}").await;
     assert_eq!(h.message(), "hi world");
     h.input("/hel").await;
     assert!(h.screen(80, 24).contains("greet"));
-    // Suggestions sort by name: /hello, then /help.
     h.input("{down}{enter}").await;
     assert_eq!(h.app.context(), Context::Popup);
     h.input("greet").await;
@@ -984,12 +929,10 @@ async fn tui_lua_keys_commands_options_and_events() {
     );
     h.input("{esc}").await;
 
-    // Deleted default (ctrl+n is just ignored) and a new one.
     h.input("{ctrl+n}{f2}").await;
     assert_eq!(h.requests("session/list").len(), 1);
     h.input("{esc}").await;
 
-    // submit hook: rewrite, then cancel.
     h.input("hello{enter}").await;
     assert_eq!(h.requests("turn/start")[0]["text"], "HELLO");
     h.emit::<TurnStarted>(started("s-new", "HELLO")).await;
@@ -1153,7 +1096,6 @@ async fn lua_phase2_commands_options_and_local_events() {
 async fn lua_api_and_errors() {
     let mut h = Harness::new().await;
 
-    // Errors show one line; bone.api.log has the full traceback.
     h.lua("error('boom')").await;
     assert!(
         h.message().starts_with("lua: ") && h.message().contains("boom"),
@@ -1168,7 +1110,6 @@ async fn lua_api_and_errors() {
         h.message()
     );
 
-    // Requests from Lua with a callback.
     let r = h.lua("bone.request('session/list', {}, function(r) bone.notify(#r .. ' ' .. r[1].session_id) end)").await;
     assert_eq!(r, "2 s-two");
     *h.fail.lock().unwrap() = Some("nope".into());
@@ -1179,18 +1120,15 @@ async fn lua_api_and_errors() {
         .await;
     assert!(r.starts_with("nil "), "{r}");
 
-    // Prompt and keys from Lua.
     h.lua("bone.api.prompt_set('from lua'); bone.press('ctrl+e'); bone.press('!')")
         .await;
     assert_eq!(h.prompt(), "from lua!");
 
-    // The default commands are Lua too, so they can be replaced.
     h.lua("bone.cmd.create('new', function() bone.notify('my new') end); bone.prompt.set('')")
         .await;
     h.input("/new{enter}").await;
     assert_eq!(h.message(), "my new");
 
-    // Bad arguments are Lua errors, not crashes.
     for (code, want) in [
         ("bone.keymap.set('hyper+x', 'submit')", "unknown modifier"),
         (
@@ -1217,7 +1155,6 @@ async fn a_library_can_replace_the_defaults() {
     )
     .unwrap();
     let mut h = Harness::build(Some(dir.path().to_owned())).await;
-    // Only enter is mapped: ctrl+r does nothing.
     h.input("{ctrl+r}").await;
     assert_eq!(h.app.context(), Context::Main);
     h.input("x{enter}").await;
@@ -1244,7 +1181,6 @@ async fn lua_statusline_divider_and_broken_ui() {
     assert!(h.screen(40, 10).contains("panel"));
     h.input("{esc}").await;
 
-    // A failing statusline is reported once and leaves its row blank.
     h.lua("bone.ui.statusline = function() error('bad bar') end")
         .await;
     let screen = h.screen(40, 10);
@@ -1278,7 +1214,6 @@ async fn default_ui_fits_narrow_screens() {
         }),
     })
     .await;
-    // The statusline asks the index for the usage when it first draws.
     h.screen(100, 12);
     h.settle().await;
     let wide = h.screen(100, 12);
@@ -1332,7 +1267,6 @@ async fn lua_tool_views_highlights_and_colorschemes() {
         .await;
     assert_eq!(h.lua("=bone.hl.get('Mine').underline").await, "true");
     assert_eq!(h.lua("=bone.hl.get('Mine').strikethrough").await, "true");
-    // Groups set outside a colorscheme survive loading one.
     h.lua("bone.colorscheme('ansi')").await;
     assert_eq!(h.lua("=bone.hl.get('ToolPath').fg").await, "\"#010203\"");
     assert_eq!(h.lua("=bone.hl.get('Mine').strikethrough").await, "true");
@@ -1342,7 +1276,6 @@ async fn lua_tool_views_highlights_and_colorschemes() {
 
 #[tokio::test]
 async fn colorschemes_replace_only_their_own_groups() {
-    // A plugin's group, set before the user's config loads a colorscheme.
     let dir = tempfile::tempdir().unwrap();
     let plugin = dir.path().join("plugins/todo");
     let colors = dir.path().join("colors");
@@ -1354,7 +1287,6 @@ async fn colorschemes_replace_only_their_own_groups() {
     )
     .unwrap();
     std::fs::write(dir.path().join("tui.lua"), "bone.colorscheme('black')").unwrap();
-    // One builds on black; one fails halfway.
     std::fs::write(
         colors.join("mine.lua"),
         "bone.colorscheme('black')\nbone.hl.set('Dim', { fg = '#0a0b0c' })",
@@ -1375,13 +1307,11 @@ async fn colorschemes_replace_only_their_own_groups() {
         h.lua(&format!("{done}.fg")).await,
         h.lua("=bone.hl.get('Dim').fg").await
     );
-    // The link follows the colorscheme.
     h.lua("bone.colorscheme('mine')").await;
     assert_eq!(h.app.colors_name.as_deref(), Some("mine"));
     assert_eq!(h.lua(&format!("{done}.fg")).await, "\"#0a0b0c\"");
     assert!(h.app.theme.has("PopupBorder"));
 
-    // A failed load still sends later writes to the overrides.
     h.lua("bone.colorscheme('broken')").await;
     assert!(h.message().contains("boom"));
     h.lua("bone.hl.set('After', { fg = 'blue' })").await;
@@ -1414,7 +1344,6 @@ async fn plugins_load_with_modules_and_colors() {
     .unwrap();
     std::fs::create_dir_all(plugins.join("_off")).unwrap();
     std::fs::write(plugins.join("_off/tui.lua"), "error('should not load')").unwrap();
-    // The user's config runs after plugins and can use what they set up.
     std::fs::write(
         dir.path().join("tui.lua"),
         "bone.cmd.create('demo2', function() bone.cmd('demo') end)",
@@ -1442,7 +1371,6 @@ async fn resume_newest_session() {
     );
 }
 
-/// Render one tool call through the default Lua views.
 async fn tool_rows(
     name: &str,
     args: Value,
@@ -1595,7 +1523,6 @@ async fn streaming_cursor_does_not_mutate_cached_markdown_rows() {
     let mut h = Harness::new().await;
     h.input("hello{enter}").await;
     h.emit::<TurnStarted>(started("s-new", "hello")).await;
-    // An empty code block puts the cursor on a cached separator row.
     for text in ["Intro\n\n```\n```", "\nNext"] {
         h.emit::<MessageDelta>(MessageDeltaParams {
             session_id: "s-new".into(),
@@ -1668,7 +1595,6 @@ async fn views_are_lua_and_can_be_replaced() {
         .expect(&screen);
     assert!(rows[above + 1].starts_with("›"), "{screen}");
 
-    // Once the answer lands, the region disappears and the text shows.
     h.emit::<MessageCompleted>(MessageCompletedParams {
         session_id: "s-new".into(),
         turn_id: 1,
@@ -1687,7 +1613,6 @@ async fn views_are_lua_and_can_be_replaced() {
         "{screen}"
     );
 
-    // A broken view falls back to plain text, reported once.
     h.lua("bone.ui.views.notice = function() error('bad view') end")
         .await;
     h.emit::<TurnFinished>(finished("s-new", TurnOutcome::Cancelled))
@@ -1745,12 +1670,10 @@ async fn without_lua_views_rust_draws_plain_text() {
     })
     .await;
     let screen = h.screen(40, 12);
-    // One blank line between items, edges trimmed, reasoning hidden.
     assert!(
         screen.starts_with("> hello **world**\n\n# Title\n- item\n\n"),
         "{screen}"
     );
-    // A Lua view brings reasoning back.
     h.lua("bone.ui.views.reasoning = function(item) return { '~ ' .. item.text } end")
         .await;
     assert!(
@@ -1766,10 +1689,8 @@ async fn blank_slate_draws_only_text() {
     let mut h = Harness::blank().await;
     assert!(h.screen(30, 6).trim().is_empty());
     h.input("hi{alt+enter}you").await;
-    // The prompt sits at the bottom with no prefix, divider or statusline.
     assert_eq!(h.screen(30, 6), "\n\n\n\nhi\nyou");
 
-    // A prefix and placeholder come from Lua.
     h.lua("bone.ui.prompt = { prefix = '> ', placeholder = { { 'say', 'Dim' } } }")
         .await;
     assert!(h.screen(30, 6).ends_with("> hi\n  you"));
@@ -1777,12 +1698,10 @@ async fn blank_slate_draws_only_text() {
     assert!(h.screen(30, 6).ends_with("> say"), "{}", h.screen(30, 6));
 }
 
-/// The last `n` rows of a `w`×`h` screen, and the cursor.
 fn bottom(h: &mut Harness, w: u16, rows: u16, n: usize) -> (Vec<String>, Option<(u16, u16)>) {
     let mut term = Terminal::new(TestBackend::new(w, rows)).unwrap();
     term.draw(|f| render::draw(f, &mut h.app)).unwrap();
     let buf = term.backend().buffer();
-    // The caret is drawn: the one reversed cell.
     let cursor = (0..rows)
         .flat_map(|y| (0..w).map(move |x| (x, y)))
         .find(|&(x, y)| {
@@ -1829,8 +1748,6 @@ async fn lua_draws_the_prompt_box_and_rust_keeps_the_text() {
     );
     assert_eq!(cursor, Some((4, 8)));
 
-    // Text wraps inside the box, after the prefix and the continuation,
-    // and the cursor lands where the text is.
     h.input("hello world foo").await;
     let (rows, cursor) = bottom(&mut h, 20, 10, 4);
     assert_eq!(
@@ -1849,12 +1766,10 @@ async fn lua_draws_the_prompt_box_and_rust_keeps_the_text() {
         let buf = term.backend().buffer();
         let bg = h.app.theme.hl("InputBackground").bg;
         assert!(bg.is_some());
-        // The background fills the box, padding and text alike.
         assert_eq!(buf[(1, 7)].style().bg, bg);
         assert_eq!(buf[(6, 7)].style().bg, bg);
     }
 
-    // Selection is still drawn by Rust, inside the box.
     h.lua("bone.prompt.select(6, 11)").await;
     {
         let sel = h.app.theme.hl("Selection");
@@ -1865,17 +1780,14 @@ async fn lua_draws_the_prompt_box_and_rust_keeps_the_text() {
             buf[(x, 7)].style().add_modifier.contains(sel.add_modifier)
                 && buf[(x, 7)].style().bg == sel.bg
         };
-        // "world" is columns 10..15 (border, pad, prefix, then "hello ").
         assert!(!selected(9) && selected(10) && selected(14) && !selected(15));
     }
 
-    // The edges follow the session: running shows in the bottom border.
     h.input("{ctrl+u}go{enter}").await;
     h.emit::<TurnStarted>(started("s-new", "go")).await;
     let (rows, _) = bottom(&mut h, 20, 10, 1);
     assert_eq!(rows, ["╰──── thinking 1/1 ╯"]);
 
-    // Rules above and below only, like the old bone.
     h.lua(r#"bone.ui.prompt = { border = { style = "single", sides = "tb" }, prefix = "> " }"#)
         .await;
     h.input("{ctrl+u}hi").await;
@@ -1883,7 +1795,6 @@ async fn lua_draws_the_prompt_box_and_rust_keeps_the_text() {
     assert_eq!(rows, ["────────────", "> hi        ", "────────────"]);
     assert_eq!(cursor, Some((4, 4)));
 
-    // No border: a top line still gets its row, and a bad style is an error.
     h.lua(r#"bone.ui.prompt = { top = function(ctx) return ctx.lines .. " line" end }"#)
         .await;
     let (rows, _) = bottom(&mut h, 12, 6, 2);
@@ -1937,7 +1848,6 @@ async fn drag_selects_and_copies_text() {
         h.screen(30, 6)
             .starts_with("> go\n\nfirst line\nsecond line")
     );
-    // Drag from "line" on row 2 to "second" on row 3, then release.
     h.app.mouse_down((6, 2));
     h.app.mouse_drag((3, 3));
     h.screen(30, 6);
@@ -1945,13 +1855,11 @@ async fn drag_selects_and_copies_text() {
     h.app.mouse_up((5, 3));
     h.screen(30, 6);
     assert_eq!(h.app.clipboard.take().as_deref(), Some("line\nsecond"));
-    // Copied once; a key press clears the highlight.
     h.screen(30, 6);
     assert_eq!(h.app.clipboard, None);
     assert!(h.app.selection.is_some());
     h.input("x").await;
     assert!(h.app.selection.is_none());
-    // A plain click selects nothing.
     h.app.mouse_down((1, 1));
     h.app.mouse_up((1, 1));
     h.screen(30, 6);
@@ -1968,7 +1876,6 @@ async fn system_http_and_defer_run_in_the_background() {
          bone.defer(50, function() order[#order + 1] = 'timer' end) \
          bone.http({ url = 'http://127.0.0.1:1/' }, function(r, err) failed = err ~= nil end)",
     );
-    // Nothing waited; results arrive as they finish.
     h.app.exec_lua("=#order");
     assert_eq!(h.message(), "0");
     for _ in 0..50 {
@@ -1987,7 +1894,6 @@ async fn system_http_and_defer_run_in_the_background() {
 #[tokio::test]
 async fn windows_without_focus_anchors_z_and_updates() {
     let mut h = Harness::blank().await;
-    // A display-only window above the prompt: typing still reaches the prompt.
     h.lua("info = bone.ui.win({ anchor = 'prompt', lines = { 'INFO' } })")
         .await;
     assert_eq!(h.app.context(), Context::Main);
@@ -1995,7 +1901,6 @@ async fn windows_without_focus_anchors_z_and_updates() {
     assert_eq!(h.prompt(), "hi");
     assert_eq!(h.screen(20, 5), "\n\n\nINFO\nhi");
 
-    // Updating changes it in place; another window with a higher z covers it.
     h.lua("bone.ui.update(info, { lines = { 'INFO 2' }, col = -1 })")
         .await;
     assert_eq!(h.screen(20, 5), "\n\n\n              INFO 2\nhi");
@@ -2009,7 +1914,6 @@ async fn windows_without_focus_anchors_z_and_updates() {
     assert_eq!(h.lua("=bone.ui.is_open(top)").await, "false");
     assert_eq!(h.lua("=bone.ui.update(top, {})").await, "false");
 
-    // A window anchored in the chat area, at its top left.
     h.lua("bone.ui.win({ anchor = 'chat', row = 0, col = 0, lines = { 'C' } })")
         .await;
     assert!(h.screen(20, 5).starts_with("C\n"));
@@ -2058,7 +1962,6 @@ async fn layout_orders_rows_and_takes_any_region() {
     .await;
     h.input("typed").await;
     assert_eq!(h.screen(20, 7), "STATUS\nBAR\ntyped\n\n\n\n");
-    // Without "prompt" in the layout there is no prompt row.
     h.lua("bone.ui.layout = { 'chat', 'statusline' }").await;
     assert_eq!(h.screen(20, 3), "\n\nSTATUS");
 }
@@ -2077,11 +1980,9 @@ async fn select_and_suggestions_are_lua() {
         screen.contains("│ Fruit  ▏") && screen.contains("│ banana"),
         "{screen}"
     );
-    // Filter, move with the wheel, pick.
     h.input("an{wheeldown}{enter}").await;
     assert_eq!(h.lua("=chosen").await, "\"banana:2\"");
     assert_eq!(h.app.context(), Context::Main);
-    // Esc cancels with nil; items can arrive later.
     h.lua("pick = bone.ui.select({}, { loading = true, on_choice = function(x) chosen = tostring(x) end })")
         .await;
     assert!(h.screen(40, 12).contains("loading…"));
@@ -2090,7 +1991,6 @@ async fn select_and_suggestions_are_lua() {
     h.input("{esc}").await;
     assert_eq!(h.lua("=chosen").await, "\"nil\"");
 
-    // The slash-command list is drawn by bone.ui.suggestions.
     h.lua("bone.ui.suggestions = function(ctx) return { '#' .. #ctx.items .. ' ' .. ctx.items[ctx.selected].name } end")
         .await;
     h.input("/ne").await;
@@ -2114,7 +2014,6 @@ async fn help_browser_searches_commands_keys_and_docs() {
         screen.contains("bone / help") && screen.contains("Commands") && screen.contains("Docs"),
         "{screen}"
     );
-    // Alias and description search, including user/plugin commands.
     h.input("demonstrate plugin").await;
     let screen = h.screen(100, 24);
     assert!(
@@ -2126,7 +2025,6 @@ async fn help_browser_searches_commands_keys_and_docs() {
     assert_eq!(h.app.context(), Context::Main);
     assert_eq!(h.prompt(), "/demo ");
     assert_eq!(h.lua("=demo_ran == nil").await, "true");
-    // F1 can open help without disturbing a draft; closing restores it.
     h.input("{ctrl+u}a draft{f1}").await;
     assert_eq!(h.app.context(), Context::Popup);
     h.input("{tab}reasoning").await;
@@ -2152,7 +2050,6 @@ async fn help_browser_searches_commands_keys_and_docs() {
 #[tokio::test]
 async fn help_includes_customization_guides_and_current_shortcuts() {
     let mut h = Harness::blank().await;
-    // Every customization guide exposed through bone.docs is also searchable.
     assert_eq!(
         h.lua(
             r#"=(function()
@@ -2238,7 +2135,6 @@ async fn help_topics_and_health_in_a_pager() {
         screen.contains("lua.md: Hooks") && screen.contains("### Hooks"),
         "{screen}"
     );
-    // It scrolls, and esc closes it.
     assert!(screen.contains("1-"), "{screen}");
     h.input("{pagedown}").await;
     assert!(!h.screen(80, 24).contains("### Hooks"));
@@ -2247,7 +2143,6 @@ async fn help_topics_and_health_in_a_pager() {
     h.input("/help no-such-thing-anywhere{enter}").await;
     assert!(h.message().contains("no help for"), "{}", h.message());
 
-    // /health: the TUI's checks, Lua checks, then the core's answer.
     h.lua("bone.health('mine', function() return 'warn', 'look here' end)")
         .await;
     h.input("/health{enter}").await;
@@ -2281,7 +2176,6 @@ async fn a_blank_row_separates_the_chat_from_the_prompt() {
         "{}",
         h.screen(30, 6)
     );
-    // It is just Lua: remove it and the text sits on the prompt.
     h.lua("bone.ui.divider = nil").await;
     assert!(h.screen(30, 6).ends_with("line 20\ntyping"));
 }
@@ -2301,8 +2195,6 @@ async fn panels_dock_beside_and_above_the_chat() {
     assert_eq!(h.message(), "");
     assert_eq!(h.lua("=bone.has_capability('tui.panels')").await, "true");
     h.app.message = None;
-    // 60 columns: the right panel takes 12 and a separator; the top panel
-    // fits its one row over the chat column.
     let screen = h.screen(60, 10);
     let rows: Vec<&str> = screen.lines().collect();
     assert_eq!(rows[0], format!("{:<47}│Notes", "top 47"), "{screen}");
@@ -2311,7 +2203,6 @@ async fn panels_dock_beside_and_above_the_chat() {
     assert_eq!(h.lua("=p:info().width").await, "12");
     assert_eq!(h.lua("=p:info().rows").await, "20");
 
-    // Hidden panels give their room back and keep their state.
     h.lua("p:scroll(5); p:hide()").await;
     let screen = h.screen(60, 10);
     assert!(
@@ -2322,7 +2213,6 @@ async fn panels_dock_beside_and_above_the_chat() {
     h.lua("p:toggle()").await;
     assert!(h.screen(60, 10).lines().nth(1).unwrap().ends_with("│row 6"));
 
-    // Too narrow: the chat keeps 20 columns and a panel below `min` is not drawn.
     h.lua("p:update({ min = 10 })").await;
     assert!(!h.screen(30, 10).contains("Notes"));
     assert_eq!(h.lua("=p:info().visible").await, "false");
@@ -2368,14 +2258,12 @@ async fn panels_take_the_keyboard_and_scroll() {
     h.lua("p:focus()").await;
     assert_eq!(h.app.context().name(), "panel");
     assert_eq!(h.lua("=bone.ui.panel.focused()").await, "\"notes\"");
-    // Its own keys, then on_key; unmapped text is not typed anywhere.
     h.input("xyz").await;
     assert_eq!(
         h.lua("=table.concat(hits, ',')").await,
         "\"x:notes,y:notes\""
     );
     assert_eq!(h.prompt(), "");
-    // The panel keymaps scroll the panel, not the chat. 8 rows show.
     h.input("{pagedown}").await;
     assert_eq!(h.lua("=p:info().top").await, "7");
     h.input("{end}").await;
@@ -2388,12 +2276,10 @@ async fn panels_take_the_keyboard_and_scroll() {
     );
     h.input("{home}{down}").await;
     assert_eq!(h.lua("=p:info().top").await, "1");
-    // The wheel over a panel scrolls it, wherever the keyboard is.
     assert!(h.app.panel_wheel((55, 2), false));
     assert_eq!(h.lua("=p:info().top").await, "4");
     assert!(!h.app.panel_wheel((30, 2), false));
 
-    // tab cycles the panels in placement order, then the prompt.
     h.input("{tab}").await;
     assert_eq!(h.lua("=bone.ui.panel.focused()").await, "nil");
     h.input("a").await;
@@ -2403,7 +2289,6 @@ async fn panels_take_the_keyboard_and_scroll() {
     h.input("{esc}").await;
     assert_eq!(h.app.context().name(), "main");
 
-    // A panel can bring its own context; a click focuses it.
     h.lua(
         r#"
         bone.keymap.context("review", { fallback = "panel" })
@@ -2420,7 +2305,6 @@ async fn panels_take_the_keyboard_and_scroll() {
     assert_eq!(h.prompt(), "a");
     assert_eq!(h.lua("=p:info().top").await, "5");
 
-    // Hiding or closing a focused panel gives the keyboard back.
     h.lua("p:hide()").await;
     assert_eq!(h.app.context().name(), "main");
     h.lua("p:show(); p:focus(); p:close()").await;
@@ -2433,7 +2317,6 @@ async fn panels_take_the_keyboard_and_scroll() {
           focus:other:panel,focus:nil:main,focus:notes:review,focus:nil:main,\
           focus:notes:review,focus:nil:main,close:notes\""
     );
-    // Unknown ids are not errors for update/close.
     assert_eq!(h.lua("=p:close()").await, "false");
     assert_eq!(h.lua("=p:update({})").await, "false");
 }
@@ -2472,7 +2355,6 @@ async fn panel_errors_and_following_content() {
     assert!(h.message().contains("not focusable"), "{}", h.message());
     assert_eq!(h.lua("=#bone.ui.panel.list()").await, "1");
 
-    // A render error is reported once; the panel stays, empty, until fixed.
     h.lua("b = bone.ui.panel.open({ id = 'b', dock = 'bottom', size = 2, render = function() error('boom') end })")
         .await;
     h.screen(40, 10);
@@ -2484,7 +2366,6 @@ async fn panel_errors_and_following_content() {
     h.lua("b:set_lines({ 'fixed' })").await;
     assert!(h.screen(40, 10).contains("fixed"));
 
-    // follow keeps the end in view until scrolled away from it.
     h.lua(
         r#"
         bone.ui.panel.close('a')
@@ -2517,7 +2398,6 @@ async fn lua_edits_the_prompt_by_position_range_and_selection() {
     assert_eq!(h.prompt(), "hello, world");
     assert_eq!(h.lua("=bone.prompt.cursor().col").await, "6");
 
-    // A selection is drawn, reported, and replaced by typing.
     h.lua("bone.prompt.select(7, 12)").await;
     assert_eq!(h.lua("=bone.prompt.selection().text").await, "\"world\"");
     assert_eq!(h.lua("=events[#events].selection.start.col").await, "7");
@@ -2552,7 +2432,6 @@ async fn lua_edits_the_prompt_by_position_range_and_selection() {
     assert_eq!(h.lua("=bone.prompt.position(4).col").await, "1");
     assert_eq!(h.lua("=#bone.prompt.lines()").await, "2");
 
-    // Deleting removes the selection; moving drops it.
     h.lua("bone.prompt.select({ row = 1, col = 3 }, { row = 1, col = 10 })")
         .await;
     h.input("{backspace}").await;
@@ -2564,7 +2443,6 @@ async fn lua_edits_the_prompt_by_position_range_and_selection() {
 
     h.lua("bone.prompt.set_cursor('x')").await;
     assert!(h.message().contains("prompt position"), "{}", h.message());
-    // The compatibility calls still work.
     h.lua("bone.api.prompt_set('again')").await;
     assert_eq!(h.lua("=bone.prompt.get()").await, "\"again\"");
 }
@@ -2670,11 +2548,9 @@ async fn lua_reads_turns_items_and_sessions() {
     ] {
         assert_eq!(h.lua(code).await, want, "{code}");
     }
-    // Copies: changing them changes nothing.
     h.lua("bone.chat.items()[1].text = 'changed'").await;
     assert_eq!(h.lua("=bone.chat.item(1).text").await, "\"go\"");
 
-    // The stored transcript comes from the core.
     h.lua("bone.chat.messages(function(m) got = #m end)").await;
     assert_eq!(h.lua("=got").await, "2");
     assert_eq!(
@@ -2684,7 +2560,6 @@ async fn lua_reads_turns_items_and_sessions() {
 }
 
 impl Harness {
-    /// Keep handling events until the Lua expression `cond` is true.
     async fn until(&mut self, cond: &str) {
         let code = format!("={cond}");
         for _ in 0..200 {
@@ -2736,7 +2611,6 @@ async fn jobs_stream_output_and_report_how_they_end() {
         assert_eq!(h.lua(code).await, want, "{code}");
     }
 
-    // Without output callbacks the output is kept; stdin, env and cwd.
     h.lua(
         r#"
         k = bone.job.start({ "cat" }, { stdin = true, on_exit = function(r) kept = r end })
@@ -2755,7 +2629,6 @@ async fn jobs_stream_output_and_report_how_they_end() {
 #[tokio::test]
 async fn jobs_cancel_time_out_and_fail() {
     let mut h = Harness::blank().await;
-    // The sleep holds stdout open: cancelling must stop the whole group.
     h.lua(
         r#"
         c = bone.job.start("sleep 30; echo late", { on_exit = function(r) cancelled = r end })
@@ -2855,7 +2728,6 @@ async fn plugins_own_what_they_create_and_unload_cleanly() {
     assert_eq!(h.lua("=unloaded[1]").await, "\"demo\"");
     assert_eq!(h.lua("=bone.job.list()[1].running").await, "false");
     assert_eq!(h.lua("=demo_job_exit").await, "nil");
-    // Its prompt handler is gone; the user's own key is not.
     h.lua("demo_prompt = 0").await;
     h.input("x{backspace}").await;
     assert_eq!(h.lua("=demo_prompt").await, "0");
@@ -2866,7 +2738,6 @@ async fn plugins_own_what_they_create_and_unload_cleanly() {
     let saved = std::fs::read_to_string(dir.path().join("state/tui/demo.json")).unwrap();
     assert!(saved.contains("\"count\": 1"), "{saved}");
 
-    // Loading again re-reads its modules and its state.
     std::fs::write(demo.join("lua/demo/mod.lua"), "return { v = 2 }").unwrap();
     h.input("/plugins reload demo{enter}").await;
     assert!(h.message().contains("not loaded"), "{}", h.message());
@@ -2891,8 +2762,6 @@ async fn plugins_own_what_they_create_and_unload_cleanly() {
         h.message()
     );
 
-    // Both halves: the list merges the core's plugins in, and a name that
-    // only the core has goes to the core.
     h.input("/plugins list{enter}").await;
     assert!(
         h.message().contains("corepart (core loaded)") && h.message().contains("demo (tui loaded)"),
@@ -2953,7 +2822,6 @@ async fn a_project_config_runs_only_when_trusted() {
         ),
         "{trusted}"
     );
-    // Trust is remembered: the next start loads it.
     h.app.unload_plugin("project").unwrap();
     h.app.load_project();
     assert_eq!(h.lua("=project_loads").await, "2");
@@ -2995,14 +2863,12 @@ async fn a_session_changed_by_core_lua_is_reloaded() {
         screen.contains("old question") && !screen.contains("> go"),
         "{screen}"
     );
-    // Other sessions are not this TUI's business.
     h.emit::<SessionUpdated>(SessionUpdatedParams {
         session_id: "elsewhere".into(),
         reason: "append".into(),
     })
     .await;
     assert_eq!(h.requests("session/messages").len(), 1);
-    // Events were lost: every open chat loads again.
     h.emit::<SessionUpdated>(SessionUpdatedParams {
         session_id: String::new(),
         reason: "lagged".into(),
@@ -3100,8 +2966,6 @@ async fn compact_command_and_chat_note() {
         &json!({ "session_id": "s-new", "clear": true })
     );
 
-    // Every compaction, however it came about, leaves one line in the
-    // chat; the messages above it stay.
     h.emit::<SessionCompacted>(SessionCompactedParams {
         session_id: "s-new".into(),
         messages: 48,
@@ -3135,8 +2999,6 @@ async fn compact_command_and_chat_note() {
 #[tokio::test]
 async fn model_events_before_the_reply_are_kept() {
     let mut h = Harness::blank().await;
-    // The server runs requests concurrently, so a call's events can beat
-    // its reply.
     h.emit::<ModelDeltaEvent>(ModelDeltaParams {
         request_id: 41,
         kind: DeltaKind::Text,
@@ -3182,7 +3044,6 @@ async fn session_commands_rename_and_delete() {
     assert_eq!(h.requests("session/set")[0]["title"], "Typo hunt");
     assert!(h.screen(80, 24).contains("Typo hunt"));
 
-    // Any client's delete clears the chat that shows it.
     h.emit::<SessionDeleted>(SessionRef {
         session_id: "s-new".into(),
     })
@@ -3216,7 +3077,6 @@ async fn typing_during_a_turn_queues_it() {
         vec![json!({ "session_id": "s-new", "text": "also the README", "mode": "steer" })]
     );
     assert_eq!(h.prompt(), "");
-    // The core's queue shows at the end of the chat, through a Lua view.
     let mut event = changed(vec![queued(1, "also the README", QueueMode::Steer)]);
     event.error = Some("Could not save queue: disk full. Changes may be lost on restart.".into());
     h.emit::<QueueChanged>(event).await;
@@ -3230,7 +3090,6 @@ async fn typing_during_a_turn_queues_it() {
         h.lua("=bone.chat.items({ kind = 'queued' })[1].mode").await,
         "\"steer\""
     );
-    // It joins: a user message, and the queue is empty again.
     h.emit::<TurnSteered>(started("s-new", "also the README"))
         .await;
     h.emit::<QueueChanged>(changed(vec![])).await;
@@ -3240,7 +3099,6 @@ async fn typing_during_a_turn_queues_it() {
         "{screen}"
     );
 
-    // queue_mode, and the actions that pick a mode.
     h.lua("bone.o.queue_mode = 'next'").await;
     h.input("later{enter}").await;
     h.lua("bone.prompt.set('now'); bone.action('queue_steer')")
@@ -3252,7 +3110,6 @@ async fn typing_during_a_turn_queues_it() {
         .collect();
     assert_eq!(modes, [json!("steer"), json!("next"), json!("steer")]);
 
-    // Up on an empty prompt edits the last queued message in place.
     h.emit::<QueueChanged>(changed(vec![
         queued(6, "first", QueueMode::Next),
         queued(7, "edit me", QueueMode::Next),
@@ -3271,7 +3128,6 @@ async fn typing_during_a_turn_queues_it() {
         (h.prompt(), h.requests("queue/add").len()),
         (String::new(), 3)
     );
-    // The tray's Queue page: steer, move, drop.
     h.input("{down}s{shift+down}{shift+down}d").await;
     assert_eq!(
         h.requests("queue/update")[1],
@@ -3294,13 +3150,11 @@ async fn typing_during_a_turn_queues_it() {
     h.input("/queue clear{enter}").await;
     assert_eq!(h.requests("queue/clear").len(), 1);
 
-    // One the core refuses comes back at once.
     *h.fail.lock().unwrap() = Some("queue/add".into());
     h.input("refused{enter}").await;
     assert_eq!(h.prompt(), "refused");
     assert!(h.message().starts_with("not sent"), "{}", h.message());
 
-    // Delay queue replies to exercise ordering and draft recovery.
     h.emit::<TurnFinished>(finished("s-new", TurnOutcome::Completed))
         .await;
     h.lua(
@@ -3348,7 +3202,6 @@ async fn typing_during_a_turn_queues_it() {
 #[tokio::test]
 async fn the_command_menu_and_actions_are_lua() {
     let mut h = Harness::new().await;
-    // The window is drawn by bone.ui.suggestions: show only the first row.
     h.lua("bone.ui.suggestions = function(ctx) return { '/' .. ctx.items[1].name } end")
         .await;
     h.input("/").await;
@@ -3359,7 +3212,6 @@ async fn the_command_menu_and_actions_are_lua() {
     );
     h.input("{ctrl+u}").await;
     h.lua("bone.ui.suggestions = nil").await;
-    // A builtin action can be taken over; returning false lets it run.
     h.lua(
         r#"bone.ui.actions.submit = function()
              if bone.prompt.get() == "shout" then bone.notify("HEY") bone.prompt.set("") return true end
@@ -3422,7 +3274,6 @@ async fn reload_resets_views_and_keeps_the_standard_ui() {
     assert!(has(&mut h, "bone.ui.views.reasoning"));
     assert!(has(&mut h, "bone.ui.regions.chat_empty"));
 
-    // Deleting the line removes the view; the defaults' standard UI stays.
     std::fs::write(&tui, "").unwrap();
     h.app.reload_user_config();
     assert!(!has(&mut h, "bone.ui.views.custom_kind"));
@@ -3448,7 +3299,6 @@ async fn reload_reruns_the_defaults_and_keeps_option_values() {
         })
         .unwrap();
 
-    // A library's menu module: its actions must come from the new file.
     let menu = dir.path().join("libraries/x/lua/bone/menu.lua");
     std::fs::create_dir_all(menu.parent().unwrap()).unwrap();
     std::fs::write(dir.path().join("library"), "x\n").unwrap();
@@ -3466,10 +3316,8 @@ async fn reload_reruns_the_defaults_and_keeps_option_values() {
     );
 
     assert_eq!(eval(&mut h, "return bone.ui.actions.dismiss()"), "EDITED");
-    // Re-defining an option from the same file keeps what the user set.
     assert_eq!(eval(&mut h, "return tostring(bone.o.my_opt)"), "5");
     assert_eq!(eval(&mut h, "return bone.o.queue_mode"), "next");
-    // The defaults' divider is back.
     assert_eq!(eval(&mut h, "return type(bone.ui.divider)"), "function");
 }
 
@@ -3484,11 +3332,9 @@ async fn standard_ui_has_a_three_row_prompt_and_a_running_statusline() {
     );
     let lines: Vec<&str> = screen.split('\n').collect();
     let n = lines.len();
-    // The prompt's three rows, then the statusline on the last row.
     assert!(lines[n - 3].starts_with(" › Message bone"), "{screen}");
     assert_eq!((lines[n - 4], lines[n - 2]), ("", ""), "{screen}");
 
-    // The statusline shows that a turn is running.
     h.input("hello{enter}").await;
     h.emit::<TurnStarted>(started("s-new", "hello")).await;
     let screen = h.screen(w, rows);
@@ -3498,7 +3344,6 @@ async fn standard_ui_has_a_three_row_prompt_and_a_running_statusline() {
     );
 }
 
-/// Chat rows the standard UI draws for these finished tool calls.
 async fn std_tool_screen(
     calls: &[(&str, Value, &str, bool)],
     width: u16,
@@ -3508,7 +3353,6 @@ async fn std_tool_screen(
     tool_screen(&mut h, calls, width, ctrl_t).await
 }
 
-/// The chat rows under a turn of `calls` (name, arguments, output, failed).
 async fn tool_screen(
     h: &mut Harness,
     calls: &[(&str, Value, &str, bool)],
@@ -3621,8 +3465,6 @@ async fn standard_tool_views_match_the_first_bone() {
         "      │ no such dir",
         "      ╰ second",
     ];
-    // The default: one line for the whole stretch, the edit counted in it
-    // and the failure counted at its end.
     let rows = std_tool_screen(&calls, 60, 0).await;
 
     assert_eq!(
@@ -3638,11 +3480,9 @@ async fn standard_tool_views_match_the_first_bone() {
     );
     assert!(!rows.join("\n").contains("✕ Called grep"));
 
-    // ctrl+t once: a row per call.
     let rows = std_tool_screen(&calls, 60, 1).await;
     assert_eq!(rows[..collapsed.len()], collapsed, "{}", rows.join("\n"));
 
-    // ctrl+t twice: every output in full, file contents included.
     let rows = std_tool_screen(&calls, 60, 2).await;
     let text = rows.join("\n");
     for want in [
@@ -3655,8 +3495,6 @@ async fn standard_tool_views_match_the_first_bone() {
     assert!(!text.contains("⋮"), "{text}");
 }
 
-/// A tool view's `many` phrase says calls that differ as one count; one
-/// call, or the same one again, keeps its own phrase.
 #[tokio::test]
 async fn a_summary_counts_calls_whose_view_gives_a_many_phrase() {
     let config = r#"
@@ -3679,8 +3517,6 @@ async fn a_summary_counts_calls_whose_view_gives_a_many_phrase() {
             vec![skill("money", false), skill("pdf", false), note.clone(), skill("docx", false)],
             "    Loaded 3 skills, took a note",
         ),
-        // The same skill again is not another skill; a view without `many`
-        // counts its calls as before.
         (
             vec![skill("money", false), skill("pdf", false), skill("money", false), note.clone(), note.clone()],
             "    Loaded 2 skills, took a note 2 times",
@@ -3710,11 +3546,9 @@ async fn subagent_reports_have_a_task_header_and_a_markdown_preview() {
         report,
         false,
     )];
-    // Collapsed (summary): the agent is one line, its report waits.
     let text = std_tool_screen(&calls, 80, 0).await.join("\n");
     assert!(text.contains("✓ Expose active sessions · implementer"), "{text}");
     assert!(!text.contains("Implemented") && !text.contains('│'), "{text}");
-    // Rows: the line, then the report's opening paragraph.
     let text = std_tool_screen(&calls, 80, 1).await.join("\n");
     assert!(text.contains("✓ Expose active sessions · implementer"), "{text}");
     assert!(
@@ -3731,7 +3565,6 @@ async fn subagent_reports_have_a_task_header_and_a_markdown_preview() {
     assert!(text.contains("╰ Validation: all checks passed."), "{text}");
     assert!(!text.contains("ctrl+t") && !text.contains('⋮'), "{text}");
 
-    // Narrow terminals wrap both the header and the report inside its gutter.
     let rows = std_tool_screen(&calls, 32, 2).await;
     assert!(
         rows.iter()
@@ -3744,8 +3577,6 @@ async fn subagent_reports_have_a_task_header_and_a_markdown_preview() {
         "{text}"
     );
 
-    // A failure collapses to one line that says why; open, it keeps the
-    // entire explanation.
     let calls = [("subagent", json!({"name": ""}), report, true)];
     let text = std_tool_screen(&calls, 80, 0).await.join("\n");
     assert!(text.contains("✕ agent · failed: Implemented"), "{text}");
@@ -3800,8 +3631,6 @@ async fn tool_summary_follows_a_running_turn() {
     let mut h = Harness::build(None).await;
     h.lua("TEST_NOW = 1700000000000; bone.now = function() return TEST_NOW end")
         .await;
-    // Let the type-in animation settle without sleeping. Animation itself is
-    // covered by standard_ui_tests; here we check updates across tool rounds.
     let screen = |h: &mut Harness| -> String {
         h.screen(60, 20);
         h.app
@@ -3842,7 +3671,6 @@ async fn tool_summary_follows_a_running_turn() {
     assert_eq!(chat(&mut h), "  ◌ Read 1 file");
     h.emit::<ToolFinished>(finish("a", "1#AB|x")).await;
     assert_eq!(chat(&mut h), "    Read 1 file");
-    // A later round joins the same line, drawn when it was first seen.
     h.emit::<MessageCompleted>(tool_calls(
         "s-new",
         vec![call("b", "shell", json!({"command": "ls"}))],
@@ -3853,8 +3681,6 @@ async fn tool_summary_follows_a_running_turn() {
         .await;
     assert_eq!(chat(&mut h), "    Read 1 file, ran 1 shell command");
 
-    // A later round's calls run concurrently: the first may finish last,
-    // and the summary (drawn by the first) must still notice.
     h.emit::<TurnFinished>(finished("s-new", TurnOutcome::Completed))
         .await;
     h.emit::<TurnStarted>(started("s-new", "more")).await;
@@ -3915,7 +3741,6 @@ async fn views_redraw_when_chat_data_they_read_changes() {
         .await;
     assert_eq!(user_row(&mut h), "you: go [2 tools]");
 
-    // Unrelated changes do not redraw a view whose reads did not change.
     let renders = |h: &mut Harness| -> i64 {
         h.app
             .with_api(|lua| lua.load("return renders.user").eval())
@@ -3948,7 +3773,6 @@ async fn views_can_ask_to_be_drawn_again() {
     let screen = h.screen(40, 10);
     assert!(screen.contains("tick 2"), "{screen}");
 
-    // Outside a view it is an error; bone.chat.redraw works anywhere.
     let e = h
         .app
         .with_api(|lua| lua.load("bone.chat.refresh_in(10)").exec())
@@ -4005,7 +3829,6 @@ async fn lua_sees_clicks_on_chat_items_and_scrolls_the_chat() {
         serde_json::to_value(&v).unwrap()
     };
 
-    // Following the end: the tool (item 2) is on the last row.
     let screen = h.screen(30, 6);
     assert!(screen.ends_with("tool 2"), "{screen}");
     let view = eval(&mut h, "return bone.chat.view()");
@@ -4026,7 +3849,6 @@ async fn lua_sees_clicks_on_chat_items_and_scrolls_the_chat() {
         json!({"index": 1, "line": 12})
     );
 
-    // A click Lua takes does not start a text selection.
     h.app.mouse("down", "left", (0, 5));
     assert!(h.app.selection.is_none());
     assert_eq!(
@@ -4036,12 +3858,10 @@ async fn lua_sees_clicks_on_chat_items_and_scrolls_the_chat() {
         ),
         json!(["down", "left", 2, 1, 5])
     );
-    // One it leaves (the user item) selects text as before.
     h.app.mouse("down", "left", (0, 1));
     assert!(h.app.selection.is_some());
     h.app.mouse("up", "left", (0, 1));
 
-    // Scrolling from Lua.
     assert_eq!(eval(&mut h, "return bone.chat.scroll_to(1)"), json!(true));
     let screen = h.screen(30, 6);
     assert!(screen.starts_with("user line 1\n"), "{screen}");
@@ -4074,18 +3894,15 @@ async fn regions_see_the_chat_back_at_its_end() {
     assert!(!h.screen(30, 6).contains("END"));
     h.lua("bone.chat.scroll(-3)").await;
     assert!(h.screen(30, 6).contains("END"));
-    // Scrolling back down by rows clears the marker in the first frame.
     h.lua("bone.chat.scroll(3)").await;
     h.app.redraw = false;
     let screen = h.screen(30, 6);
     assert!(!screen.contains("END"), "{screen}");
-    // Further wheel events at the bottom must not flash it again.
     for _ in 0..3 {
         h.input("{wheeldown}").await;
         let screen = h.screen(30, 6);
         assert!(!screen.contains("END"), "{screen}");
     }
-    // Settled: no more extra frames.
     h.app.redraw = false;
     h.screen(30, 6);
     assert!(!h.app.redraw);
@@ -4115,7 +3932,6 @@ async fn lua_adds_its_own_items_to_the_chat() {
         r#"return bone.chat.add("build", { text = "building" })"#,
     );
     assert_eq!(id, json!("build-1"));
-    // Streaming after it does not split the answer or move the item.
     for text in ["hel", "lo"] {
         h.emit::<MessageDelta>(MessageDeltaParams {
             session_id: "s-new".into(),
@@ -4140,7 +3956,6 @@ async fn lua_adds_its_own_items_to_the_chat() {
     .await;
     assert_eq!(h.screen(40, 5), "> go\n… building after user\nhello\n\n");
 
-    // Updating redraws it; it is data like any other item.
     assert_eq!(
         eval(
             &mut h,
@@ -4157,7 +3972,6 @@ async fn lua_adds_its_own_items_to_the_chat() {
         json!(["build-1", "build", 2, true])
     );
 
-    // Removed, it is gone; bad kinds are refused.
     assert_eq!(
         eval(&mut h, r#"return bone.chat.remove("build-1")"#),
         json!(true)
@@ -4172,7 +3986,6 @@ async fn lua_adds_its_own_items_to_the_chat() {
         .with_api(|lua| lua.load(r#"bone.chat.add("tool", {})"#).exec())
         .unwrap_err();
     assert!(e.to_string().contains("not a built-in kind"), "{e}");
-    // Without a view, its text shows.
     eval(
         &mut h,
         r#"return bone.chat.add("note", { text = "plain note" })"#,
@@ -4206,23 +4019,19 @@ async fn layout_nests_rows_and_columns() {
     h.lua(r#"bone.notify("hi")"#).await;
     let screen = h.screen(41, 8);
     let rows: Vec<&str> = screen.split('\n').collect();
-    // 41 columns: files 10 (25% of them), message 6, 2 separators, chat 23.
     assert_eq!(rows[0], "STATUS", "{screen}");
     assert_eq!(rows[1], "files 10x6|> go                   |hi", "{screen}");
     assert!(rows[4].starts_with("          |N23"), "{screen}");
 
-    // A region set to fill shares the space with the chat.
     h.lua(r#"bone.ui.layout = { { cols = { "chat", { "files", size = "fill" } } } }"#)
         .await;
     let screen = h.screen(40, 4);
-    // (The message is outside this layout, so it takes the bottom row.)
     assert!(
         screen.starts_with("> go                files 20x3"),
         "{screen}"
     );
     assert!(screen.ends_with("hi"), "{screen}");
 
-    // A bad size says what is wrong, and the default layout is kept.
     h.lua(r#"bone.ui.layout = { { "chat", size = "lots" } }"#)
         .await;
     let screen = h.screen(40, 12);
@@ -4269,7 +4078,6 @@ async fn lua_styles_the_prompt_text_and_shows_ghost_text() {
     let green = ratatui::style::Color::Rgb(0, 255, 0);
     assert_eq!([buf[(0, y)].fg, buf[(2, y)].fg], [red, red]);
     assert_eq!([buf[(3, y)].fg, buf[(4, y)].fg], [green, green]);
-    // Typing on past the ghost drops it; the selection wins over marks.
     h.input(" x").await;
     let buf = draw(&mut h);
     let row: String = (0..w).map(|x| buf[(x, y)].symbol().to_owned()).collect();
@@ -4289,7 +4097,7 @@ async fn lua_styles_the_prompt_text_and_shows_ghost_text() {
 #[tokio::test]
 async fn tool_items_carry_live_output_timing_and_usage() {
     let mut h = Harness::build(None).await;
-    h.input("{ctrl+t}").await; // rows: one call per row
+    h.input("{ctrl+t}").await;
     h.input("go{enter}").await;
     h.emit::<TurnStarted>(started("s-new", "go")).await;
     let call = ToolCall {
@@ -4348,7 +4156,6 @@ async fn tool_items_carry_live_output_timing_and_usage() {
     };
     let i = item(&mut h);
     assert_eq!(i["live"], json!("compiling a\ncompiling b\n"));
-    // Without `full`, the costly fields stay out.
     let brief: bool = h
         .app
         .with_api(|lua| {
@@ -4412,7 +4219,6 @@ async fn tray_shells_belong_to_the_chat_on_screen() {
     h.input("hi{enter}").await;
     h.emit::<ProcessChanged>(running_shell()).await;
     assert!(h.screen(100, 20).contains("Shells 1"));
-    // A new chat has no shells, and the other chat's output doesn't take it over.
     h.input("/new{enter}").await;
     h.emit::<ProcessChanged>(running_shell()).await;
     let screen = h.screen(100, 20);
@@ -4436,8 +4242,6 @@ async fn shell_jobs_show_in_the_tray_and_open_in_place() {
     let screen = h.screen(100, 20);
     assert!(screen.contains("Shells 1"), "{screen}");
 
-    // Down on the empty prompt moves into the tray; enter opens the job's
-    // terminal right there, which reads the output and shows it.
     h.input("{down}review").await;
     assert_eq!(h.prompt(), "review");
     h.input("{ctrl+u}{down}").await;
@@ -4448,10 +4252,8 @@ async fn shell_jobs_show_in_the_tray_and_open_in_place() {
     let screen = h.screen(100, 20);
     assert!(screen.contains("esc close"), "{screen}");
     assert!(screen.contains("\n   listening on 3000"), "{screen}");
-    // The running process's terminal gets the tray's width.
     let resize = h.requests("process/resize");
     assert_eq!(resize.last().unwrap()["cols"], json!(97));
-    // Later output arrives as chunks.
     h.emit::<ProcessChanged>(ProcessChangedParams {
         session_id: "s-new".into(),
         version: 2,
@@ -4465,12 +4267,10 @@ async fn shell_jobs_show_in_the_tray_and_open_in_place() {
     let screen = h.screen(100, 20);
     assert!(screen.contains("\n   bye"), "{screen}");
     assert!(screen.contains("✓ $ npm run dev  exit 0"), "{screen}");
-    // Esc closes the terminal, esc again gives the prompt the keyboard.
     h.input("{esc}").await;
     assert!(!h.screen(100, 20).contains("esc close"));
     h.input("{esc}").await;
     assert_eq!(h.lua("=bone.keymap.current()").await, "\"main\"");
-    // The finished row stays until the next message.
     assert!(h.screen(100, 20).contains("$ npm run dev"));
     h.input("next{enter}").await;
     assert!(!h.screen(100, 20).contains("$ npm run dev"));
@@ -4512,8 +4312,6 @@ async fn spinner_selection_and_title_are_lua() {
         h.app.log
     );
 
-    // A selection: the handler sees its text; returning true keeps it from
-    // the clipboard, anything else lets it through.
     let select = |h: &mut Harness| -> (Option<String>, Option<String>) {
         h.screen(20, 3);
         h.app.mouse("down", "left", (0, 2));
@@ -4568,7 +4366,6 @@ async fn reload_starts_a_fresh_lua_state() {
     );
     let tweaked = h.app.theme.hl("UserMessage");
 
-    // Deleting every line takes all of it away, not just views.
     std::fs::write(&tui, "").unwrap();
     h.app.reload_user_config();
     assert!(marker.exists(), "shutdown hooks ran");
@@ -4584,10 +4381,8 @@ async fn reload_starts_a_fresh_lua_state() {
     assert_ne!(h.app.theme.hl("UserMessage"), tweaked);
     h.input("{f5}").await;
     assert!(h.prompt().is_empty(), "f5 is unmapped");
-    // The submit handler is gone too: messages go out again.
     h.input("go{enter}").await;
     assert_eq!(h.requests("turn/start").len(), 1);
-    // The defaults are back.
     assert_eq!(eval(&mut h, "return type(bone.ui.views.user)"), "function");
 }
 
@@ -4598,10 +4393,8 @@ async fn a_library_module_can_extend_the_builtin() {
     let ui = lib.join("lua/bone/ui");
     std::fs::create_dir_all(&ui).unwrap();
     std::fs::write(dir.path().join("library"), "mine\n").unwrap();
-    // A new library's entry runs the built-in UI.
     std::fs::create_dir_all(lib.join("tui")).unwrap();
     std::fs::write(lib.join("tui/defaults.lua"), bone_lua::library_entry("tui", "")).unwrap();
-    // Start from the built-in layout, change one thing.
     std::fs::write(
         ui.join("layout.lua"),
         r#"
@@ -4619,7 +4412,6 @@ async fn a_library_module_can_extend_the_builtin() {
     h.app.load_user_config();
     let screen = h.screen(40, 10);
     assert!(screen.contains("MINE"), "{screen}");
-    // The rest of the built-in layout still applies: the three-row prompt.
     assert!(screen.contains(" › Message bone"), "{screen}");
     let e = h
         .app
@@ -4656,7 +4448,6 @@ async fn chat_items_around_an_item() {
             .unwrap();
         serde_json::to_value(&v).unwrap()
     };
-    // Items: user, a, b, note, c. The note breaks the stretch of tools.
     assert_eq!(
         ids(&mut h, r#"{ around = 2, kind = "tool" }"#),
         json!(["a", "b"])
@@ -4669,7 +4460,6 @@ async fn chat_items_around_an_item() {
         ids(&mut h, r#"{ around = 5, kind = { "tool", "note" } }"#),
         json!(["a", "b", "note-1", "c"])
     );
-    // Around an item not of `kind`: nothing (an empty Lua table).
     assert_eq!(ids(&mut h, r#"{ around = 1, kind = "tool" }"#), json!({}));
 }
 
@@ -4685,7 +4475,6 @@ async fn left_and_right_are_columns_of_the_default_layout() {
     .await;
     h.input("go{enter}").await;
     h.emit::<TurnStarted>(started("s-new", "go")).await;
-    // Only a separator between the two shown columns, none for `right`.
     let screen = h.screen(30, 4);
     assert!(screen.starts_with("LEFT  │> go\n"), "{screen}");
 }
@@ -4700,8 +4489,6 @@ async fn the_command_menu_rests_on_the_prompt_with_few_matches() {
         .iter()
         .position(|r| r.trim_end().ends_with("› /qu"))
         .expect(&screen);
-    // Suggestions are part of the composer and sit above the prompt text;
-    // there is no floating box edge between them.
     let queue = rows
         .iter()
         .position(|r| r.contains("/queue"))
@@ -4758,9 +4545,7 @@ async fn saved_settings_apply_before_tui_lua_and_keys_save_them() {
     h.app.load_user_config();
     assert_eq!(h.lua("=bone.o.tool_detail").await, "\"full\"");
     assert!(h.app.options.show_reasoning);
-    // tui.lua runs last and wins.
     assert_eq!(h.app.options.prompt_max_height, 4);
-    // An unknown saved option is reported, not fatal.
     assert!(
         h.app.lua_errors.iter().any(|e| e.contains("tui.nope")),
         "{:?}",
@@ -4771,7 +4556,6 @@ async fn saved_settings_apply_before_tui_lua_and_keys_save_them() {
         "\"full\""
     );
 
-    // ctrl+t saves the new choice through the core.
     h.input("{ctrl+t}").await;
     let req = h.requests("settings/set");
     assert_eq!(
@@ -4779,7 +4563,6 @@ async fn saved_settings_apply_before_tui_lua_and_keys_save_them() {
         &json!({ "path": "tui.tool_detail", "value": "summary" })
     );
 
-    // A change from anywhere (another client) applies now and is an event.
     h.lua("seen = nil bone.on('settings/changed', function(ev) seen = ev.path end)")
         .await;
     h.emit::<SettingsChanged>(SettingsChangedParams {
@@ -4859,7 +4642,6 @@ async fn config_page_sets_options_providers_plugins_and_plugin_settings() {
             .cloned()
             .unwrap_or_default()
     };
-    // Move to the row whose label starts with `label`.
     async fn select(h: &mut Harness, label: &str) {
         for _ in 0..60 {
             if h.screen(100, 34).contains(&format!("› {label}")) {
@@ -4870,7 +4652,6 @@ async fn config_page_sets_options_providers_plugins_and_plugin_settings() {
         panic!("no row {label}: {}", h.screen(100, 34));
     }
 
-    // General: a boolean toggles, a choice cycles, a number is typed.
     select(&mut h, "show reasoning").await;
     h.input("{enter}").await;
     assert!(h.app.options.show_reasoning);
@@ -4897,7 +4678,6 @@ async fn config_page_sets_options_providers_plugins_and_plugin_settings() {
         json!({ "path": "tui.prompt_max_height", "value": 7 })
     );
 
-    // Providers: enter uses one, e sets its model.
     h.input("{tab}").await;
     let screen = h.screen(100, 34);
     assert_eq!(top(&screen), config_top);
@@ -4905,9 +4685,8 @@ async fn config_page_sets_options_providers_plugins_and_plugin_settings() {
         screen.contains("q1") && screen.contains("in use") && screen.contains("d1"),
         "{screen}"
     );
-    h.input("{enter}").await; // ds is first
+    h.input("{enter}").await;
     assert_eq!(last_set(&h), json!({ "path": "provider", "value": "ds" }));
-    // e opens the editor; every field saves at once, as an override.
     h.input("e").await;
     let screen = h.screen(100, 34);
     assert_eq!(top(&screen), config_top);
@@ -4924,7 +4703,7 @@ async fn config_page_sets_options_providers_plugins_and_plugin_settings() {
     ] {
         assert!(screen.contains(row), "{row} in {screen}");
     }
-    h.input("{enter}{ctrl+u}").await; // Model
+    h.input("{enter}{ctrl+u}").await;
     h.app.paste("d2");
     h.input("{enter}").await;
     assert_eq!(
@@ -4947,45 +4726,43 @@ async fn config_page_sets_options_providers_plugins_and_plugin_settings() {
     assert!(screen.contains("[default]"));
     assert_eq!(buf[(x, y)].style().fg, h.app.theme.hl("Accent").fg);
     assert_eq!(buf[(x + 12, y)].style().fg, h.app.theme.hl("Dim").fg);
-    h.input("{enter}").await; // Reasoning effort: default -> low
+    h.input("{enter}").await;
     assert_eq!(
         last_set(&h),
         json!({ "path": "providers.ds.reasoning_effort", "value": "low" })
     );
-    h.input("{down}{enter}").await; // Accept images: on -> off
+    h.input("{down}{enter}").await;
     assert_eq!(
         last_set(&h),
         json!({ "path": "providers.ds.supports_images", "value": false })
     );
-    h.input("{down}{enter}").await; // Stream usage: on -> off
+    h.input("{down}{enter}").await;
     assert_eq!(
         last_set(&h),
         json!({ "path": "providers.ds.stream_usage", "value": false })
     );
-    h.input("{down}{enter}sk-9{enter}").await; // API key
+    h.input("{down}{enter}sk-9{enter}").await;
     assert!(!h.screen(100, 34).contains("sk-9"));
     assert_eq!(
         h.requests("secrets/set").last().unwrap(),
         &json!({ "provider": "ds", "key": "sk-9" })
     );
-    h.input("{up}{up}{up}{up}{up}{up}{up}r").await; // reset the model to core.lua's
+    h.input("{up}{up}{up}{up}{up}{up}{up}r").await;
     assert_eq!(
         h.requests("settings/reset").last().unwrap(),
         &json!({ "path": "providers.ds.model" })
     );
-    h.input("{esc}").await; // back to the list
-    // A provider from core.lua cannot be deleted here.
+    h.input("{esc}").await;
     h.input("d").await;
     assert!(h.screen(100, 34).contains("is defined in core.lua"));
 
-    // a adds one: saved whole, its key in secrets.json.
     h.input("a").await;
     assert_eq!(top(&h.screen(100, 34)), config_top);
     assert!(h.screen(100, 34).contains("› new provider"));
     h.input("{enter}mine{enter}{down}{enter}http://h/v1{enter}{down}{enter}m1{enter}")
         .await;
     h.input("{down}{down}{enter}sk-new{enter}{down}{down}{enter}")
-        .await; // key, then Save
+        .await;
     assert_eq!(
         last_set(&h),
         json!({ "path": "providers.mine", "value": { "base_url": "http://h/v1", "model": "m1" } })
@@ -4995,7 +4772,6 @@ async fn config_page_sets_options_providers_plugins_and_plugin_settings() {
         &json!({ "provider": "mine", "key": "sk-new" })
     );
     h.input("{esc}").await;
-    // An added provider can be deleted (and its saved key with it).
     h.input("{down}{down}d").await;
     assert!(
         h.screen(100, 34)
@@ -5013,7 +4789,6 @@ async fn config_page_sets_options_providers_plugins_and_plugin_settings() {
         &json!({ "provider": "extra" })
     );
 
-    // Plugins: space switches one off, saved and unloaded on both sides.
     h.input("{tab}").await;
     assert_eq!(top(&h.screen(100, 34)), config_top);
     select(&mut h, "corepart").await;
@@ -5027,7 +4802,6 @@ async fn config_page_sets_options_providers_plugins_and_plugin_settings() {
         "corepart"
     );
 
-    // Compaction is a detail page under General, not another tab.
     h.input("{tab}").await;
     select(&mut h, "Compaction").await;
     h.input("{enter}").await;
@@ -5040,7 +4814,6 @@ async fn config_page_sets_options_providers_plugins_and_plugin_settings() {
     h.input("{tab}{right}{esc}").await;
     assert!(h.screen(100, 34).contains("› Compaction"));
 
-    // A plugin's detail page, from its manifest, with its limits.
     h.input("{shift+tab}").await;
     select(&mut h, "Webby").await;
     let sets = h.requests("settings/set").len();
@@ -5096,7 +4869,6 @@ async fn plugins_switched_off_in_settings_are_listed_not_loaded() {
         .find(|p| p.name == "off")
         .expect("listed");
     assert!(!off.loaded);
-    // It can be switched on again.
     h.lua("bone.plugin.load('off')").await;
     assert_eq!(h.lua("=ran_off").await, "true");
 }
@@ -5133,8 +4905,6 @@ async fn options_with_choices_take_only_those() {
     assert!(e.contains("not one of its choices"), "{e}");
 }
 
-/// A local catalog with one package, `demo`, in `dir/catalog`, its hashes
-/// computed with bone.sha256; settings point /catalog at it.
 async fn local_catalog(h: &mut Harness, dir: &std::path::Path) -> std::path::PathBuf {
     let src = dir.join("catalog");
     let pkg = src.join("plugins/demo");
@@ -5193,7 +4963,6 @@ async fn catalog_installs_updates_and_removes_packages() {
         "{screen}"
     );
 
-    // Enter asks first; y installs (checked against the hashes) and loads it.
     h.input("{enter}").await;
     assert!(
         h.screen(100, 30)
@@ -5209,8 +4978,6 @@ async fn catalog_installs_updates_and_removes_packages() {
         "{screen}"
     );
 
-    // Selecting several packages at once installs them together: the
-    // selection starts on demo, so space it and a the rest.
     add_local_catalog_package(&mut h, &src, "demo_two").await;
     h.input("u").await;
     assert!(
@@ -5235,7 +5002,6 @@ async fn catalog_installs_updates_and_removes_packages() {
     );
 
     assert_eq!(h.lua("=demo_loaded").await, "2");
-    // A changed installed file shows as an update.
     std::fs::write(installed.join("tui.lua"), "-- edited").unwrap();
     h.input("u").await;
     assert!(
@@ -5244,7 +5010,6 @@ async fn catalog_installs_updates_and_removes_packages() {
         h.screen(100, 30)
     );
 
-    // A source file that does not match the catalog is refused.
     std::fs::write(src.join("plugins/demo/tui.lua"), "tampered = true").unwrap();
     h.input("{enter}y").await;
     assert!(
@@ -5257,7 +5022,6 @@ async fn catalog_installs_updates_and_removes_packages() {
         "-- edited"
     );
 
-    // Remove immediately: each operation gets its own backup.
     h.input("x").await;
     assert!(h.screen(100, 30).contains("remove demo?"));
     h.input("y").await;
@@ -5269,7 +5033,6 @@ async fn catalog_installs_updates_and_removes_packages() {
         h.settle().await;
     }
     assert!(!installed.exists());
-    // The removed version was moved aside, not deleted.
     let backup_has_demo = std::fs::read_dir(dir.path().join("plugins-backup"))
         .unwrap()
         .flatten()
@@ -5285,34 +5048,31 @@ async fn setup_adds_a_provider_its_key_and_packages() {
     local_catalog(&mut h, dir.path()).await;
     h.lua("require('bone.setup').open()").await;
     assert!(h.screen(100, 30).contains("Welcome to bone"));
-    h.input("{enter}").await; // to the providers
-    h.input("{enter}").await; // a server on this machine
+    h.input("{enter}").await;
+    h.input("{enter}").await;
     let screen = h.screen(100, 30);
     assert!(
         screen.contains("http://localhost:8080/v1") && screen.contains("› Model"),
         "{screen}"
     );
-    // A URL where nothing answers: setup says so before anything else.
     h.input("{up}{enter}{ctrl+u}http://127.0.0.1:1/v1{enter}{down}").await;
     screen_until(&mut h, "not reachable").await;
-    h.input("{down}{down}{down}{enter}").await; // Continue, no model
+    h.input("{down}{down}{down}{enter}").await;
     screen_until(&mut h, "nothing answered at 127.0.0.1:1").await;
-    h.input("{up}{up}{up}{enter}").await; // Model
+    h.input("{up}{up}{up}{enter}").await;
     h.app.paste("qwen");
     h.input("{enter}").await;
-    h.input("{down}{enter}sk-1{enter}").await; // API key
+    h.input("{down}{enter}sk-1{enter}").await;
     let screen = h.screen(100, 30);
     assert!(
         screen.contains("•••• (4 characters)") && !screen.contains("sk-1"),
         "{screen}"
     );
-    // Continue asks the server; nothing answers, so a second one saves anyway.
     h.input("{down}{down}{enter}").await;
     screen_until(&mut h, "Continue again to save it anyway").await;
     h.input("{enter}").await;
     let screen = screen_until(&mut h, "3 Packages").await;
     assert!(screen.contains("demo"), "{screen}");
-    // Finish is the first row: pick demo below it, then back up to finish.
     h.input("{down}{space}{up}{enter}").await;
 
     assert_eq!(
@@ -5327,7 +5087,6 @@ async fn setup_adds_a_provider_its_key_and_packages() {
         h.requests("settings/set")[1],
         json!({ "path": "provider", "value": "local" })
     );
-    // Saved, setup sends one tiny request through the provider; it answers.
     for _ in 0..100 {
         if !h.requests("model/complete").is_empty() {
             break;
@@ -5355,13 +5114,11 @@ async fn setup_adds_a_provider_its_key_and_packages() {
         "{screen}"
     );
     assert!(dir.path().join("plugins/demo/tui.lua").is_file());
-    // Enter hands the chosen first prompt to the prompt box and closes setup.
     h.input("{enter}").await;
     assert!(!h.screen(100, 30).contains("Bone is ready."));
     assert_eq!(h.app.prompt_text(), "Explain this project");
 }
 
-/// Handle events until the 100x30 screen shows `text`; the screen then.
 async fn screen_until(h: &mut Harness, text: &str) -> String {
     for _ in 0..200 {
         h.settle().await;
@@ -5516,7 +5273,6 @@ async fn session_sidebar_formats_only_visible_rows_for_large_history() {
     h.input("{ctrl+o}").await;
     h.unfold_archive().await;
     h.settle().await;
-    // First draw must reveal the current chat, not just select it offscreen.
     assert!(h.screen(100, 24).contains("conversation 4500"));
     let total = h.app.panel("sessions").unwrap().rows;
     assert!(total >= 4500, "only {total} rows for 4500 chats");
@@ -5537,7 +5293,6 @@ async fn session_sidebar_formats_only_visible_rows_for_large_history() {
     h.input("{tab}").await;
     assert!(h.screen(100, 24).contains("conversation 4500"));
     assert_eq!(h.app.panel("sessions").unwrap().top, saved_top);
-    // Manual scrolling must not snap back to the still-selected current chat.
     h.lua("bone.ui.panel.get('sessions'):scroll('top')").await;
     let screen = h.screen(100, 24);
     assert!(screen.contains("Archived 4500") && screen.contains("conversation 1"));
@@ -5614,8 +5369,6 @@ async fn flexible_auto_panel_reserves_prompt_and_fill_rows() {
     assert_eq!(h.app.panel("p").unwrap().area.unwrap().height, 18);
 }
 
-/// A replacement server, deliberately separate from the Harness's original
-/// connection so requests sent to the old client cannot satisfy assertions.
 fn reconnect_server(
     mut conn: bone_proto::Connection,
     log: Log,
@@ -5634,7 +5387,6 @@ fn reconnect_server(
             let result = match method.as_str() {
                 "settings/get" => Ok(settings.clone()),
                 "ask/list" => {
-                    // Notifications can arrive while snapshot RPCs are pending.
                     for msg in buffered.drain(..) {
                         conn.tx.send(msg).await.unwrap();
                     }
@@ -5698,14 +5450,13 @@ async fn reconnected_reconciles_question_popups_without_duplicates() {
     h.app
         .reconnected(client, json!({}), vec![old.clone(), new.clone()]);
     h.settle().await;
-    h.emit::<AskRequested>(new).await; // Duplicate buffered notification.
+    h.emit::<AskRequested>(new).await;
     assert_eq!(
         h.lua("=table.concat(seen, '|')").await,
         "\"request:7:Allow shell?|request:8:Allow write_file?|connected\""
     );
     assert_eq!(h.app.context(), Context::Popup);
 
-    // One question was answered live, the other disappeared while disconnected.
     h.emit::<AskResolved>(AskResolvedParams {
         ask_id: 8,
         answer: json!("allow"),
@@ -5727,7 +5478,6 @@ async fn reconnected_reconciles_question_popups_without_duplicates() {
         "no orphaned duplicate popup"
     );
 
-    // The same ID can be used again; changing only its payload replaces it.
     h.emit::<AskRequested>(old.clone()).await;
     h.lua("seen = {}").await;
     let mut changed = old;
@@ -5877,7 +5627,6 @@ async fn reconnected_refreshes_all_chats_and_processes_and_submits_on_new_client
     assert_eq!(*h.log.lock().unwrap(), old_requests);
 }
 
-/// `bone_proto::client::reconnect` as the TUI calls it, as a tuple.
 async fn reconnect(
     path: std::path::PathBuf,
 ) -> (Client, EventStream, Value, Vec<AskRequestedParams>) {
@@ -5917,8 +5666,6 @@ async fn reconnect_retries_absent_socket_and_delivers_snapshots_before_buffered_
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("reconnect.sock");
     let mut retry = Box::pin(reconnect(path.clone()));
-    // Drive at least the first attempt while no socket exists, retaining the
-    // same future when the server subsequently appears.
     assert!(
         tokio::time::timeout(Duration::from_millis(350), &mut retry)
             .await
@@ -5928,7 +5675,6 @@ async fn reconnect_retries_absent_socket_and_delivers_snapshots_before_buffered_
     let ask = approval(17, "shell", json!({"command": "true"}));
     let settings = json!({ "tui": { "prompt_max_height": 6 }, "marker": "snapshot" });
     let log = Log::default();
-    // Accepts, then yields the spawned server's handle (aborted below).
     #[allow(clippy::async_yields_async)]
     let server = async {
         let conn = reconnect_accept(&listener).await;
@@ -6024,8 +5770,6 @@ async fn reconnect_retries_failed_initialize_or_snapshot_without_returning_parti
                     break;
                 }
             }
-            // Keep the failed peer alive: retry must follow the RPC failure,
-            // not rely on the connection closing.
             let good = reconnect_accept(&listener).await;
             let task =
                 reconnect_server(good, log.clone(), json!({"complete": true}), vec![], vec![]);
@@ -6066,8 +5810,6 @@ async fn reconnect_times_out_a_stalled_ask_snapshot_and_retries() {
                 .unwrap();
         }
         reconnect_request(&mut stalled, "ask/list").await;
-        // No reply, but don't close the socket either. The five-second attempt
-        // deadline must cover snapshots, not just connect/initialize.
         let (stream, _) = tokio::time::timeout(Duration::from_secs(7), listener.accept())
             .await
             .expect("stalled snapshot was never retried")
@@ -6143,10 +5885,6 @@ async fn reconnect_dropping_future_during_backoff_cancels_future_accepts() {
     );
 }
 
-/// `/model` is the runtime's Lua command: a picker of the chat's provider's
-/// models, where a name that is not listed can be typed and added, with the
-/// other providers' models under a heading of their own; alt+m goes round
-/// the chat's provider's models.
 #[tokio::test]
 async fn model_command_picks_and_adds_models() {
     let mut h = Harness::new().await;
@@ -6160,15 +5898,12 @@ async fn model_command_picks_and_adds_models() {
     assert!(h.screen(100, 34).contains("+ add q9"), "{}", h.screen(100, 34));
     h.input("{enter}").await;
     assert_eq!(last_use(&h), json!({ "provider": "qwen", "model": "q9" }));
-    // Another provider's model.
     h.input("/model{enter}").await;
     h.input("d1").await;
     h.input("{enter}").await;
     assert_eq!(last_use(&h), json!({ "provider": "ds", "model": "d1" }));
-    // /model NAME: the chat's provider (the core knows which).
     h.input("/model q7{enter}").await;
     assert_eq!(last_use(&h), json!({ "model": "q7" }));
-    // With one model listed there is nothing to go round to.
     let before = h.requests("model/use").len();
     h.input("{alt+m}").await;
     assert_eq!(h.requests("model/use").len(), before);

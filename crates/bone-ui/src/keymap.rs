@@ -1,10 +1,3 @@
-//! Keymaps: keys and key sequences in named contexts.
-//!
-//! There are no modes. Keys normally go to the prompt (`main`); while a popup
-//! has the keyboard its own context is used: `popup`, and while a panel has
-//! it, `panel`. Plugins may define named contexts with fallback contexts and
-//! priorities.
-
 use std::collections::HashMap;
 
 use crate::keys::{self, Key};
@@ -55,7 +48,6 @@ fn valid_name(name: &str) -> bool {
 
 macro_rules! builtins {
     ($($variant:ident = $name:literal,)*) => {
-        /// Built-in actions, addressable by name from Lua and keymaps.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         pub enum Builtin { $($variant,)* }
 
@@ -115,14 +107,11 @@ builtins! {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     Builtin(Builtin),
-    /// A slash command line, without the slash.
     Command(String),
-    /// A Lua function, by callback id. Returning `false` passes the key on.
     Lua(u64),
 }
 
 impl Action {
-    /// `"/cmd args"` is a command; anything else names a builtin.
     pub fn parse(s: &str) -> Result<Self, String> {
         if let Some(cmd) = s.strip_prefix('/') {
             return Ok(Action::Command(cmd.to_owned()));
@@ -148,7 +137,6 @@ struct ContextSpec {
 #[derive(Debug)]
 pub struct Keymaps {
     maps: HashMap<(Context, Vec<Key>), Action>,
-    /// What mappings do, for help (`desc` in `bone.keymap.set`).
     descs: HashMap<(Context, Vec<Key>), String>,
     contexts: HashMap<Context, ContextSpec>,
 }
@@ -181,8 +169,6 @@ impl Default for Keymaps {
 }
 
 impl Keymaps {
-    /// Define or update a context. A newly-created named context falls back to
-    /// `main` unless callers provide an explicit fallback list.
     pub fn define(
         &mut self,
         ctx: Context,
@@ -260,19 +246,14 @@ impl Keymaps {
             .ok_or_else(|| format!("no mapping for {key}"))
     }
 
-    /// Every mapping with a description: context, keys, description.
     pub fn described(&self) -> impl Iterator<Item = (&Context, &[Key], &str)> {
         (self.descs.iter()).map(|((ctx, keys), d)| (ctx, keys.as_slice(), d.as_str()))
     }
 
-    /// Compatibility lookup for a single key in exactly one context.
     pub fn get(&self, ctx: Context, key: Key) -> Option<&Action> {
         self.maps.get(&(ctx, vec![key]))
     }
 
-    /// Resolve a sequence in a context and its fallback graph. An action and a
-    /// prefix may both be present when a short mapping is ambiguous with a
-    /// longer one.
     pub fn lookup(&self, ctx: &Context, sequence: &[Key]) -> Lookup {
         let order = self.search_order(ctx);
         let action = order.iter().find_map(|context| {
@@ -282,8 +263,6 @@ impl Keymaps {
         });
         Lookup {
             action,
-            // A prefix in a more specific context must keep an exact fallback
-            // action ambiguous until the caller's timeout expires.
             prefix: order
                 .iter()
                 .any(|context| self.has_longer_mapping(context, sequence)),

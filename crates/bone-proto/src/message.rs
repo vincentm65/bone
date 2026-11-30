@@ -1,17 +1,13 @@
-//! JSON-RPC 2.0 envelope.
-
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 const JSONRPC_VERSION: &str = "2.0";
 
-/// Request identifier. JSON-RPC allows numbers and strings.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum RequestId {
     Number(i64),
     String(String),
-    /// Only in error responses to requests whose id could not be read.
     Null,
 }
 
@@ -31,7 +27,6 @@ impl std::fmt::Display for RequestId {
     }
 }
 
-/// JSON-RPC error object.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, thiserror::Error)]
 #[error("rpc error {code}: {message}")]
 pub struct RpcError {
@@ -47,11 +42,8 @@ impl RpcError {
     pub const METHOD_NOT_FOUND: i64 = -32601;
     pub const INVALID_PARAMS: i64 = -32602;
     pub const INTERNAL_ERROR: i64 = -32603;
-    /// A request other than `initialize` arrived before the handshake.
     pub const NOT_INITIALIZED: i64 = -32002;
-    /// Client and server protocol versions are incompatible.
     pub const VERSION_MISMATCH: i64 = -32003;
-    /// The session already has a turn running.
     pub const BUSY: i64 = -32004;
 
     pub fn new(code: i64, message: impl Into<String>) -> Self {
@@ -78,7 +70,6 @@ impl RpcError {
     }
 }
 
-/// One JSON-RPC message, in either direction.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Message {
     Request {
@@ -96,13 +87,9 @@ pub enum Message {
     },
 }
 
-/// Flat wire shape shared by all message kinds.
 #[derive(Serialize, Deserialize)]
 struct Raw {
     jsonrpc: String,
-    // `"id": null` must decode as `Some(Null)`, not absent: a parse-error
-    // response carries it, and reading that as malformed would bounce errors
-    // between peers forever.
     #[serde(
         default,
         deserialize_with = "present_id",
@@ -113,7 +100,6 @@ struct Raw {
     method: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     params: Option<Value>,
-    // `"result": null` is a valid success, so keep it distinct from absent.
     #[serde(
         default,
         deserialize_with = "present",

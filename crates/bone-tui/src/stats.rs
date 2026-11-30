@@ -1,6 +1,3 @@
-//! `BONE_FRAME_STATS=<file>`: append one line per frame with how long each
-//! stage took (µs), and the time spent handling events since the last frame.
-
 use std::cell::RefCell;
 use std::fs::File;
 use std::io::Write;
@@ -25,7 +22,6 @@ thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
 }
 
-/// Time `f` as event handling.
 pub fn event<R>(f: impl FnOnce() -> R) -> R {
     if !enabled() {
         return f();
@@ -46,7 +42,6 @@ pub fn begin() {
     }
 }
 
-/// The time since the last mark (or `begin`) went to `stage`.
 pub fn mark(stage: &str) {
     if !enabled() {
         return;

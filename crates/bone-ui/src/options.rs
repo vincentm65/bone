@@ -1,26 +1,15 @@
-//! Options, set with `bone.o` in Lua.
-
 use std::collections::HashMap;
 
 use bone_proto::methods::QueueMode;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Options {
-    /// Show model reasoning in chat buffers.
     pub show_reasoning: bool,
-    /// Rows of tool output shown under each tool call.
     pub tool_preview_lines: usize,
-    /// Rows of diff shown under each edit.
     pub diff_preview_lines: usize,
-    /// Maximum height of the prompt window.
     pub prompt_max_height: usize,
-    /// Milliseconds to wait for the rest of an ambiguous key sequence.
     pub timeoutlen: u64,
-    /// Use the mouse: wheel scrolling and drag-to-copy. Off leaves the
-    /// mouse to the terminal (its own selection, no wheel scrolling).
     pub mouse: bool,
-    /// Reload Lua when its files change: the TUI's own, and the core's
-    /// through `core/reload`.
     pub autoreload: bool,
 }
 
@@ -96,8 +85,6 @@ impl DynamicValue {
     }
 }
 
-/// What a message sent during a turn does by default: the `queue_mode`
-/// option ("steer" or "next"), else steer.
 pub fn queue_mode(dynamic: &HashMap<String, DynamicOption>) -> QueueMode {
     match dynamic.get("queue_mode").map(|o| &o.value) {
         Some(DynamicValue::String(m)) if m == "next" => QueueMode::Next,
@@ -122,10 +109,8 @@ pub struct DynamicOption {
     pub default: DynamicValue,
     pub kind: DynamicKind,
     pub desc: String,
-    /// The values it may take, when it is a string with a fixed set.
     pub choices: Vec<String>,
     pub on_change: Option<u64>,
-    /// The plugin that defined it.
     pub owner: Option<String>,
 }
 
@@ -138,7 +123,6 @@ impl std::fmt::Display for Value {
     }
 }
 
-/// What a built-in option does, for /config and bone.o.info.
 pub fn describe(name: &str) -> &'static str {
     match name {
         "show_reasoning" => "show the model's reasoning (ctrl+r)",
@@ -152,7 +136,6 @@ pub fn describe(name: &str) -> &'static str {
     }
 }
 
-/// A dynamic option's value is one of its choices, if it has any.
 pub fn check_choice(
     name: &str,
     option: &DynamicOption,
@@ -208,8 +191,6 @@ impl Options {
         Ok(())
     }
 
-    /// Apply one option argument (`bone.o.apply`): `name`, `noname`, `invname`, `name!`,
-    /// `name=value` or `name?`. Returns text to show, if any.
     pub fn apply(&mut self, arg: &str) -> Result<Option<String>, String> {
         if let Some(name) = arg.strip_suffix('?') {
             let v = self

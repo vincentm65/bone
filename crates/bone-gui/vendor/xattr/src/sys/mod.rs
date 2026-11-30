@@ -8,8 +8,6 @@ macro_rules! platforms {
             #[cfg(any($(target_os = $platform),*))]
             pub use self::$module::*;
 
-            // Patched for bone: current libc has no ENOATTR on Linux, where
-            // it is ENODATA.
             #[cfg(all(any($(target_os = $platform),*), any(target_os = "linux", target_os = "android")))]
             pub const ENOATTR: ::libc::c_int = ::libc::ENODATA;
             #[cfg(all(any($(target_os = $platform),*), not(any(target_os = "linux", target_os = "android"))))]
@@ -26,14 +24,6 @@ macro_rules! platforms {
         pub const ENOATTR: ::libc::c_int = 0;
 
 
-        /// A constant indicating whether or not the target platform is supported.
-        ///
-        /// To make programmer's lives easier, this library builds on all platforms.
-        /// However, all function calls on unsupported platforms will return
-        /// `io::Error`s.
-        ///
-        /// Note: If you would like compilation to simply fail on unsupported platforms,
-        /// turn of the `unsupported` feature.
         pub const SUPPORTED_PLATFORM: bool = cfg!(any($($(target_os = $platform),*),*));
     }
 }

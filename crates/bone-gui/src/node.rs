@@ -1,8 +1,3 @@
-//! The GUI's own view: a tree of nodes that Lua returns (`bone.gui.view`),
-//! with CSS-like styles. This module parses the Lua table into a typed
-//! tree and resolves colors; `flex.rs` lays it out and `nodeview` draws it.
-//! See `docs/plans/gui-native-view.md` for the fields.
-
 use mlua::{Function, Table, Value};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -13,9 +8,7 @@ pub enum Dim {
     #[default]
     Auto,
     Px(f32),
-    /// A fraction (0.5 for `"50%"`) of the parent's inner size.
     Pct(f32),
-    /// `calc(50% - 20px)`: a fraction of the parent's inner size plus pixels.
     Mix {
         pct: f32,
         px: f32,
@@ -40,7 +33,6 @@ impl Edges {
     }
 }
 
-/// Corner radii, CSS order: top-left, top-right, bottom-right, bottom-left.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Corners {
     pub tl: f32,
@@ -57,8 +49,6 @@ pub enum BorderStyle {
     Dotted,
 }
 
-/// A line outside the border box, drawing over what is around: `outline =
-/// { width, color, offset }`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Outline {
     pub width: f32,
@@ -66,18 +56,12 @@ pub struct Outline {
     pub offset: f32,
 }
 
-/// A linear gradient: `gradient = { angle = 180, stops = { "#fff", "#000" } }`
-/// (the angle is CSS's: 180 runs to the bottom; a stop is a color or
-/// `{ position 0–1, color }`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Gradient {
     pub angle: f32,
     pub stops: Vec<(f32, Rgba)>,
 }
 
-/// What a node changes while the pointer is over it (`hover`), pressing it
-/// (`active`) or it has the focus (`focus`): the paint, and the color of
-/// the text in it.
 #[derive(Clone, Debug, Default)]
 pub struct State {
     pub bg: Option<Rgba>,
@@ -88,19 +72,11 @@ pub struct State {
     pub shadows: Option<Vec<Shadow>>,
 }
 
-/// `transition = 150` (ms) or `{ duration = 150, easing = "ease-out" }`: what
-/// the node's background, border color and opacity change to (by Lua, or
-/// by `hover` and the other states) is faded to over that long. `enter`:
-/// the node fades in from clear when it appears; `enter = { dx, dy }` also
-/// slides it in from that far off. `height`: a change of its height (what
-/// it holds grew or shrank) is eased too, its content cut at the edge
-/// meanwhile; it needs an `id`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Transition {
     pub duration_ms: f32,
     pub easing: Easing,
     pub enter: bool,
-    /// Where an entering node starts, from where it is laid out.
     pub enter_offset: (f32, f32),
     pub height: bool,
 }
@@ -127,7 +103,6 @@ pub enum Easing {
 }
 
 impl Easing {
-    /// The progress `t` (0 to 1) eased.
     pub fn at(self, t: f32) -> f32 {
         let t = t.clamp(0.0, 1.0);
         match self {
@@ -145,33 +120,27 @@ impl Easing {
     }
 }
 
-/// What a node is to a screen reader (`role`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Role {
     Button,
     Link,
     Checkbox,
     Radio,
-    /// One of a set to choose from (a list entry, a tab): with `selected`.
     Option,
     Image,
     Dialog,
     Text,
-    /// Nothing: neither it nor the text in it is announced.
     None,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum ScrollbarShow {
-    /// While the content is longer than the box.
     #[default]
     Auto,
-    /// Only while the pointer is over the box.
     Hover,
     Hidden,
 }
 
-/// `scrollbar = { width, color, radius, inset, show }` on a scroll box.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Scrollbar {
     pub width: f32,
@@ -218,10 +187,6 @@ pub enum Justify {
     Between,
 }
 
-/// What a node is to the window's frame when the window draws its own
-/// title bar (`window_control`): where it is dragged by, and its minimize,
-/// maximize and close buttons. The system acts on them (Windows' snap
-/// layouts, double-click to maximize); elsewhere they do nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowControl {
     Drag,
@@ -235,7 +200,6 @@ pub enum Overflow {
     #[default]
     Visible,
     Hidden,
-    /// Clipped, scrolls vertically (a column), with the offset kept by `id`.
     Scroll,
 }
 
@@ -260,7 +224,6 @@ pub struct Style {
     pub min_height: Dim,
     pub max_height: Dim,
     pub grow: f32,
-    /// `None`: shrinks when its size is automatic, not when it is set.
     pub shrink: Option<f32>,
     pub padding: Edges,
     pub margin: Edges,
@@ -271,12 +234,7 @@ pub struct Style {
     pub border_color: Option<Rgba>,
     pub outline: Option<Outline>,
     pub radius: Corners,
-    /// 0 to 1 for the node and what is in it; none is 1.
     pub opacity: Option<f32>,
-    /// Restyles while the pointer is over, pressing, or the focus is on
-    /// the node. Applied by Rust each frame, with no rebuild in Lua.
-    /// `group_hover`: while it is over the nearest node around this one
-    /// that follows the pointer (a row's buttons, shown over the row).
     pub group_hover: Option<Box<State>>,
     pub hover: Option<Box<State>>,
     pub active: Option<Box<State>>,
@@ -285,58 +243,31 @@ pub struct Style {
     pub transition: Option<Transition>,
     pub scrollbar: Scrollbar,
     pub overflow: Overflow,
-    /// A scroll container stays at its end while content is added there.
     pub follow: bool,
-    /// The pointer over the node: `pointer`, `text`, `grab`, `not-allowed`.
     pub cursor: Option<String>,
-    /// Out of the flow: placed by `top`/`right`/`bottom`/`left` in its
-    /// parent, over its siblings (`z` orders them).
     pub absolute: bool,
     pub top: Dim,
     pub right: Dim,
     pub bottom: Dim,
     pub left: Dim,
     pub z: i32,
-    /// A row whose children go on to another line when they run out of room.
     pub flex_wrap: bool,
-    /// The space between children along (`column_gap` for a row) and across
-    /// (the other) the lines; `gap` is both.
     pub row_gap: Option<f32>,
     pub column_gap: Option<f32>,
-    /// This child's own cross-axis alignment, over its parent's `align`.
     pub align_self: Option<Align>,
-    /// Where this child goes among its siblings (default 0, then as made).
     pub order: i32,
-    /// Margins set to `"auto"` (top, right, bottom, left) take the free
-    /// space: `margin = { 0, "auto" }` pushes a child to the end.
     pub margin_auto: [bool; 4],
-    /// Width over height, for the side that is not set.
     pub aspect_ratio: Option<f32>,
-    /// Takes the pointer from everything under it (a modal's backdrop),
-    /// and keeps the keyboard focus among the nodes in it.
     pub block_input: bool,
-    /// Whether the keyboard reaches the node (tab, `bone.gui.focus`).
-    /// Unset: nodes with `on_key`, `on_click` or a `focus` look do.
     pub focusable: Option<bool>,
-    /// Takes the keyboard focus each time it appears.
     pub autofocus: bool,
-    /// For screen readers: what the node is, its name (default: its text)
-    /// and, for a checkbox or an option, whether it is on. A node with
-    /// `on_click` is a button unless it says otherwise. Kept for when the
-    /// window has screen readers again (GPUI has none yet).
     pub role: Option<Role>,
     #[allow(dead_code)]
     pub label: Option<String>,
     #[allow(dead_code)]
     pub selected: Option<bool>,
-    /// Milliseconds after taking the focus that keys are ignored: a key
-    /// meant for what was there before (enter, typing) does not answer a
-    /// question that has just come up.
     pub key_guard: f32,
-    /// Part of the title bar the window draws itself (see `WindowControl`).
     pub window_control: Option<WindowControl>,
-    /// Soft shadows under the box: `shadow = { blur, spread, dx, dy, color }`
-    /// or a list of those.
     pub shadows: Vec<Shadow>,
 }
 
@@ -354,7 +285,6 @@ impl Style {
         self.overflow != Overflow::Visible
     }
 
-    /// The space between children along the main axis.
     pub fn main_gap(&self) -> f32 {
         match self.direction {
             Direction::Row => self.column_gap.unwrap_or(self.gap),
@@ -362,7 +292,6 @@ impl Style {
         }
     }
 
-    /// The space between lines of a wrapping row.
     pub fn cross_gap(&self) -> f32 {
         match self.direction {
             Direction::Row => self.row_gap.unwrap_or(self.gap),
@@ -371,33 +300,24 @@ impl Style {
     }
 }
 
-/// Lua functions a node carries.
 #[derive(Clone, Debug, Default)]
 pub struct Handlers {
     pub click: Option<u64>,
     pub secondary: Option<u64>,
-    /// `on_middle{ x, y }`: a click with the middle button.
     pub middle: Option<u64>,
     pub double_click: Option<u64>,
     pub press: Option<u64>,
     pub release: Option<u64>,
-    /// `on_drag{ x, y }`: the pointer, in the window, while the button is
-    /// held on the node and it moves.
     pub drag: Option<u64>,
     pub hover: Option<u64>,
     pub scroll: Option<u64>,
-    /// `on_key(name)`: a key while the node has the focus; true takes it.
     pub key: Option<u64>,
 }
 
-/// Where a view's functions live: a Lua table by number, so a tree of
-/// thousands of handlers holds no Lua references (there are only so many).
-/// It is made again when the tree is.
 #[derive(Clone, Debug)]
 pub struct Sink {
     pub table: Table,
     pub next: std::rc::Rc<std::cell::Cell<u64>>,
-    /// The window's size, for `vw` and `vh`.
     pub viewport: (f32, f32),
 }
 
@@ -428,7 +348,6 @@ impl Handlers {
         self.clicks() || self.hover.is_some() || self.key.is_some()
     }
 
-    /// Whether the node needs to be clicked, not just hovered.
     pub fn clicks(&self) -> bool {
         let clicks = [
             self.click,
@@ -443,20 +362,16 @@ impl Handlers {
     }
 }
 
-/// What text inherits from the boxes around it.
 #[derive(Clone, Debug)]
 pub struct TextStyle {
     pub color: Rgba,
     pub size: f32,
     pub mono: bool,
-    /// A family Lua registered (`bone.gui.font`), over `mono`.
     pub family: Option<String>,
     pub bold: bool,
-    /// Weight 500: emphasis below bold (a label, an open row).
     pub medium: bool,
     pub italic: bool,
     pub strike: bool,
-    /// Pixels from one line to the next (none: the font's own).
     pub line_height: Option<f32>,
     pub letter_spacing: f32,
 }
@@ -482,7 +397,6 @@ impl Default for TextStyle {
 pub struct Span {
     pub text: String,
     pub style: TextStyle,
-    /// A chip behind the glyphs (a code span).
     pub bg: Option<Rgba>,
     pub underline: bool,
     pub strike: bool,
@@ -507,13 +421,8 @@ pub struct Text {
     pub spans: Vec<Span>,
     pub align: TextAlign,
     pub wrap: bool,
-    /// Drag to select, ctrl+c to copy. Takes the pointer, so a click
-    /// handler above it does not see clicks on the text.
     pub selectable: bool,
-    /// Text that does not fit its line ends in "…" instead of wrapping or
-    /// being cut (`text_overflow = "ellipsis"`).
     pub ellipsis: bool,
-    /// Drawn first, offset: `text_shadow = { dx, dy, color }`.
     pub shadow: Option<TextShadow>,
 }
 
@@ -524,7 +433,6 @@ pub struct TextShadow {
     pub color: Rgba,
 }
 
-/// The prompt's text field, edited natively.
 #[derive(Clone, Debug)]
 pub struct Input {
     pub placeholder: String,
@@ -533,22 +441,12 @@ pub struct Input {
     pub max_rows: usize,
 }
 
-/// A box Lua draws on: `canvas = { draw = function(ctx) return ops end, fps
-/// = 0 }`. `ctx` is `{ width, height, time }` (the box's size, and seconds
-/// since the window opened); the ops are drawn in the box, with coordinates
-/// from its top left. With `fps` above 0 it is drawn that many times a
-/// second; else once per build and size. See `bone.gui.draw`.
 #[derive(Clone, Debug)]
 pub struct Canvas {
     pub draw: u64,
     pub fps: f32,
 }
 
-/// A text field of its own, edited natively (cursor, selection, IME, paste):
-/// `text_input = { value, placeholder, multiline, rows, password, focus,
-/// on_change = fn(text), on_submit = fn(text) }` on a node with an `id`.
-/// Its text lives in the window: `value` sets it when it differs from what
-/// Lua last gave; `bone.gui.input_text(id)` reads it.
 #[derive(Clone, Debug)]
 pub struct TextInput {
     pub id: String,
@@ -559,41 +457,26 @@ pub struct TextInput {
     pub max_rows: usize,
     pub password: bool,
     pub read_only: bool,
-    /// Takes the keyboard when it first appears.
     pub focus: bool,
-    /// Its text is selected when it takes the keyboard (typing replaces
-    /// it).
     pub select: bool,
     pub on_change: Option<u64>,
     pub on_submit: Option<u64>,
     pub text: TextStyle,
 }
 
-/// A long scrolling column whose items Lua makes only when they are in
-/// view: `list = { count, item = function(i) -> node, estimate, gap, key }`.
 #[derive(Clone, Debug)]
 pub struct List {
     pub count: usize,
-    /// Height assumed for an item not yet seen.
     pub estimate: f32,
     pub gap: f32,
-    /// When it changes, what was measured is forgotten (another chat).
     pub key: String,
     pub item: Function,
-    /// The items' height together, from what has been measured.
     pub total: f32,
-    /// As tall as the items made so far (`fit = true`), not the room given:
-    /// a window that holds only a list is as big as what is in it.
     pub fit: bool,
-    /// Item `i` is the chat's item `i` (`bone.nodes.chat`): its node is
-    /// kept, through rebuilds too, until the chat says it changed.
     pub chat: bool,
-    /// `chat = n`: chat buffer `n` rather than the chat on screen.
     pub buffer: Option<usize>,
 }
 
-/// Where an image's pixels are: an attachment the core holds (an item's
-/// `images[i].id`), or a file on this machine.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ImageSource {
     Attachment(String),
@@ -601,7 +484,6 @@ pub enum ImageSource {
 }
 
 impl ImageSource {
-    /// What the texture cache calls it.
     pub fn key(&self) -> String {
         match self {
             ImageSource::Attachment(id) => id.clone(),
@@ -612,20 +494,13 @@ impl ImageSource {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Fit {
-    /// Whole, as large as the box allows, centered.
     #[default]
     Contain,
-    /// The box filled, the overhang cut off.
     Cover,
-    /// Stretched to the box.
     Fill,
-    /// Its own size, centered.
     None,
 }
 
-/// `image = { id = … | path = …, width, height, fit }`: the picture. Its
-/// `width` and `height` are its own size in pixels, which gives the box its
-/// shape before the pixels are read.
 #[derive(Clone, Debug)]
 pub struct Image {
     pub source: ImageSource,
@@ -654,7 +529,6 @@ pub struct Node {
 }
 
 impl Node {
-    /// A box with nothing in it.
     pub fn empty() -> Node {
         Node {
             id: None,
@@ -666,12 +540,8 @@ impl Node {
     }
 }
 
-/// Turns a color string into a color: `#rgb`, `#rrggbb`, `#rrggbbaa`, or a
-/// highlight group (its background when the flag is set, else its
-/// foreground).
 pub trait Colors {
     fn group(&self, name: &str, bg: bool) -> Option<Rgba>;
-    /// A highlight group whole: colors and the text attributes.
     fn style(&self, name: &str) -> GroupStyle;
 }
 
@@ -696,7 +566,6 @@ fn le(e: mlua::Error) -> String {
     e.to_string()
 }
 
-/// A number, or a string that is one, as Lua reads it.
 fn num(v: &Value) -> Option<f64> {
     match v {
         Value::Integer(n) => Some(*n as f64),
@@ -706,7 +575,6 @@ fn num(v: &Value) -> Option<f64> {
     }
 }
 
-/// A field's type, read from a Lua value.
 trait Prop: Sized {
     const WHAT: &'static str;
     fn from_value(v: &Value) -> Option<Self>;
@@ -733,7 +601,6 @@ props! {
     f32, "a number", |v| num(v).map(|n| n as f32);
     i32, "a number", |v| num(v).map(|n| n as i32);
     usize, "a number", |v| num(v).map(|n| n as usize);
-    // Truthy, as in Lua: `link = "https://…"` is true.
     bool, "true or false", |v| Some(!matches!(v, Value::Boolean(false) | Value::Nil));
     Table, "a table", |v| match v {
         Value::Table(t) => Some(t.clone()),
@@ -745,7 +612,6 @@ props! {
     };
 }
 
-/// An enum a field names: `direction = "row"`.
 trait Named: Copy + 'static {
     const NAMES: &'static [(&'static str, Self)];
 }
@@ -777,13 +643,8 @@ names! {
     WindowControl { "drag" => Drag, "min" => Min, "max" => Max, "close" => Close }
 }
 
-/// A node's table read in one pass: its string keys and their values, and
-/// its array part. A node has dozens of optional fields and sets a few;
-/// asking Lua for each costs a call apiece, a walk over the few costs one.
 struct Props {
     named: Vec<(mlua::String, Value)>,
-    /// The integer keys in order: the children (a nil among them leaves a
-    /// gap, not an end).
     items: Vec<(i64, Value)>,
 }
 
@@ -817,13 +678,11 @@ impl Props {
             .ok_or_else(|| format!("{k}: expected {}", T::WHAT))
     }
 
-    /// The `i`th (from 1) of the array part, as a `T`.
     fn item<T: Prop>(&self, i: i64) -> Option<T> {
         let (_, v) = self.items.iter().find(|(n, _)| *n == i)?;
         T::from_value(v)
     }
 
-    /// A nested table's own properties.
     fn sub(&self, k: &str) -> Result<Option<Props>, String> {
         self.get::<Table>(k)?.map(|t| Props::new(&t)).transpose()
     }
@@ -853,22 +712,17 @@ impl Props {
         self.pick(k, T::NAMES)
     }
 
-    /// A function field, kept in the sink as a handler.
     fn on(&self, k: &str, sink: &Sink) -> Result<Option<u64>, String> {
         Ok(self.get::<Function>(k)?.map(|f| sink.add(f)))
     }
 }
 
-/// What a unit is: `em` is the node's font size, `vw` and `vh` the
-/// window's.
 struct Units {
     em: f32,
     vw: f32,
     vh: f32,
 }
 
-/// One term of a size: `12`, `"50%"`, `"12px"`, `"1.5em"`, `"50vw"`, as
-/// (fraction of the parent, pixels).
 fn term(s: &str, u: &Units) -> Result<(f32, f32), String> {
     let s = s.trim();
     let number = |n: &str| {
@@ -892,8 +746,6 @@ fn term(s: &str, u: &Units) -> Result<(f32, f32), String> {
     Ok((0.0, number(s)?))
 }
 
-/// A size written as a string: a term, `calc(...)` of terms joined by `+`
-/// and `-`, or `auto`.
 fn size(s: &str, u: &Units) -> Result<Dim, String> {
     let s = s.trim();
     if s == "auto" {
@@ -937,9 +789,6 @@ fn dim(p: &Props, k: &str, u: &Units) -> Result<Dim, String> {
     }
 }
 
-/// `n`, `{ a, b }` or `{ a, b, c, d }` as four values: the pair fills the
-/// four as `two` says (indexes into it). An entry is `None` for `"auto"`,
-/// where `auto` allows it.
 fn sides(
     p: &Props,
     k: &str,
@@ -975,7 +824,6 @@ fn sides(
     }))
 }
 
-/// A margin, and which of its sides are `"auto"`.
 fn margin(p: &Props) -> Result<(Edges, [bool; 4]), String> {
     Ok(match sides(p, "margin", [0, 1, 0, 1], true)? {
         Some(s) => (
@@ -986,7 +834,6 @@ fn margin(p: &Props) -> Result<(Edges, [bool; 4]), String> {
     })
 }
 
-/// `n`, `{ v, h }` or `{ top, right, bottom, left }`.
 fn edges(p: &Props, k: &str) -> Result<Edges, String> {
     Ok((sides(p, k, [0, 1, 0, 1], false)?)
         .map_or(Edges::default(), |s| Edges::of(s.map(|x| x.unwrap_or(0.0)))))
@@ -1003,7 +850,6 @@ impl Edges {
     }
 }
 
-/// `n`, `{ top, bottom }` or `{ tl, tr, br, bl }`.
 fn corners(p: &Props, k: &str) -> Result<Corners, String> {
     Ok(match sides(p, k, [0, 0, 1, 1], false)? {
         Some([tl, tr, br, bl]) => Corners {
@@ -1028,7 +874,6 @@ fn one_shadow(p: &Props, colors: &dyn Colors) -> Result<Shadow, String> {
     })
 }
 
-/// `shadow = { … }` or a list of them.
 fn shadows(p: &Props, colors: &dyn Colors) -> Result<Vec<Shadow>, String> {
     let Some(t) = p.get::<Table>("shadow")? else {
         return Ok(Vec::new());
@@ -1045,7 +890,6 @@ fn gradient(p: &Props, colors: &dyn Colors) -> Result<Option<Gradient>, String> 
     let Some(g) = p.get::<Table>("gradient")? else {
         return Ok(None);
     };
-    // `{ "#a", "#b" }` is the stops alone.
     let (angle, list) = if g.raw_len() > 0 {
         (180.0, g)
     } else {
@@ -1135,8 +979,6 @@ fn scrollbar(p: &Props, colors: &dyn Colors) -> Result<Scrollbar, String> {
     })
 }
 
-/// What a node or span says about its text, over what it inherits: its
-/// highlight group first, then its own fields.
 fn apply_text(
     p: &Props,
     colors: &dyn Colors,
@@ -1165,7 +1007,6 @@ fn apply_text(
     Ok(())
 }
 
-/// A node from its Lua table; `inherit` is the text style around it.
 pub fn parse(
     t: &Table,
     colors: &dyn Colors,
@@ -1271,7 +1112,6 @@ pub fn parse(
         key: p.on("on_key", sink)?,
     };
 
-    // `text_input = true`: its options are the node's own fields.
     let ti_own = match p.raw("text_input") {
         Some(Value::Table(t)) => Some(Props::new(t)?),
         _ => None,
@@ -1311,7 +1151,6 @@ pub fn parse(
             (Some(w), Some(h)) if w > 0.0 && h > 0.0 => Some((w, h)),
             _ => None,
         };
-        // The box has the picture's shape.
         if let (Some((w, h)), None) = (natural, style.aspect_ratio) {
             style.aspect_ratio = Some(w / h);
         }
@@ -1408,8 +1247,6 @@ fn text_of(p: &Props, spans: Vec<Span>, colors: &dyn Colors) -> Result<Text, Str
     })
 }
 
-/// A span: a string, `{ text, color, bold, italic, size, font, ... }`, or
-/// `{ "text", "Group" }` as a line's spans are written for the TUI.
 fn span(v: &Value, colors: &dyn Colors, base: &TextStyle) -> Result<Span, String> {
     let t = match v {
         Value::String(s) => {
@@ -1432,18 +1269,12 @@ fn span(v: &Value, colors: &dyn Colors, base: &TextStyle) -> Result<Span, String
         None if positional => t.item(2),
         hl => hl,
     };
-    // A group's background is a chip behind code, not behind every span
-    // (Normal has one: the window's).
     let gs = hl.as_ref().map(|g| colors.style(g));
     let (mut underline, dim) = gs.as_ref().map_or((false, false), |g| (g.underline, g.dim));
     apply_text(&t, colors, &mut style, hl)?;
     underline |= t.get::<bool>("link")?.unwrap_or(false);
-    // An unknown group is no chip, not an error: a window's lines name groups
-    // the colorscheme may not set.
     let mut bg = t.get::<String>("bg")?.and_then(|c| color(colors, &c, true));
     if t.get::<bool>("code")?.unwrap_or(false) {
-        // Monospace has a taller x-height than the text around it: a step
-        // down in size reads as the same size.
         if t.raw("size").is_none() {
             style.size = (style.size * 0.9).round();
         }
@@ -1464,7 +1295,6 @@ fn span(v: &Value, colors: &dyn Colors, base: &TextStyle) -> Result<Span, String
     })
 }
 
-/// `font`: `"sans"`, `"mono"`, or a family registered with `bone.gui.font`.
 fn apply_font(style: &mut TextStyle, font: Option<String>) {
     match font.as_deref() {
         None => {}
@@ -1474,7 +1304,6 @@ fn apply_font(style: &mut TextStyle, font: Option<String>) {
     }
 }
 
-/// What a highlight group says about text: its color and attributes.
 fn apply_group(style: &mut TextStyle, g: &GroupStyle) {
     if let Some(c) = g.fg {
         style.color = c;

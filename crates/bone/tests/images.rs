@@ -1,4 +1,3 @@
-//! Full image path: composer -> RPC upload -> durable PNG -> provider HTTP.
 use base64::{Engine, engine::general_purpose::STANDARD};
 use bone_proto::client::Client;
 use bone_core::{Core, scripting};
@@ -210,8 +209,6 @@ impl Env {
             );
         }
     }
-    /// Restart the server from the same config, read the attachment back,
-    /// and return the restarted client and the session's stored messages.
     async fn restart(
         &self,
         client_name: &str,
@@ -420,8 +417,6 @@ async fn compaction_summarizer_receives_images_and_retains_original_transcript()
     );
 }
 
-/// What holds the clipboard for the native paste test: `wl-copy` (or `xclip`
-/// under X11) on Linux, as a desktop program would.
 #[cfg(target_os = "linux")]
 struct Owner;
 
@@ -444,8 +439,6 @@ impl Owner {
             cmd.args(kind.iter().flat_map(|k| ["-t", k]));
             cmd
         };
-        // The program stays behind to serve the data; it must not hold the
-        // test's output open.
         let mut child = cmd
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
@@ -471,7 +464,6 @@ impl Owner {
     }
 }
 
-/// The system clipboard itself.
 #[cfg(any(target_os = "macos", windows))]
 struct Owner(arboard::Clipboard);
 
@@ -523,8 +515,6 @@ async fn native_screenshot_paste_reaches_provider_over_stdio() {
     .bytes;
     let mut owner = Owner::new();
     owner.set_image(&env.png, &pixels);
-    // Real child process + NDJSON; the client filesystem does not supply a
-    // server path. This covers the headless transport as well as clipboard.
     let binary =
         std::env::var_os("BONE_TEST_BINARY").unwrap_or_else(|| env!("CARGO_BIN_EXE_bone").into());
     let mut cmd = tokio::process::Command::new(&binary);
@@ -668,7 +658,6 @@ async fn queued_image_capability_failure_is_visible_paused_and_recoverable() {
     assert!(state.queue_paused);
     assert_eq!(state.queue[0].images, images);
     assert!(env.requests.try_recv().is_err());
-    // The paused queue survives reopening the saved session.
     let reopened = Core::from_loaded(scripting::load_with(env.config.path(), &|_| None).unwrap());
     let state = reopened
         .handle("session/messages", Some(json!({"session_id":id})))
@@ -702,7 +691,6 @@ async fn read_file_images_reach_provider_and_survive_restart_without_source_file
         let pixels = image::load_from_memory(&env.png).unwrap();
         let mut bytes = std::io::Cursor::new(Vec::new());
         pixels.write_to(&mut bytes, format).unwrap();
-        // Recognition uses content, including paths with spaces and no image extension.
         let filename = "image pixels.dat";
         std::fs::write(env.work.path().join(filename), bytes.get_ref()).unwrap();
         env.png = bone_media::normalize(bytes.get_ref()).unwrap().bytes;

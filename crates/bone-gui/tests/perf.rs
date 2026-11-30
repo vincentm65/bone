@@ -1,6 +1,3 @@
-//! Timings for the desktop GUI. Ignored in the normal suite:
-//! `cargo test -p bone-gui --release --test perf -- --ignored --nocapture`
-
 use std::path::Path;
 use std::time::Duration;
 
@@ -168,15 +165,12 @@ async fn desktop_frames() {
 
     bench(&mut g, "welcome", 3, 20, |_| {});
 
-    // Composing the first message, with the welcome still up.
     bench(&mut g, "welcome-type", 1, 20, |g| {
         g.text("a");
     });
     g.gui.draft.clear();
 
     fill(&mut g);
-    // A second populated buffer makes the switch benchmark exercise the
-    // same visible-row work as a real history switch.
     g.gui.chats.push(bone_gui::ChatBuffer::new(None));
     fill_chat(&mut g.gui.chats[1]);
     g.gui.view.invalidate();
@@ -186,7 +180,6 @@ async fn desktop_frames() {
     bench(&mut g, "chat-switch", 2, 20, |g| {
         g.gui.show_chat(if g.gui.current == 0 { 1 } else { 0 });
     });
-    // Land on the latest items, then sit.
     for _ in 0..6 {
         g.frame();
     }
@@ -200,8 +193,6 @@ async fn desktop_frames() {
     }
     bench(&mut g, "chat-idle-top", 2, 20, |_| {});
 
-    // One tall reply: the list keeps a whole item, including the part
-    // above and below the viewport.
     let long = {
         let mut s = String::new();
         for i in 0..400 {
@@ -240,7 +231,6 @@ async fn desktop_frames() {
     }
     bench(&mut g, "long-reply", 2, 12, |_| {});
 
-    // Wheel over the chat column. Scrolling does not rebuild the Lua tree.
     g.hover_at(720.0, 400.0);
     bench(&mut g, "chat-scroll", 1, 15, |g| {
         g.hover_at(720.0, 400.0);
@@ -251,8 +241,6 @@ async fn desktop_frames() {
         g.text("a");
     });
 
-    // A turn in progress: the spinner asks the view to be built again, and
-    // the answer grows.
     g.gui.chats[0].turn_started(100, "stream please");
     g.gui.chats[0].delta(&bone_proto::methods::MessageDeltaParams {
         session_id: "s".into(),
@@ -272,14 +260,12 @@ async fn desktop_frames() {
             text: " more words to append onto the streaming answer so markdown is redone.".into(),
         });
         g.gui.view.invalidate();
-        // The running turn's spinner also schedules a rebuild.
         std::thread::sleep(Duration::from_millis(1));
     });
 
     g.gui
         .run_lua("t", "require('bone.desktop.sidebar').open()")
         .unwrap();
-    // Exercise list bookkeeping independently of Lua/Markdown rendering.
     let chat = &mut g.gui.chats[0];
     for n in 0..5000 {
         let turn = (1000 + n) as u64;

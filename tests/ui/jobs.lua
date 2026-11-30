@@ -1,5 +1,3 @@
--- bone.job, the same in every frontend: a command's output and exit,
--- lines as they come, writing to one, and a terminal job's screen.
 local got = { lines = {} }
 bone.job.start({ "sh", "-c", "echo one; echo two >&2; exit 3" }, {
   on_exit = function(r) got.exit = r end,

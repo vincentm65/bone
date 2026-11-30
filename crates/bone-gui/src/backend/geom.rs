@@ -1,6 +1,3 @@
-//! Points, vectors and rectangles in logical pixels, as the node view uses
-//! them, with no renderer's types.
-
 use std::ops::{Add, AddAssign, Mul, Neg, Sub};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -99,7 +96,6 @@ impl Neg for Vec2 {
     }
 }
 
-/// From `min` (top left) to `max` (bottom right).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rect {
     pub min: Pos,
@@ -152,7 +148,6 @@ impl Rect {
         )
     }
 
-    /// Positive width and height: something of it shows.
     pub fn is_positive(&self) -> bool {
         self.width() > 0.0 && self.height() > 0.0
     }

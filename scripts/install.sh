@@ -1,10 +1,4 @@
 #!/usr/bin/env bash
-# Build bone in release mode and install it.
-#
-#   scripts/install.sh                 install as ~/.local/bin/bone3
-#   scripts/install.sh --name bone     install as `bone` (replaces what is there)
-#   scripts/install.sh --dir /usr/local/bin
-#   scripts/install.sh --link          symlink to target/release instead of copying
 set -euo pipefail
 
 name=bone3

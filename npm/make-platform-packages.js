@@ -31,11 +31,9 @@ for (const [os, cpu, triple, exe, packageTarget] of targets) {
   const source = host
     ? path.join(root, 'target', 'release', exe)
     : path.join(root, 'target', triple, 'release', exe);
-  // The desktop GUI's binary (`bone --gui`), beside the TUI one.
   const guiExe = exe.replace(/^bone/, 'bone-gui');
   const guiSource = path.join(path.dirname(source), guiExe);
 
-  // A local (`--host`) package may have no GUI build; a release has both.
   const binaries = [[source, exe]];
   if (!host || fs.existsSync(guiSource)) binaries.push([guiSource, guiExe]);
   for (const [file] of binaries) {
@@ -52,8 +50,6 @@ for (const [os, cpu, triple, exe, packageTarget] of targets) {
     if (os !== 'win32') fs.chmodSync(dest, 0o755);
   }
 
-  // The app's icon for the shortcut `bone desktop` makes: Bone.app's on
-  // macOS, the app menu's on Linux (Windows takes it from bone-gui.exe).
   const icon = { darwin: 'icon.icns', linux: 'icon-512.png' }[os];
   if (icon) {
     const shareDir = path.join(dir, 'share');
@@ -61,7 +57,6 @@ for (const [os, cpu, triple, exe, packageTarget] of targets) {
     fs.copyFileSync(path.join(root, 'crates', 'bone-gui', 'assets', icon), path.join(shareDir, icon));
   }
 
-  // The npm page of a platform package: point at the package to install.
   fs.writeFileSync(path.join(dir, 'README.md'), [
     `# ${name}`,
     '',

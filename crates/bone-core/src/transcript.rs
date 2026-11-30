@@ -1,19 +1,13 @@
-//! Keep transcripts valid for model providers.
-
 use bone_proto::types::ChatMessage;
 
 const NO_RESULT: &str = "[no saved result: tool execution was interrupted; outcome unknown. Check current state before retrying side effects.]";
 
-/// Keeps a transcript as providers want it: each tool call answered before
-/// anything else comes, and no result without its call.
 #[derive(Default)]
 struct Closer {
     pending: Vec<String>,
 }
 
 impl Closer {
-    /// What to write for `m`: results still missing first; nothing for a
-    /// result whose call is not open.
     fn next(&mut self, m: ChatMessage) -> Vec<ChatMessage> {
         if let ChatMessage::Tool { call_id, .. } = &m {
             return match self.pending.iter().position(|c| c == call_id) {
@@ -32,7 +26,6 @@ impl Closer {
         out
     }
 
-    /// Results for the calls still open.
     fn close(&mut self) -> Vec<ChatMessage> {
         self.pending
             .drain(..)

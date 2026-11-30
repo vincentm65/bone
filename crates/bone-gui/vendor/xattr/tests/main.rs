@@ -11,7 +11,6 @@ use tempfile::{tempfile_in, NamedTempFile};
 #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
 fn test_fd() {
     use std::os::unix::ffi::OsStrExt;
-    // Only works on "real" filesystems.
     let tmp = tempfile_in("/var/tmp").unwrap();
     assert!(tmp.get_xattr("user.test").unwrap().is_none());
     assert_eq!(
@@ -47,7 +46,6 @@ fn test_fd() {
 #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
 fn test_path() {
     use std::os::unix::ffi::OsStrExt;
-    // Only works on "real" filesystems.
     let tmp = NamedTempFile::new_in("/var/tmp").unwrap();
     assert!(xattr::get(tmp.path(), "user.test").unwrap().is_none());
     assert_eq!(
@@ -92,7 +90,6 @@ fn test_missing() {
 #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
 fn test_multi() {
     use std::os::unix::ffi::OsStrExt;
-    // Only works on "real" filesystems.
     let tmp = tempfile_in("/var/tmp").unwrap();
     let mut items: BTreeSet<_> = [
         OsStr::new("user.test1"),

@@ -1,7 +1,3 @@
-//! End to end, no terminal: the TUI (headless) → in-process server → core
-//! configured by core.lua → OpenAI-compatible HTTP → a fake model. Screens
-//! exercise the standard runtime UI and the ask/response API.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,8 +11,6 @@ use tokio::net::TcpListener;
 
 const WAIT: Duration = Duration::from_secs(10);
 
-/// Serve one canned SSE body per POST request; anything else (setup's
-/// GET /models) gets a 404 and uses no body.
 async fn fake_model(bodies: Vec<String>) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/v1", listener.local_addr().unwrap());
@@ -72,7 +66,6 @@ struct Env {
     server: Server,
 }
 
-/// Standard runtime UI, optionally with a minimal ask/response fixture.
 async fn env(bodies: Vec<String>, approval: bool) -> Env {
     let url = fake_model(bodies).await;
     let config = tempfile::tempdir().unwrap();
@@ -168,7 +161,6 @@ async fn full_turn_with_approval_then_resume() {
     assert_eq!(tui.context(), "popup");
     assert!(screen.contains("Allow shell?"), "{screen}");
 
-    // Keys are ignored briefly after the prompt appears.
     tokio::time::sleep(Duration::from_millis(350)).await;
     tui.press("y").unwrap();
     let screen = tui
@@ -182,8 +174,6 @@ async fn full_turn_with_approval_then_resume() {
         "{screen}"
     );
 
-    // A second UI resumes the newest session and sees the same transcript,
-    // and the last call's usage.
     tui.type_text("/quit\n");
     assert_eq!(tui.quit(), Some(None));
     let mut again = e.tui(Some(None)).await;
@@ -196,7 +186,6 @@ async fn full_turn_with_approval_then_resume() {
     assert!(screen.contains("› run it"), "{screen}");
     assert!(screen.contains("shell echo hello && seq 1 9"), "{screen}");
 
-    // The session list shows it.
     again.press("ctrl+o").unwrap();
     let screen = again
         .wait_for(WAIT, |s| s.contains("Active · "))
@@ -204,7 +193,6 @@ async fn full_turn_with_approval_then_resume() {
         .unwrap();
     assert!(screen.contains("run it"), "{screen}");
 
-    // A denied tool call shows the hook's refusal and the tool is not run.
     let mut tui = e.tui(None).await;
     tui.wait_for(WAIT, |s| s.contains("New session."))
         .await
@@ -227,7 +215,6 @@ async fn full_turn_with_approval_then_resume() {
     assert!(!e.work.path().join("x.txt").exists());
 }
 
-/// Without plugins the runtime's standard UI draws the screen.
 #[tokio::test(flavor = "multi_thread")]
 async fn standard_ui_without_plugins() {
     let e = env(
@@ -252,7 +239,6 @@ async fn standard_ui_without_plugins() {
     );
 }
 
-/// The files `bone --init` writes load cleanly on both sides.
 #[tokio::test(flavor = "multi_thread")]
 async fn init_templates_load() {
     let config = tempfile::tempdir().unwrap();
@@ -264,7 +250,6 @@ async fn init_templates_load() {
     assert!(out.status.success());
     assert!(config.path().join("core.lua").exists() && config.path().join("tui.lua").exists());
 
-    // The template leaves the provider to the user; env fills it in here.
     let env = |k: &str| match k {
         "BONE_BASE_URL" => Some("http://127.0.0.1:9/v1".to_owned()),
         "BONE_MODEL" => Some("m".to_owned()),
@@ -287,14 +272,12 @@ async fn init_templates_load() {
     tui.settle(Duration::from_millis(50)).await;
     let screen = tui.screen();
     assert!(!screen.to_lowercase().contains("error"), "{screen}");
-    // A command from the template works.
     tui.type_text("/where\n");
     tui.wait_for(WAIT, |s| s.contains("new session (not started yet)"))
         .await
         .unwrap();
 }
 
-/// A choice made with a key is saved by the core and back after a restart.
 #[tokio::test(flavor = "multi_thread")]
 async fn settings_survive_a_restart() {
     let e = env(vec![], false).await;
@@ -320,7 +303,6 @@ async fn settings_survive_a_restart() {
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    // A new TUI starts with it.
     let mut again = e.tui(None).await;
     again
         .wait_for(WAIT, |s| s.contains("detail=rows"))
@@ -328,11 +310,8 @@ async fn settings_survive_a_restart() {
         .unwrap();
 }
 
-/// No provider at all: setup opens by itself, adds one (its key in
-/// secrets.json), and the next message goes to it.
 #[tokio::test(flavor = "multi_thread")]
 async fn first_run_setup_adds_a_provider() {
-    // Setup's test request after saving, then the first message.
     let url = fake_model(vec![
         sse(&[json!({"choices":[{"delta":{"content":"ok"}}]})]),
         sse(&[json!({"choices":[{"delta":{"content":"hello from fake"}}]})]),
@@ -340,7 +319,6 @@ async fn first_run_setup_adds_a_provider() {
     .await;
     let config = tempfile::tempdir().unwrap();
     std::fs::write(config.path().join("core.lua"), "-- nothing yet\n").unwrap();
-    // The catalog step finds no catalog (no network in tests) and moves on.
     std::fs::write(
         config.path().join("settings.json"),
         r#"{ "catalog": { "url": "/nonexistent/catalog" } }"#,
@@ -359,33 +337,33 @@ async fn first_run_setup_adds_a_provider() {
     tui.wait_for(WAIT, |s| s.contains("Welcome to bone"))
         .await
         .unwrap();
-    tui.press("enter").unwrap(); // to the providers
-    tui.press("enter").unwrap(); // a server on this machine
+    tui.press("enter").unwrap();
+    tui.press("enter").unwrap();
     tui.wait_for(WAIT, |s| s.contains("› Model")).await.unwrap();
-    tui.press("up").unwrap(); // URL
+    tui.press("up").unwrap();
     tui.press("enter").unwrap();
     tui.press("ctrl+u").unwrap();
     tui.type_text(&url);
     tui.press("enter").unwrap();
-    tui.press("down").unwrap(); // Model
+    tui.press("down").unwrap();
     tui.press("enter").unwrap();
     tui.type_text("fake");
     tui.press("enter").unwrap();
-    tui.press("down").unwrap(); // API key
+    tui.press("down").unwrap();
     tui.press("enter").unwrap();
     tui.type_text("sk-test");
     tui.press("enter").unwrap();
     tui.press("down").unwrap();
-    tui.press("down").unwrap(); // Continue
+    tui.press("down").unwrap();
     tui.press("enter").unwrap();
     tui.wait_for(WAIT, |s| s.contains("not reachable"))
         .await
         .unwrap();
-    tui.press("enter").unwrap(); // Finish (no packages)
+    tui.press("enter").unwrap();
     tui.wait_for(WAIT, |s| s.contains("Bone is ready.") && s.contains("local answered"))
         .await
         .unwrap();
-    tui.press("enter").unwrap(); // choose the first suggested prompt
+    tui.press("enter").unwrap();
 
     let settings: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(e.config.path().join("settings.json")).unwrap(),
@@ -401,13 +379,11 @@ async fn first_run_setup_adds_a_provider() {
             .contains("sk-test")
     );
 
-    // The provider is in use: the suggested first prompt gets a reply.
     tui.press("enter").unwrap();
     tui.wait_for(WAIT, |s| s.contains("hello from fake"))
         .await
         .unwrap();
 
-    // With a provider now, a new TUI does not open setup.
     let mut again = e.tui(None).await;
     again.settle(Duration::from_millis(200)).await;
     assert!(
@@ -417,8 +393,6 @@ async fn first_run_setup_adds_a_provider() {
     );
 }
 
-/// Setup dismissed before there was a provider: with one, the new chat no
-/// longer says there is none.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_provider_ends_a_dismissed_setup() {
     let config = tempfile::tempdir().unwrap();
@@ -444,7 +418,6 @@ async fn a_provider_ends_a_dismissed_setup() {
         .unwrap();
 }
 
-/// A terminal's page keys are its program's: only shift+page keys scroll back.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn terminal_page_keys_reach_the_program() {
@@ -462,9 +435,6 @@ async fn terminal_page_keys_reach_the_program() {
     tui.wait_for(WAIT, |s| s.contains("^[[6~")).await.unwrap();
 }
 
-/// A click's release names its button in the SGR encoding (`<0;…m` for the
-/// left one, not the older encodings' 3): tmux binds MouseUp and
-/// MouseDragEnd by that number, and passes it on to the program in a pane.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn terminal_sgr_release_names_its_button() {
@@ -479,7 +449,6 @@ async fn terminal_sgr_release_names_its_button() {
     )
     .unwrap();
     let mut tui = e.tui(None).await;
-    // The program's own line, not the panel's title (which shows the command).
     let ready = |l: &str| l.trim() == "MOUSE_READY";
     let screen = tui
         .wait_for(WAIT, |s| s.lines().any(ready))
@@ -487,7 +456,6 @@ async fn terminal_sgr_release_names_its_button() {
         .unwrap();
     let y = screen.lines().position(ready).unwrap();
     tui.click(2, y as u16);
-    // The terminal echoes what it is sent: the press, then the release.
     let s = tui
         .wait_for(WAIT, |s| s.matches("^[[<").count() >= 2)
         .await

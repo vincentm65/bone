@@ -1,7 +1,3 @@
-//! Terminal jobs on Windows: the program in a ConPTY (a pseudo console),
-//! through portable-pty. Its reads, writes and wait block, so each has a
-//! thread; the job's task drives them as `jobs::run` drives a Unix pty.
-
 use std::io::{Read, Write};
 use std::time::Duration;
 
@@ -19,8 +15,6 @@ fn size(rows: u16, cols: u16) -> PtySize {
     }
 }
 
-/// What to start: the shell command's PowerShell line, or the argv list
-/// (a bare `npx` found as `npx.cmd`, as `jobs::run` does).
 fn builder(spec: &Spec) -> CommandBuilder {
     let mut b = match &spec.command {
         Command::Shell(s) => {
@@ -54,8 +48,6 @@ fn builder(spec: &Spec) -> CommandBuilder {
     b
 }
 
-/// The job's task for a terminal on Windows: spawn in a pseudo console,
-/// pump its output, obey the UI, report the end.
 pub(crate) async fn run(id: u64, spec: Spec, mut ctl: mpsc::UnboundedReceiver<Ctl>, sink: Sink) {
     let (rows, cols) = spec.pty.unwrap_or((24, 80));
     let failed = |sink: &Sink, e: String| {
@@ -73,7 +65,6 @@ pub(crate) async fn run(id: u64, spec: Spec, mut ctl: mpsc::UnboundedReceiver<Ct
         Ok(c) => c,
         Err(e) => return failed(&sink, e.to_string()),
     };
-    // The console keeps its own copy: ours goes, so the output ends with it.
     drop(pair.slave);
     let master = pair.master;
     let (reader, writer) = match (master.try_clone_reader(), master.take_writer()) {
@@ -86,7 +77,6 @@ pub(crate) async fn run(id: u64, spec: Spec, mut ctl: mpsc::UnboundedReceiver<Ct
     let pid = child.process_id();
     sink(id, Event::Started(pid));
 
-    // Output: read until the console closes.
     let (read_done, read_finished) = oneshot::channel::<()>();
     {
         let sink = sink.clone();
@@ -102,7 +92,6 @@ pub(crate) async fn run(id: u64, spec: Spec, mut ctl: mpsc::UnboundedReceiver<Ct
             let _ = read_done.send(());
         });
     }
-    // Input: its own thread, so a program not reading never holds up the job.
     let (input, mut input_rx) = mpsc::unbounded_channel::<Vec<u8>>();
     {
         let mut writer: Box<dyn Write + Send> = writer;
@@ -120,7 +109,6 @@ pub(crate) async fn run(id: u64, spec: Spec, mut ctl: mpsc::UnboundedReceiver<Ct
     {
         let _ = w.send(text.clone().into_bytes());
     }
-    // The wait blocks too.
     let mut killer = child.clone_killer();
     let (waited, mut exited) = oneshot::channel();
     std::thread::spawn(move || {
@@ -131,7 +119,6 @@ pub(crate) async fn run(id: u64, spec: Spec, mut ctl: mpsc::UnboundedReceiver<Ct
     let deadline = spec.timeout.map(|t| tokio::time::Instant::now() + t);
     let mut kill_at: Option<tokio::time::Instant> = None;
     let far = || tokio::time::Instant::now() + Duration::from_secs(86_400);
-    // Windows has no polite stop for a console program: the tree goes.
     let stop = |killer: &mut Box<dyn portable_pty::ChildKiller + Send + Sync>| {
         if let Some(pid) = pid {
             bone_lua::sys::kill_tree(pid);
@@ -150,7 +137,6 @@ pub(crate) async fn run(id: u64, spec: Spec, mut ctl: mpsc::UnboundedReceiver<Ct
                 Ctl::Resize(rows, cols) => {
                     let _ = master.resize(size(rows, cols));
                 }
-                // A console's end of input is ctrl+z, enter.
                 Ctl::CloseStdin => {
                     let _ = input.as_ref().map(|w| w.send(vec![0x1a, b'\r']));
                 }
@@ -177,7 +163,6 @@ pub(crate) async fn run(id: u64, spec: Spec, mut ctl: mpsc::UnboundedReceiver<Ct
         Ok(st) => exit.code = Some(st.exit_code() as i32),
         Err(e) => exit.error = Some(e.to_string()),
     }
-    // Closing the console ends the output; what it still held comes first.
     drop(master);
     let _ = tokio::time::timeout(Duration::from_secs(1), read_finished).await;
     sink(id, Event::Exited(exit));

@@ -1,9 +1,3 @@
-//! UI-agnostic bone core.
-//!
-//! The core takes requests and emits a stream of events. It knows nothing about
-//! transports or connections; `bone-server` hosts it. It owns sessions, the
-//! provider and tools, and runs core-side Lua (hooks, tools, questions).
-
 mod agent;
 mod attachments;
 mod compact;
@@ -54,11 +48,8 @@ use crate::scripting::{Loaded, Scripting};
 use crate::session::{ActiveTurn, SessionError, SessionStore};
 use crate::tools::{ProcessState as CoreProcessState, ProcessView, Registry};
 
-/// Large because streamed deltas are many small events and a lagging client
-/// loses the ones it missed.
 const EVENT_CAPACITY: usize = 8192;
 
-/// An event emitted by the core, already in wire shape.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Event {
     pub method: &'static str,
@@ -79,43 +70,28 @@ pub struct Core {
 }
 
 pub(crate) struct Inner {
-    /// Where sessions live; fixed for the core's lifetime.
     data_dir: PathBuf,
-    /// The current configuration (see `runtime.rs`).
     runtime: RwLock<Arc<Runtime>>,
-    /// How to load it again, when it came from a config dir.
     source: Option<Source>,
-    /// Replaced Lua threads that may still have open questions.
     retired: Mutex<Vec<Weak<Scripting>>>,
     reloading: tokio::sync::Mutex<()>,
-    /// Sessions `session_start` hooks have seen.
     started: Mutex<std::collections::HashSet<String>>,
-    /// Where turns run, so they can start from any thread (core Lua's
-    /// `bone.queue.add` runs on the Lua thread).
     tokio: Option<tokio::runtime::Handle>,
-    /// MCP servers; they outlive reloads.
     mcp: mcp::McpManager,
-    /// Running `model/complete` calls, to cancel them.
     model_requests: Mutex<std::collections::HashMap<u64, tokio::task::AbortHandle>>,
     next_model_request: std::sync::atomic::AtomicU64,
     sessions: SessionStore,
     attachments: Arc<attachments::AttachmentStore>,
-    /// Managed shell jobs shared by all tools in this core.
     jobs: Arc<tools::ProcessRegistry>,
     events: broadcast::Sender<Event>,
-    /// settings.json as last read or written; `Err` when the file could not
-    /// be read (then it is not written either, so it is never clobbered).
     settings: Mutex<Result<Value, String>>,
 }
 
 impl Inner {
     fn emit<N: Notification>(&self, params: N::Params) {
-        // No subscribers is not an error.
         let _ = self.events.send(Event::new::<N>(params));
     }
 
-    /// A session from the store; the first time this core uses it,
-    /// `session_start` hooks hear about it.
     fn session(&self, id: &str) -> Result<session::SessionHandle, SessionError> {
         let s = self.sessions.get(id)?;
         let cwd = s.lock().unwrap().info.cwd.clone();
@@ -123,7 +99,6 @@ impl Inner {
         Ok(s)
     }
 
-    /// Start a turn on an idle session (an error if one is running).
     pub(crate) fn begin_turn(
         self: &Arc<Self>,
         session: session::SessionHandle,
@@ -157,14 +132,11 @@ impl Inner {
                 after_cancel: 0,
                 started_at: None,
             });
-            // Running again takes it out of the archive.
             if s.set(None, None, Some(false)).unwrap_or(false) {
                 self.emit::<SessionChanged>(s.info.clone());
             }
             (turn_id, cancel)
         };
-        // The turn saves the message and announces itself after its
-        // `turn_start` hooks have run.
         let turn = agent::run_turn(self.clone(), session, turn_id, text, images, source, cancel);
         match &self.tokio {
             Some(rt) => drop(rt.spawn(turn)),
@@ -173,9 +145,6 @@ impl Inner {
         Ok(turn_id)
     }
 
-    /// The runtime a turn on `s` runs on: a subagent's is its nearest owner's
-    /// mid-turn (whose Lua waits on it there, even after a reload), any
-    /// other session's the current one.
     pub(crate) fn runtime_for(&self, s: &session::Session) -> Arc<runtime::Runtime> {
         let mut owner = s.info.owner.as_ref().map(|o| o.session_id.clone());
         while let Some(handle) = owner.and_then(|id| self.sessions.get(&id).ok()) {
@@ -188,7 +157,6 @@ impl Inner {
         self.runtime()
     }
 
-    /// Validate stored attachments and the session's model before saving input.
     pub(crate) fn validate_input(
         &self,
         session: &session::Session,
@@ -224,7 +192,6 @@ impl Inner {
     ) -> Result<QueueAddResult, RpcError> {
         self.validate_input(&session.lock().unwrap(), &text, &mut images)?;
         if session.lock().unwrap().active.is_none() {
-            // A new message also lets a paused queue go on afterwards.
             let mut s = session.lock().unwrap();
             if std::mem::take(&mut s.queue_paused) {
                 self.emit_queue(&s, None);
@@ -242,7 +209,6 @@ impl Inner {
                         turn_id: Some(turn_id),
                     });
                 }
-                // Another client started one meanwhile: queue it after all.
                 Err(e) if e.code == RpcError::BUSY => {}
                 Err(e) => return Err(e),
             }
@@ -258,8 +224,6 @@ impl Inner {
             images,
             source,
         );
-        // Sent after a cancel, while the turn winds down: it goes first, as
-        // it would have once idle, and the queue doesn't pause.
         if let Some(a) = s.active.as_mut().filter(|a| a.cancel.is_cancelled()) {
             let at = a.after_cancel;
             a.after_cancel += 1;
@@ -275,8 +239,6 @@ impl Inner {
         })
     }
 
-    /// The other `queue/*` methods (and `bone.queue.*`): change the queue,
-    /// then tell clients and go on if idle, even if persistence failed.
     pub(crate) fn queue_edit(
         self: &Arc<Self>,
         session_id: &str,
@@ -292,7 +254,6 @@ impl Inner {
         Ok(())
     }
 
-    /// Save the accepted queue changes and tell clients, including any errors.
     pub(crate) fn emit_queue(&self, s: &session::Session, error: Option<String>) {
         let error = match s.save_queue() {
             Ok(()) => error,
@@ -309,8 +270,6 @@ impl Inner {
         });
     }
 
-    /// If the session is idle and its queue may go on, start the first
-    /// queued message as a turn.
     pub(crate) fn start_next(self: &Arc<Self>, session: &session::SessionHandle) {
         let next = {
             let mut s = session.lock().unwrap();
@@ -339,14 +298,9 @@ impl Inner {
         }
     }
 
-    /// A turn ended: steer messages that never joined it wait for the next
-    /// one; `pause` (a cancelled turn) pauses the queue, else it goes on to
-    /// the next queued message.
     pub(crate) fn after_turn(self: &Arc<Self>, session: &session::SessionHandle, pause: bool) {
         {
             let mut s = session.lock().unwrap();
-            // A message sent during turn_end hooks has already started the
-            // next turn: the queue is its business now.
             if s.active.is_some() {
                 return;
             }
@@ -368,9 +322,6 @@ impl Inner {
         self.start_next(session);
     }
 
-    /// Index sessions written while no core was running (or before the
-    /// index existed, or since it started over) without holding anything up;
-    /// clients list them again if that found anything.
     pub(crate) fn catch_up(self: &Arc<Self>) {
         let inner = self.clone();
         std::thread::spawn(move || {
@@ -383,8 +334,6 @@ impl Inner {
         });
     }
 
-    /// Move a session to `dir` (relative: from where it is now), for its
-    /// next turn on. A running turn was started where it is, so not then.
     pub(crate) fn session_cd(&self, id: &str, dir: &str) -> Result<SessionInfo, RpcError> {
         let session = self.session(id).map_err(session_error)?;
         let info = {
@@ -412,8 +361,6 @@ impl Inner {
         Ok(info)
     }
 
-    /// Take up `settings.json` as it is now if it was changed outside this
-    /// core (an editor, the agent, another core). Checked as a turn starts.
     pub(crate) async fn settings_from_disk(&self) {
         let Some(Ok(disk)) = (self.source.as_ref()).map(|s| settings::load(&s.config_dir)) else {
             return;
@@ -437,7 +384,6 @@ impl Inner {
         });
     }
 
-    /// A session just made: start it and tell every client.
     fn created_session(&self, info: &SessionInfo) {
         self.started_session(&info.session_id, &info.cwd, true);
         self.emit::<SessionCreated>(info.clone());
@@ -457,8 +403,6 @@ impl Inner {
 }
 
 impl Core {
-    /// A core using the configured OpenAI-compatible provider and the
-    /// built-in tools.
     pub fn new(config: CoreConfig) -> Self {
         let provider = crate::provider::built_in(config.provider.clone());
         Self::with_parts(config, provider, Registry::builtin())
@@ -469,16 +413,10 @@ impl Core {
         Self::build(Runtime::plain(config, provider, tools), None, events)
     }
 
-    /// A core configured by `core.lua` (see [`scripting::load`]): its
-    /// provider, the built-in tools plus Lua tools, and its hooks. It can
-    /// reload that configuration (`core/reload`).
-    /// Needs a tokio runtime: questions from Lua are forwarded as events.
     pub fn from_loaded(loaded: Loaded) -> Self {
         Self::loaded(loaded, None)
     }
 
-    /// [`from_loaded`](Self::from_loaded) with a given provider, kept
-    /// across reloads (tests).
     pub fn with_lua(loaded: Loaded, provider: Arc<dyn Provider>) -> Self {
         Self::loaded(loaded, Some(provider))
     }
@@ -525,20 +463,14 @@ impl Core {
         core
     }
 
-    /// The MCP servers (tests swap how they connect).
     pub fn mcp(&self) -> &mcp::McpManager {
         &self.inner.mcp
     }
 
-    /// Load the Lua configuration again and switch to it; see
-    /// [`CoreReload`].
     pub async fn reload(&self) -> Result<bone_proto::methods::ReloadResult, String> {
         self.inner.reload(Change::Same).await
     }
 
-    /// Save settings (each path to its value, in order) and tell every
-    /// client; a provider or model change reloads the configuration once,
-    /// and is undone if that fails.
     async fn change_settings(
         &self,
         changes: Vec<(String, Value)>,
@@ -547,7 +479,6 @@ impl Core {
         let source = self.inner.source.as_ref().ok_or_else(|| {
             RpcError::invalid_params("this core has no config dir to save settings in")
         })?;
-        // The provider choice must name a configured provider.
         for name in changes.iter().filter(|(p, _)| p == "provider").filter_map(|(_, v)| v.as_str()) {
             let known = self.inner.runtime().model_list(None);
             if !known.iter().any(|m| m.name == name) {
@@ -560,16 +491,12 @@ impl Core {
         }
         let (before, reload) = {
             let mut guard = self.inner.settings.lock().unwrap();
-            // The file may have changed since this core read it (another
-            // core on the same config dir, or an editor): the change goes
-            // onto what is there now, not onto this core's older copy.
             let mut current = settings::load(&source.config_dir).map_err(|e| {
                 RpcError::invalid_params(format!("{e}; fix or remove it before changing settings"))
             })?;
             let before = current.clone();
             for (path, value) in &changes {
                 settings::set(&mut current, path, value.clone()).map_err(RpcError::invalid_params)?;
-                // A provider added while none is chosen in settings is chosen.
                 if let Some(name) = path.strip_prefix("providers.")
                     && value.is_object()
                     && settings::get(&current, "provider").is_none()
@@ -587,8 +514,6 @@ impl Core {
             *self.inner.settings.lock().unwrap() = Ok(before);
             return Err(RpcError::invalid_params(format!("not saved: {e}")));
         }
-        // The session that asked follows a change of provider, or of its
-        // provider's model; the others keep theirs.
         if let Some(session) = session_id.and_then(|id| self.inner.session(&id).ok()) {
             let rt = self.inner.runtime();
             let mut s = session.lock().unwrap();
@@ -620,9 +545,6 @@ impl Core {
         Ok(all)
     }
 
-    /// `model/use`: `model` of `provider` (default: the session's) becomes
-    /// the provider's model and the chosen provider, joins the provider's
-    /// `models`, and the session moves to it.
     async fn use_model(&self, p: ModelUseParams) -> Result<Value, RpcError> {
         let model = p.model.trim().to_owned();
         let changes = {
@@ -652,16 +574,11 @@ impl Core {
         self.change_settings(changes, p.session_id).await
     }
 
-    /// Subscribe to every event emitted from now on.
     pub fn subscribe(&self) -> broadcast::Receiver<Event> {
         self.inner.events.subscribe()
     }
 
-    /// Handle one request. Unknown methods return `METHOD_NOT_FOUND`.
-    /// Long work (turns) runs in the background and reports through events.
     pub async fn handle(&self, method: &str, params: Option<Value>) -> Result<Value, RpcError> {
-        // The server names the client that sent a message to a session
-        // (`client`), so the system prompt can say which app the user is in.
         if let Some(p) = &params
             && let (Some(id), Some(client)) = (p["session_id"].as_str(), p["client"].as_str())
             && let Ok(session) = self.inner.session(id)
@@ -730,7 +647,6 @@ impl Core {
                 } else {
                     self.inner.compact(&session, "manual", None).await
                 };
-                // "nothing to compact yet" and the like: plain messages.
                 done.map(|d| serde_json::to_value(d).unwrap_or_default())
                     .map_err(|e| RpcError::new(RpcError::INVALID_PARAMS, e))
             }
@@ -796,7 +712,6 @@ impl Core {
                 })
             }),
             QueueUpdate::METHOD => dispatch::<QueueUpdate, _>(params, |p| {
-                // Validate the complete replacement before changing either field.
                 self.inner.queue_edit(&p.session_id, |s| {
                     let index = s
                         .queue
@@ -849,7 +764,6 @@ impl Core {
             }
             AskRespond::METHOD => {
                 let p: AskRespondParams = decode::<AskRespond>(params)?;
-                // `null` is what a dropped question resolves with.
                 if p.answer.is_null() {
                     return Err(RpcError::invalid_params("an answer cannot be null"));
                 }
@@ -897,7 +811,6 @@ impl Core {
                 })?;
                 let names = settings::set_secret(&source.config_dir, &p.provider, p.key.as_deref())
                     .map_err(RpcError::invalid_params)?;
-                // The key is used from now on (a reload reads it).
                 if let Err(e) = self.inner.reload(Change::Same).await {
                     return Err(RpcError::invalid_params(format!(
                         "saved, but the reload failed: {e}"
@@ -1035,8 +948,6 @@ impl Core {
         }
     }
 
-    /// Start a model call; it reports through `model/delta` and
-    /// `model/completed`.
     fn model_complete(&self, p: ModelCompleteParams) -> Result<ModelRequest, RpcError> {
         use std::sync::atomic::Ordering;
         let request_id = self
@@ -1055,7 +966,6 @@ impl Core {
             source: Some("client"),
         };
         let stream = p.stream;
-        // Registered before it can finish, so it is always removed after.
         let mut requests = self.inner.model_requests.lock().unwrap();
         let task = tokio::spawn(async move {
             let events = inner.clone();
@@ -1074,7 +984,6 @@ impl Core {
                 });
             };
             let r = inner.model_call(call, &mut on_delta).await;
-            // Gone: model/cancel took it and has reported it.
             if inner.model_requests.lock().unwrap().remove(&request_id).is_none() {
                 return;
             }
@@ -1216,9 +1125,6 @@ impl Core {
         let s = session.lock().unwrap();
         use bone_proto::types::ChatMessage;
         let is_user = |m: &ChatMessage| matches!(m, ChatMessage::User { .. });
-        // The last `tail` messages, from the start of their first turn; a
-        // turn too long for that is cut, though not between a tool call
-        // and its result.
         let len = s.messages.len();
         let from = match params.tail {
             Some(0) => len,
@@ -1271,10 +1177,8 @@ impl Core {
         Ok(TurnStartResult { turn_id })
     }
 
-    /// `queue/add`: start a turn when idle, else queue the message.
     async fn queue_add(&self, p: QueueAddParams) -> Result<QueueAddResult, RpcError> {
         let (mut text, mut mode, mut images) = (p.text, p.mode, p.images);
-        // queue_add hooks may rewrite the message or refuse it.
         if let Some(s) = self
             .inner
             .runtime()
@@ -1371,18 +1275,15 @@ fn session_error(e: SessionError) -> RpcError {
     }
 }
 
-/// Decode params for `M`. Absent params decode as `{}`.
 fn decode<M: Method>(params: Option<Value>) -> Result<M::Params, RpcError> {
     serde_json::from_value(params.unwrap_or_else(|| Value::Object(Default::default())))
         .map_err(RpcError::invalid_params)
 }
 
-/// Decode params for `M`, run the handler, encode its result.
 pub fn dispatch<M: Method, F>(params: Option<Value>, handler: F) -> Result<Value, RpcError>
 where
     F: FnOnce(M::Params) -> Result<M::Result, RpcError>,
 {
-    // Absent params decode as `{}` so param-less methods accept both forms.
     let params =
         serde_json::from_value(params.unwrap_or_else(|| Value::Object(Default::default())))
             .map_err(RpcError::invalid_params)?;

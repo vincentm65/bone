@@ -1,10 +1,3 @@
-//! Keys, for every frontend: from a pressed key to what it does. A focused
-//! window's keys come first, then a focused panel's, then raw interceptors,
-//! then the keymaps of the context in use (with key sequences and their
-//! timeout), then the frontend types an unmapped key. Built-in actions may
-//! be taken over by Lua (`bone.ui.actions`); what one finally does to the
-//! prompt and chat is the frontend's.
-
 use std::time::{Duration, Instant};
 
 use mlua::{Function, Lua, MultiValue, Table, Value};
@@ -18,7 +11,6 @@ use crate::keys::{self, Key};
 use crate::panel::WHEEL_ROWS;
 use crate::popup;
 
-/// A Lua function that sees raw key names before the keymaps.
 #[derive(Debug, Clone)]
 pub struct RawInterceptor {
     pub id: u64,
@@ -26,21 +18,14 @@ pub struct RawInterceptor {
     pub context: Option<Context>,
 }
 
-/// Where the keyboard is and what it is in the middle of.
 #[derive(Debug, Default)]
 pub struct KeyState {
-    /// The explicitly focused named context (popup and panel focus still
-    /// take precedence).
     pub focused_context: Option<Context>,
-    /// A key sequence typed so far, the action its prefix would also run,
-    /// the context it started in, and when.
     pub pending_keys: Vec<Key>,
     pub pending_action: Option<Action>,
     pub pending_context: Option<Context>,
     pub pending_since: Option<Instant>,
     pub raw_interceptors: Vec<RawInterceptor>,
-    /// Builtin actions whose `bone.ui.actions` handler is running (so a
-    /// handler that runs its own action gets the built-in one).
     pub in_actions: Vec<Builtin>,
 }
 
@@ -80,7 +65,6 @@ pub(super) fn dispatch<H: Host>(
     })
 }
 
-/// `opts.context` of a raw interceptor: none for every context.
 fn raw_context_arg(opts: &Option<Table>) -> mlua::Result<Option<Context>> {
     opt(opts, "context")?.map(context_from_name).transpose()
 }
@@ -113,8 +97,6 @@ fn keymap_raw_del<H: Host>(h: &mut H, lua: &Lua, a: MultiValue) -> mlua::Result<
     }
 }
 
-/// What has the keyboard: a focused window, a focused panel (its context,
-/// or `panel`), a focused named context, else `main`.
 pub fn context_of(
     popups: &[popup::Popup],
     panels_: &[crate::panel::Panel],
@@ -169,14 +151,11 @@ pub fn delete_context<H: Host>(h: &mut H, ctx: &Context) -> Result<(), String> {
     Ok(())
 }
 
-/// When a pending key sequence gives up waiting (`bone.o.timeoutlen`).
 pub fn key_sequence_deadline<H: Host>(h: &mut H) -> Option<Instant> {
     let timeout = h.option_store().options.timeoutlen;
     (h.key_state().pending_since).map(|since| since + Duration::from_millis(timeout))
 }
 
-/// Expire a pending key sequence whose deadline has passed; called by the
-/// frontend's loop even when nothing is being redrawn.
 pub fn expire_key_sequence<H: Host>(h: &mut H) -> bool {
     if key_sequence_deadline(h).is_some_and(|deadline| Instant::now() >= deadline) {
         flush_pending(h);
@@ -187,7 +166,6 @@ pub fn expire_key_sequence<H: Host>(h: &mut H) -> bool {
     }
 }
 
-/// A pressed key.
 pub fn handle_key<H: Host>(h: &mut H, key: Key) {
     h.key_starting();
     let ctx = h.context();
@@ -207,10 +185,6 @@ pub fn handle_key<H: Host>(h: &mut H, key: Key) {
     h.prompt_changed();
 }
 
-/// A key a frontend's native text editor handles itself (typing, and the
-/// editing keys it does natively): the `key` event and raw interceptors see
-/// it as they see every other key. Whether an interceptor took it, in which
-/// case the editor must not.
 pub fn native_key<H: Host>(h: &mut H, key: Key) -> bool {
     h.key_starting();
     let ctx = h.context();
@@ -227,7 +201,6 @@ pub fn native_key<H: Host>(h: &mut H, key: Key) -> bool {
     true
 }
 
-/// Run an action as a key would.
 pub fn run<H: Host>(h: &mut H, action: Action) {
     h.changed();
     let _ = dispatch_action(h, action);
@@ -240,10 +213,6 @@ fn dispatch_key<H: Host>(h: &mut H, key: Key, allow_raw: bool) {
         return popup_key(h, key, allow_raw);
     }
     h.dismiss_message();
-    // A focused panel's own keys come first (not in the middle of a key
-    // sequence), after the `global` context: the keys that move between
-    // areas and the app's own, which no panel can take (unless it turned
-    // `global_keys` off, as a terminal does).
     if h.key_state().pending_keys.is_empty()
         && let Some(id) = h.focused_panel()
     {
@@ -257,7 +226,6 @@ fn dispatch_key<H: Host>(h: &mut H, key: Key, allow_raw: bool) {
     }
     let ctx = h.context();
     if ctx == Context::Popup {
-        // A panel key opened a popup; the key was used.
         return;
     }
     if allow_raw && raw_intercepts(h, &ctx, key) {
@@ -280,8 +248,6 @@ fn keymap_key<H: Host>(h: &mut H, ctx: Context, key: Key) {
 
     if let Some(action) = lookup.action {
         discard_pending(h);
-        // A Lua function on ctrl+c that errors (or passes the key on) must
-        // not leave bone without a way to quit.
         if let Action::Lua(id) = action
             && sequence == [Key::ctrl_c()]
         {
@@ -298,9 +264,6 @@ fn keymap_key<H: Host>(h: &mut H, ctx: Context, key: Key) {
     }
 
     if !had_pending {
-        // Keys all come from Lua. If its config is broken and nothing maps
-        // ctrl+c here, it still interrupts (directly, not through Lua), so
-        // bone can be quit.
         if key == Key::ctrl_c() {
             return h.interrupt();
         }
@@ -309,7 +272,6 @@ fn keymap_key<H: Host>(h: &mut H, ctx: Context, key: Key) {
     }
 
     finish_pending(h);
-    // The mismatching key was not consumed by the failed sequence.
     dispatch_key(h, key, false);
 }
 
@@ -319,7 +281,6 @@ fn replay_literal<H: Host>(h: &mut H, ctx: &Context, keys: &[Key]) {
     }
 }
 
-/// Run `action`; false when a Lua mapping passed the key on.
 fn dispatch_action<H: Host>(h: &mut H, action: Action) -> bool {
     h.changed();
     match action {
@@ -363,7 +324,6 @@ pub fn discard_pending<H: Host>(h: &mut H) {
     k.pending_since = None;
 }
 
-/// Finish a pending sequence now (its prefix's action, or its keys typed).
 pub fn flush_pending<H: Host>(h: &mut H) {
     if h.key_state().pending_keys.is_empty() {
         discard_pending(h);
@@ -373,8 +333,6 @@ pub fn flush_pending<H: Host>(h: &mut H) {
     h.prompt_changed();
 }
 
-/// The pending prefix's own action; when it has none (or it did nothing),
-/// its keys were not a sequence after all and are typed.
 fn finish_pending<H: Host>(h: &mut H) {
     let (keys, action, ctx) = take_pending(h);
     if action.is_none_or(|a| !dispatch_action(h, a)) && h.context() == ctx {
@@ -382,7 +340,6 @@ fn finish_pending<H: Host>(h: &mut H) {
     }
 }
 
-/// A key mapped in the `global` context (single keys only): run it.
 fn global_key<H: Host>(h: &mut H, key: Key) -> bool {
     let ctx = Context::Named("global".into());
     let lookup = h.keymap_store().keymaps.lookup(&ctx, &[key]);
@@ -412,8 +369,6 @@ fn raw_intercepts<H: Host>(h: &mut H, ctx: &Context, key: Key) -> bool {
     })
 }
 
-/// A key while a window has the keyboard: its own keys, then its `on_key`,
-/// then the `popup` keymaps.
 fn popup_key<H: Host>(h: &mut H, key: Key, allow_raw: bool) {
     let Some((guard, own, on_key)) = popup::focused(h.popups()).map(|top| {
         (
@@ -442,7 +397,6 @@ fn popup_key<H: Host>(h: &mut H, key: Key, allow_raw: bool) {
             Ok(Value::String(lua.create_string(&name)?))
         });
         h.changed();
-        // Returning nil or false passes the key on to the keymaps.
         if !matches!(r, None | Some(Value::Nil | Value::Boolean(false))) {
             discard_pending(h);
             return;
@@ -459,8 +413,6 @@ fn popup_key<H: Host>(h: &mut H, key: Key, allow_raw: bool) {
     keymap_key(h, ctx, key);
 }
 
-/// A focused panel's own keys: `keys[name](panel)`, then
-/// `on_key(name, panel)`. Returns whether the key was used.
 pub fn panel_key<H: Host>(h: &mut H, id: &str, key: Key) -> bool {
     let Some((own, on_key)) = panels::panel(h.panel_store().panels, id).map(|p| {
         (
@@ -487,7 +439,6 @@ pub fn panel_key<H: Host>(h: &mut H, id: &str, key: Key) -> bool {
             .into())
         });
         h.changed();
-        // nil or false passes the key on to the keymaps.
         return !matches!(
             r.as_ref().and_then(|v| v.front()),
             None | Some(Value::Nil | Value::Boolean(false))
@@ -496,8 +447,6 @@ pub fn panel_key<H: Host>(h: &mut H, id: &str, key: Key) -> bool {
     false
 }
 
-/// Scroll and dismiss actions while a panel has the keyboard. Returns
-/// whether `b` applied to the panel.
 pub fn panel_builtin<H: Host>(h: &mut H, b: Builtin) -> bool {
     use Builtin::*;
     let Some(id) = h.focused_panel() else {
@@ -525,8 +474,6 @@ pub fn panel_builtin<H: Host>(h: &mut H, b: Builtin) -> bool {
     true
 }
 
-/// Move the keyboard to the next (or previous) focusable panel; the prompt
-/// is part of the cycle.
 pub fn cycle_focus<H: Host>(h: &mut H, forward: bool) {
     let s = h.panel_store();
     let mut ring: Vec<Option<String>> = vec![None];
@@ -547,9 +494,6 @@ pub fn cycle_focus<H: Host>(h: &mut H, forward: bool) {
     let _ = panels::focus_panel(h, next.as_deref());
 }
 
-/// A built-in action: a focused panel's scrolling and dismiss, then what the
-/// frontend does to its prompt selection, then Lua's `bone.ui.actions`
-/// handler, then the frontend's own.
 pub fn builtin<H: Host>(h: &mut H, b: Builtin) {
     h.builtin_starting(b);
     if panel_builtin(h, b) {
@@ -564,8 +508,6 @@ pub fn builtin<H: Host>(h: &mut H, b: Builtin) {
     h.builtin_action(b);
 }
 
-/// Run `bone.ui.actions[name]` for a builtin action, if Lua set one.
-/// Returns whether it handled the action (it returned true).
 pub fn lua_action<H: Host>(h: &mut H, b: Builtin) -> bool {
     if !h.has_lua() || h.key_state().in_actions.contains(&b) {
         return false;
@@ -592,24 +534,15 @@ pub fn lua_action<H: Host>(h: &mut H, b: Builtin) -> bool {
     }
 }
 
-/// What became of a pointer event.
 pub struct Mouse {
-    /// A `mouse` handler returned true.
     pub handled: bool,
-    /// It was over a window, which owns it even if its handler closed it.
     pub popup: bool,
 }
 
-/// A pointer press, drag or release at cell `at`: Lua's `mouse` handlers
-/// get it with what is under it (a window and the cell in it; or the chat
-/// item and line, the layout leaf and the cell in it, and a panel and its
-/// line). The frontend does its default when neither took it.
 pub fn mouse<H: Host>(h: &mut H, action: &str, button: &str, at: (u16, u16)) -> Mouse {
     mouse_at(h, action, button, at, None)
 }
 
-/// `mouse`, from a frontend that also knows the pointer in pixels (`px`,
-/// `py` in the event).
 pub fn mouse_at<H: Host>(
     h: &mut H,
     action: &str,
@@ -634,7 +567,6 @@ pub fn mouse_at<H: Host>(
             ev["index"] = index.into();
             ev["line"] = line.into();
         }
-        // The layout leaf under it, with row and column from 1.
         if let Some((name, r)) = h.geometry().leaves.iter().find(|(_, r)| r.contains(x, y)) {
             ev["region"] = name.clone().into();
             ev["row"] = (y - r.y + 1).into();
@@ -643,10 +575,6 @@ pub fn mouse_at<H: Host>(
         if let Some((id, line)) = panels::hit(h.panel_store().panels, x, y) {
             ev["panel"] = id.clone().into();
             ev["panel_line"] = line.into();
-            // The content line is useful to widgets that forward pointer
-            // events to an embedded terminal. `panel_line` includes the
-            // panel's scroll offset; these coordinates stay local to the
-            // panel viewport.
             if let Some(p) = panels::panel(h.panel_store().panels, &id)
                 && let Some(area) = p.area
             {

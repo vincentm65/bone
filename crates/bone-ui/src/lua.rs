@@ -1,9 +1,3 @@
-//! The Lua API ops both frontends share. Each frontend's `bone._api(op, ...)`
-//! dispatcher tries [`dispatch`] first and handles the ops it hands back.
-//! Ops reach the frontend's state through [`Host`]: accessors that lend its
-//! own fields as `bone-ui` types, and the services only it has. See
-//! `docs/plans/gui-lua-host.md`.
-
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::Path;
@@ -32,40 +26,28 @@ use crate::options::{self, DynamicKind, DynamicOption, DynamicValue, Options};
 use crate::style::{Color, Modifier};
 use crate::theme::{StyleSpec, Theme};
 
-/// The registry table of Lua functions stored by id (keymaps, commands,
-/// autocmds, option callbacks...).
 pub const CALLBACKS: &str = "bone.callbacks";
 
-/// Something a plugin created, to remove when it unloads.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Owned {
-    /// A user command, with its callback (it may have been redefined since).
     Command(String, u64),
     Autocmd(u64),
-    /// A panel id, with its sequence number (the id may be reused).
     Panel(String, u64),
     Popup(u64),
     Job(u64),
     Option(String),
     Raw(u64),
     Context(Context),
-    /// Its README in `bone._docs`.
     Doc,
 }
 
-/// Who owns what: the plugin whose code is running, and what each plugin
-/// and stored callback belongs to.
 pub struct Owners<'a> {
-    /// `None` for the runtime and the user's config.
     pub owner: &'a mut Option<String>,
     pub callback_owner: &'a mut HashMap<u64, String>,
     pub owned: &'a mut HashMap<String, Vec<Owned>>,
-    /// The last id handed out for a stored callback (and autocmds).
     pub next_callback: &'a mut u64,
 }
 
-/// The options: the built-in ones, those Lua defined, values kept across a
-/// reload for options defined again, and a revision bumped on any change.
 pub struct OptionStore<'a> {
     pub options: &'a mut Options,
     pub dynamic: &'a mut HashMap<String, DynamicOption>,
@@ -73,30 +55,22 @@ pub struct OptionStore<'a> {
     pub rev: &'a mut u64,
 }
 
-/// The highlight groups, the colorscheme loaded last, and the revision that
-/// cached drawing depends on (shared with the options').
 pub struct Looks<'a> {
     pub theme: &'a mut Theme,
     pub colors_name: &'a mut Option<String>,
     pub rev: &'a mut u64,
 }
 
-/// The open chats, which one is on screen, and while a chat view draws,
-/// what it read (`render_deps`) and when it asked to be drawn again.
 pub struct ChatStore<'a, L> {
     pub chats: &'a mut Vec<ChatBuffer<L>>,
     pub current: usize,
-    /// The chat a view is drawing, which queries default to.
     pub rendering: Option<usize>,
     pub render_deps: &'a mut Option<Vec<Dep>>,
     pub render_expires: &'a mut Option<Instant>,
-    /// Numbers the items Lua adds to chats.
     pub lua_item_seq: &'a mut u64,
 }
 
 impl<L> ChatStore<'_, L> {
-    /// The chat a query is about: by session id, else the one being drawn
-    /// or on screen. `None` for a session no open chat has.
     pub fn data_chat(&self, session: Option<&str>) -> Option<&ChatBuffer<L>> {
         let buf = match session {
             Some(id) => find_chat(self.chats, id)?,
@@ -105,13 +79,11 @@ impl<L> ChatStore<'_, L> {
         self.chats.get(buf)
     }
 
-    /// See [`Indexed::signature`]; 0 for a chat that isn't open.
     pub fn signature(&self, f: &ItemFilter) -> u64 {
         self.data_chat(f.session.as_deref())
             .map_or(0, |c| Indexed::new(c).signature(f))
     }
 
-    /// Inside a chat view, remember that it read what `filter` matches.
     fn read(&mut self, filter: ItemFilter) {
         if self.render_deps.is_some() {
             let sig = self.signature(&filter);
@@ -122,13 +94,11 @@ impl<L> ChatStore<'_, L> {
     }
 }
 
-/// The keymaps, and which plugin last mapped each key.
 pub struct KeymapStore<'a> {
     pub keymaps: &'a mut Keymaps,
     pub owner: &'a mut HashMap<(Context, Vec<Key>), String>,
 }
 
-/// A slash command defined from Lua (`bone.cmd.create`).
 #[derive(Clone)]
 pub struct UserCommand {
     pub callback: u64,
@@ -138,14 +108,12 @@ pub struct UserCommand {
     pub args: Option<serde_json::Value>,
 }
 
-/// An event handler (`bone.on`).
 pub struct Autocmd {
     pub id: u64,
     pub event: String,
     pub callback: u64,
 }
 
-/// The one name of an event that has aliases.
 pub fn canonical_event(name: &str) -> &str {
     match name {
         "prompt" | "prompt_changed" | "prompt/changed" => "prompt/changed",
@@ -160,16 +128,13 @@ pub fn canonical_event(name: &str) -> &str {
     }
 }
 
-/// The last frame's layout, for `bone.ui.geometry` and pointer hits.
 #[derive(Debug, Default, Clone)]
 pub struct Geometry {
     pub leaves: Vec<(String, crate::layout::Rect)>,
     pub seps: Vec<(crate::layout::Rect, Vec<usize>)>,
 }
 
-/// What shared ops need from a frontend.
 pub trait Host {
-    /// The frontend's rendered line type, cached in its chats.
     type Line;
     fn chat_store(&mut self) -> ChatStore<'_, Self::Line>;
     fn owners(&mut self) -> Owners<'_>;
@@ -177,34 +142,23 @@ pub trait Host {
     fn autocmds(&mut self) -> &mut Vec<Autocmd>;
     fn keymap_store(&mut self) -> KeymapStore<'_>;
     fn looks(&mut self) -> Looks<'_>;
-    /// Where the user's config, plugins and libraries are.
     fn config_dir(&self) -> Option<&Path>;
-    /// Run Lua that may call the API again, from inside an op: the API is
-    /// bound afresh for it, as for the frontend's own Lua calls.
     fn with_api<R>(&mut self, body: impl FnOnce(&Lua) -> mlua::Result<R>) -> mlua::Result<R>;
-    /// The keymap context that has the keyboard: a focused popup or panel's,
-    /// a focused named context, or `main`.
     fn context(&self) -> Context;
     fn user_commands(&mut self) -> &mut HashMap<String, UserCommand>;
-    /// Run stored callback `id` with one argument; as `call_callback_multi`.
     fn call_callback(
         &mut self,
         id: u64,
         context: &str,
         arg: impl FnOnce(&Lua) -> mlua::Result<Value>,
     ) -> Option<Value>;
-    /// Run stored callback `id` with `args`, as the plugin that owns it; a
-    /// failure is reported as `context` and gives `None`.
     fn call_callback_multi(
         &mut self,
         id: u64,
         context: &str,
         args: impl FnOnce(&Lua) -> mlua::Result<MultiValue>,
     ) -> Option<MultiValue>;
-    /// Something on screen may have changed.
     fn changed(&mut self);
-    /// Run `f` as the plugin that owns callback `cb` (or as the user's
-    /// config), so what it creates belongs to that plugin.
     fn as_owner_of<R>(&mut self, cb: u64, f: impl FnOnce(&mut Self) -> R) -> R
     where
         Self: Sized,
@@ -217,8 +171,6 @@ pub trait Host {
         r
     }
 
-    // Services.
-    /// Send a core request; `then` runs on the UI thread with the reply.
     fn request_raw(
         &mut self,
         method: String,
@@ -226,116 +178,60 @@ pub trait Host {
         then: impl FnOnce(&mut Self, Result<serde_json::Value, String>) + Send + 'static,
     ) where
         Self: Sized;
-    /// Run `fut` in the background; `then` gets its output on the UI thread.
     fn spawn<T: Send + 'static>(
         &mut self,
         fut: impl Future<Output = T> + Send + 'static,
         then: impl FnOnce(&mut Self, T) + Send + 'static,
     ) where
         Self: Sized;
-    /// A plugin is being loaded or unloaded through the core: its files
-    /// change on purpose (the TUI's watcher takes that as no edit).
     fn plugin_files_changing(&mut self) {}
     fn info(&mut self, text: String);
     fn error(&mut self, text: String);
-    /// Report a Lua error from `context`.
     fn lua_error(&mut self, context: &str, e: &mlua::Error);
-    /// The saved settings, as the core last sent them.
     fn settings(&self) -> &serde_json::Value;
-    /// The chat `bone.session` is about.
     fn target_chat(&self) -> Option<usize>;
-    /// The prompt's text, pastes expanded.
     fn prompt_text(&self) -> String;
     fn prompt_images(&self) -> Vec<ImageAttachment>;
     fn set_prompt_images(&mut self, images: Vec<ImageAttachment>) -> Result<(), String>;
-    /// Replace the prompt's text.
     fn set_prompt_text(&mut self, text: &str);
-    /// `bone.prompt.info()`: text, images, lines, cursor, selection, and
-    /// whether history is being browsed.
     fn prompt_info(&mut self, lua: &Lua) -> mlua::Result<Table>;
-    /// The prompt has no text and no images.
     fn prompt_empty(&self) -> bool;
-    /// Remember a command run in the chat on screen for recall.
     fn history_add(&mut self, text: &str);
-    /// The id of the panel with the keyboard.
     fn focused_panel(&self) -> Option<String>;
-    /// The managed shell processes of the session on screen.
     fn process_list(&self) -> Vec<ProcessSnapshot>;
-    /// What is kept of them (see `processes`).
     fn processes(&mut self) -> &mut processes::Processes;
-    /// Where the chat is scrolled, in the frontend's rows (`bone.chat.view`).
     fn chat_view(&self) -> serde_json::Value;
-    /// `bone.ui` changed: draw it all again, retrying parts that failed.
     fn refresh_ui(&mut self);
-    /// Put `text` on the system clipboard.
     fn clipboard_copy(&mut self, text: String);
-    /// This frontend's checks for `/health`: `{ name, status, message }`.
     fn frontend_health(&self) -> Vec<serde_json::Value>;
 
-    // Drawing through Lua.
-    /// The Lua state is up.
     fn has_lua(&self) -> bool;
-    /// `bone.ui` functions that failed, skipped until the UI is refreshed.
     fn ui_broken(&mut self) -> &mut HashSet<String>;
-    /// Bumped when views, or options and colors, change: part of every
-    /// cached chat row's key.
     fn generation(&self) -> (u64, u64);
-    /// When the chat on screen next needs drawing for a view's timer.
     fn chat_expiry(&mut self) -> &mut Option<Instant>;
-    /// When the UI next needs a frame without redrawing cached chat rows
-    /// (`bone.ui.refresh_in`).
     fn ui_expiry(&mut self) -> &mut Option<Instant>;
-    /// The Lua state, for reading `bone.ui` without calling the API.
     fn lua(&self) -> Option<Lua>;
-    /// The spinner's frames (`bone.ui.spinner`), read once per frame.
     fn spinner(&mut self) -> &mut crate::model::Spinner;
-    /// How many `bone.job` jobs are running.
     fn jobs_running(&self) -> usize;
-    /// The `bone.job` jobs.
     fn jobs(&mut self) -> &mut crate::jobs::Jobs;
-    /// Where job tasks report: each event is to reach `jobs::event` on the
-    /// UI thread.
     fn job_sink(&self) -> crate::jobs::Sink;
-    /// What a reload in progress hands over (see `handover`).
     fn handover(&mut self) -> &mut handover::Handover;
-    /// The width of the whole window, in columns.
     fn screen_cols(&self) -> u16;
-    /// Chat `buf`'s prompt has the keyboard (it is on screen and no popup
-    /// or panel has it).
     fn prompt_focused(&self, buf: usize) -> bool;
-    /// Where each layout leaf, and each column separator (with the path to
-    /// the column after it), was drawn last frame, in character units.
-    /// The GUI has no cell layout, so this is empty there.
     fn geometry(&self) -> Geometry {
         Geometry::default()
     }
-    /// The open Lua windows.
     fn popups(&mut self) -> &mut Vec<crate::popup::Popup>;
-    /// The chat item at cell `(x, y)` and the line of it there (both from
-    /// 1), from where the chat on screen is scrolled. The GUI's node view
-    /// has no cells under the pointer, so this is `None` there.
     fn chat_at(&self, _x: u16, _y: u16) -> Option<(usize, usize)> {
         None
     }
-    /// The panels, and which one has the keyboard.
     fn panel_store(&mut self) -> panels::PanelStore<'_>;
-    /// The known plugins and their shutdown hooks.
     fn plugin_store(&mut self) -> plugins::PluginStore<'_>;
-    /// What a plugin, the user's config or a project runs in this
-    /// frontend, in order: `ui.lua`, then its own (`tui.lua`, `gui.lua`).
     fn config_files(&self) -> &'static [&'static str];
-    /// Which frontend this is: whose library it draws with.
     fn side(&self) -> bone_lua::Side;
-    /// `/tui use` chose another library (`prev` was in use): load the UI
-    /// again, outside the op, and go back to `prev` if it does not load.
     fn library_changed(&mut self, prev: String);
-    /// Where this frontend runs, for finding a project's `.bone/`; new
-    /// sessions start here.
     fn cwd(&self) -> &str;
-    /// New sessions start in `dir` from now on (`/cd`). A session keeps
-    /// the directory it was created in.
     fn set_cwd(&mut self, dir: String);
-    /// Stop job `id` without calling back; the callbacks it held.
     fn cancel_job(&mut self, id: u64) -> Vec<u64>
     where
         Self: Sized,
@@ -343,7 +239,6 @@ pub trait Host {
         jobs::cancel(self, id);
         self.jobs().forget_callbacks(id)
     }
-    /// Keys typed toward a sequence go through now (the focus is moving).
     fn flush_keys(&mut self)
     where
         Self: Sized,
@@ -351,31 +246,19 @@ pub trait Host {
         input::flush_pending(self);
     }
 
-    // Keys (see `input`).
-    /// Where the keyboard is and the key sequence in progress.
     fn key_state(&mut self) -> &mut input::KeyState;
-    /// A key arrived, before anything handles it.
     fn key_starting(&mut self) {}
-    /// A key or action is done: the prompt may have changed.
     fn prompt_changed(&mut self) {}
-    /// Keys outside a window clear a shown message.
     fn dismiss_message(&mut self) {}
-    /// A key no keymap took, in context `ctx`: text goes to the prompt
-    /// while it has the keyboard.
     fn type_key(&mut self, ctx: &Context, key: Key);
-    /// ctrl+c with nothing else to do.
     fn interrupt(&mut self);
-    /// Before any part of built-in action `b` runs.
     fn builtin_starting(&mut self, _b: Builtin) {}
-    /// What `b` does to a selection in the prompt; true if that was all.
     fn builtin_on_selection(&mut self, _b: Builtin) -> bool {
         false
     }
-    /// What built-in action `b` does when neither a panel nor Lua took it.
     fn builtin_action(&mut self, b: Builtin);
 }
 
-/// Run shared op `op`, or give `a` back for the frontend's own dispatcher.
 pub fn dispatch<H: Host>(
     h: &mut H,
     lua: &Lua,
@@ -492,8 +375,6 @@ pub fn dispatch<H: Host>(
     })
 }
 
-// ---- helpers ---------------------------------------------------------------
-
 pub fn args<T: FromLuaMulti>(lua: &Lua, args: MultiValue) -> mlua::Result<T> {
     T::from_lua_multi(args, lua)
 }
@@ -502,7 +383,6 @@ pub fn ret(lua: &Lua, v: impl IntoLuaMulti) -> mlua::Result<MultiValue> {
     v.into_lua_multi(lua)
 }
 
-/// Return `v` to Lua as a value.
 pub fn json(lua: &Lua, v: &serde_json::Value) -> mlua::Result<MultiValue> {
     ret(lua, to_lua(lua, v)?)
 }
@@ -511,7 +391,6 @@ pub fn err(msg: impl Into<String>) -> mlua::Error {
     mlua::Error::runtime(msg.into())
 }
 
-/// `opts[k]`, for an optional options table.
 pub fn opt<T: FromLua>(opts: &Option<Table>, k: &str) -> mlua::Result<Option<T>> {
     match opts {
         Some(o) => o.get(k),
@@ -519,7 +398,6 @@ pub fn opt<T: FromLua>(opts: &Option<Table>, k: &str) -> mlua::Result<Option<T>>
     }
 }
 
-/// Keep `f` for later calls by id; it belongs to the plugin running now.
 pub fn store_callback<H: Host>(h: &mut H, lua: &Lua, f: Function) -> mlua::Result<u64> {
     let o = h.owners();
     *o.next_callback += 1;
@@ -536,7 +414,6 @@ pub fn drop_callback(lua: &Lua, id: u64) -> mlua::Result<()> {
         .set(id, Value::Nil)
 }
 
-/// Record that the plugin running now created `what`.
 pub fn own<H: Host>(h: &mut H, what: Owned) {
     let o = h.owners();
     if let Some(owner) = o.owner {
@@ -544,7 +421,6 @@ pub fn own<H: Host>(h: &mut H, what: Owned) {
     }
 }
 
-/// `opts.context`: a keymap context name (default `main`).
 pub fn context_arg(opts: &Option<Table>) -> mlua::Result<Context> {
     match opt::<String>(opts, "context")? {
         None => Ok(Context::Main),
@@ -561,7 +437,6 @@ pub fn context_from_name(name: String) -> mlua::Result<Context> {
         .ok_or_else(|| err(format!("invalid context {name:?} (bad context name)")))
 }
 
-/// `opts.fallback` (or `fallbacks`): a context name or a list of them.
 pub fn fallback_arg(opts: &Option<Table>) -> mlua::Result<Option<Vec<Context>>> {
     let Some(opts) = opts else { return Ok(None) };
     let value = match opts.get::<Value>("fallback")? {
@@ -583,15 +458,12 @@ pub fn fallback_arg(opts: &Option<Table>) -> mlua::Result<Option<Vec<Context>>> 
     }
 }
 
-/// Lowercase letters, digits and `_`, starting with a letter.
 pub fn valid_dynamic_name(name: &str) -> bool {
     name.starts_with(|c: char| c.is_ascii_lowercase())
         && name
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }
-
-// ---- options ---------------------------------------------------------------
 
 pub fn dynamic_from_lua(
     value: Value,
@@ -712,8 +584,6 @@ fn dynamic_option_arg<'a>(
     None
 }
 
-/// Apply one option argument (`bone.o.apply`) to a dynamic option. `None`
-/// means the argument belongs to the fixed Rust options instead.
 pub fn apply_dynamic_option<H: Host>(
     h: &mut H,
     arg: &str,
@@ -849,7 +719,6 @@ fn opt_define<H: Host>(h: &mut H, lua: &Lua, a: MultiValue) -> mlua::Result<Mult
     if h.option_store().dynamic.contains_key(&name) {
         return Err(err(format!("option already defined: {name}")));
     }
-    // After a reload, an option defined again keeps its value.
     let previous = h.option_store().carried.get(&name).cloned();
     let requested = opt::<String>(&opts, "type")?
         .map(|name| {
@@ -981,9 +850,6 @@ fn opt_list<H: Host>(h: &mut H, lua: &Lua) -> mlua::Result<MultiValue> {
     ret(lua, all)
 }
 
-// ---- events ----------------------------------------------------------------
-
-/// Run the handlers of `event` with `data`; what they returned.
 pub fn fire<H: Host>(h: &mut H, event: &str, data: serde_json::Value) -> Vec<Value> {
     let event = canonical_event(event);
     let cbs: Vec<(u64, u64)> = h
@@ -994,7 +860,6 @@ pub fn fire<H: Host>(h: &mut H, event: &str, data: serde_json::Value) -> Vec<Val
         .collect();
     let mut out = Vec::new();
     for (id, cb) in cbs {
-        // An earlier handler may have removed this one.
         if !h.autocmds().iter().any(|a| a.id == id) {
             continue;
         }
@@ -1007,9 +872,6 @@ pub fn fire<H: Host>(h: &mut H, event: &str, data: serde_json::Value) -> Vec<Val
     out
 }
 
-/// Run the `submit` handlers on a message about to be sent. `None` when one
-/// returned `false` (cancel); else the text to send, as a handler that
-/// returned a string rewrote it.
 pub fn fire_submit<H: Host>(h: &mut H, text: &str, images: &[ImageAttachment]) -> Option<String> {
     let data = serde_json::json!({ "text": text, "images": images });
     let mut text = text.to_owned();
@@ -1054,8 +916,6 @@ fn off<H: Host>(h: &mut H, lua: &Lua, a: MultiValue) -> mlua::Result<MultiValue>
     ret(lua, ())
 }
 
-// ---- commands --------------------------------------------------------------
-
 fn command_create<H: Host>(h: &mut H, lua: &Lua, a: MultiValue) -> mlua::Result<MultiValue> {
     let (name, f, opts): (String, Function, Option<Table>) = args(lua, a)?;
     let valid = name.starts_with(|c: char| c.is_ascii_lowercase())
@@ -1088,7 +948,6 @@ fn command_create<H: Host>(h: &mut H, lua: &Lua, a: MultiValue) -> mlua::Result<
         return Err(err(format!("/{name} is already a user command")));
     }
     for (index, alias) in aliases.iter().enumerate() {
-        // Any word without spaces or "/" (so "?" can be /help's).
         let valid =
             !alias.is_empty() && !alias.contains(char::is_whitespace) && !alias.contains('/');
         if !valid {
@@ -1194,12 +1053,9 @@ fn command_complete<H: Host>(h: &mut H, lua: &Lua, a: MultiValue) -> mlua::Resul
     let Some(cb) = h.user_commands().get(&name).and_then(|c| c.completion) else {
         return ret(lua, Value::Nil);
     };
-    // Errors are reported like any callback's; the menu shows nothing.
     let r = h.call_callback(cb, "command completion", |_| Ok(ctx));
     ret(lua, r.unwrap_or(Value::Nil))
 }
-
-// ---- keymaps ---------------------------------------------------------------
 
 fn keymap_set<H: Host>(h: &mut H, lua: &Lua, a: MultiValue) -> mlua::Result<MultiValue> {
     let (key, rhs, opts): (String, Value, Option<Table>) = args(lua, a)?;
@@ -1272,8 +1128,6 @@ fn keymap_list<H: Host>(h: &mut H, lua: &Lua) -> mlua::Result<MultiValue> {
     ret(lua, to_lua(lua, &serde_json::Value::Array(list))?)
 }
 
-// ---- highlights ------------------------------------------------------------
-
 fn hl_set<H: Host>(h: &mut H, lua: &Lua, a: MultiValue) -> mlua::Result<MultiValue> {
     let (name, spec): (String, Table) = args(lua, a)?;
     let spec = StyleSpec {
@@ -1297,7 +1151,6 @@ fn hl_set<H: Host>(h: &mut H, lua: &Lua, a: MultiValue) -> mlua::Result<MultiVal
     ret(lua, ())
 }
 
-/// A color as `parse_color` reads it back.
 fn fmt_color(c: Color) -> String {
     match c {
         Color::Rgb(r, g, b) => format!("#{r:02x}{g:02x}{b:02x}"),
@@ -1333,8 +1186,6 @@ fn colorscheme_op<H: Host>(h: &mut H, lua: &Lua, a: MultiValue) -> mlua::Result<
     ret(lua, ())
 }
 
-/// Load `colors/<name>.lua`: the user's, then a plugin's, then the
-/// library's or built-in one.
 pub fn colorscheme<H: Host>(h: &mut H, name: &str) -> Result<(), String> {
     if name.is_empty() || name.contains(['/', '\\', '.']) {
         return Err(format!("bad colorscheme name {name:?}"));
@@ -1355,9 +1206,6 @@ pub fn colorscheme<H: Host>(h: &mut H, name: &str) -> Result<(), String> {
         })
         .or_else(|| bone_lua::frontend_runtime_source(dir.as_deref(), h.side(), &rel))
         .ok_or_else(|| format!("no colorscheme named {name}"))?;
-    // Its `bone.hl.set` calls replace the previous colorscheme's groups;
-    // the UI's, plugins' and the user's stay. One loaded from inside
-    // another colorscheme adds to it.
     let saved = h.looks().theme.begin_scheme();
     let outer = saved.is_some();
     let loaded = h.with_api(|lua| lua.load(src).set_name(format!("@{chunk}")).exec());
@@ -1372,9 +1220,6 @@ pub fn colorscheme<H: Host>(h: &mut H, name: &str) -> Result<(), String> {
     Ok(())
 }
 
-// ---- chat data -------------------------------------------------------------
-
-/// `bone.chat.items` options as a filter.
 pub fn item_filter(opts: &Option<Table>) -> mlua::Result<ItemFilter> {
     let Some(o) = opts else {
         return Ok(Default::default());
@@ -1406,7 +1251,6 @@ pub fn item_filter(opts: &Option<Table>) -> mlua::Result<ItemFilter> {
     })
 }
 
-/// A table of fields for a Lua chat item, as a JSON object.
 fn lua_fields(v: Value) -> mlua::Result<serde_json::Map<String, serde_json::Value>> {
     match v {
         Value::Nil => Ok(Default::default()),
@@ -1429,7 +1273,6 @@ fn chat_items<H: Host>(h: &mut H, lua: &Lua, a: MultiValue) -> mlua::Result<Mult
     let items = c
         .data_chat(filter.session.as_deref())
         .map_or_else(Vec::new, |chat| Indexed::new(chat).query(&filter));
-    // Inside a chat view: what it read decides when it is redrawn.
     c.read(filter);
     ret(lua, to_lua(lua, &serde_json::Value::Array(items))?)
 }
@@ -1512,7 +1355,6 @@ fn chat_turns<H: Host>(h: &mut H, lua: &Lua, a: MultiValue) -> mlua::Result<Mult
     let opts: Option<Table> = args(lua, a)?;
     let session = opt::<String>(&opts, "session")?;
     let mut c = h.chat_store();
-    // Inside a chat view, turns depend on every item of the chat.
     c.read(ItemFilter {
         session: session.clone(),
         ..Default::default()
@@ -1543,9 +1385,6 @@ fn chat_sessions<H: Host>(h: &mut H, lua: &Lua) -> mlua::Result<MultiValue> {
     ret(lua, to_lua(lua, &serde_json::Value::Array(all))?)
 }
 
-// ---- the core and the frontend ---------------------------------------------
-
-/// `images = {}` from Lua is an empty object; requests want a list.
 fn normalize_image_lists(value: &mut serde_json::Value) {
     match value {
         serde_json::Value::Object(map) => {
@@ -1567,13 +1406,10 @@ fn normalize_image_lists(value: &mut serde_json::Value) {
     }
 }
 
-/// Call one-shot callback `cb` with a result, `(value)` or `(nil, error)`,
-/// as its owner; then forget it.
 fn deliver<H: Host>(h: &mut H, cb: u64, r: Result<serde_json::Value, String>, context: &str) {
     let called = h.as_owner_of(cb, |h| {
         h.with_api(|lua| {
             let cbs: Table = lua.named_registry_value(CALLBACKS)?;
-            // Gone with a Lua state a reload replaced or rejected.
             let Some(f) = cbs.get::<Option<Function>>(cb)? else {
                 return Ok(());
             };
@@ -1599,7 +1435,6 @@ fn request<H: Host>(h: &mut H, lua: &Lua, a: MultiValue) -> mlua::Result<MultiVa
         method.as_str(),
         "plugin/load" | "plugin/unload" | "plugin/reload"
     );
-    // Plugin files changed on purpose, before and in the callback.
     if plugin {
         h.plugin_files_changing();
     }
@@ -1619,8 +1454,6 @@ fn request<H: Host>(h: &mut H, lua: &Lua, a: MultiValue) -> mlua::Result<MultiVa
     ret(lua, ())
 }
 
-/// Background work (bone.system, bone.http, bone.defer), then the callback
-/// with the result, or (nil, error).
 fn wait<H: Host>(h: &mut H, lua: &Lua, a: MultiValue) -> mlua::Result<MultiValue> {
     let (spec, f): (Value, Option<Function>) = args(lua, a)?;
     let spec = from_lua(&spec)?;
@@ -1691,10 +1524,6 @@ fn process_list<H: Host>(h: &mut H, lua: &Lua) -> mlua::Result<MultiValue> {
     ret(lua, to_lua(lua, &serde_json::Value::Array(list))?)
 }
 
-// ---- drawing chats through Lua views ---------------------------------------
-
-/// Run Lua that may fail; a failure is reported once and `name` is skipped
-/// until the UI is refreshed (`bone.ui.refresh`, or redefining it).
 pub fn guarded<H: Host, R>(
     h: &mut H,
     name: &str,
@@ -1716,8 +1545,6 @@ pub fn guarded<H: Host, R>(
     }
 }
 
-/// What part of a chat is on screen: its first row, how many rows, and
-/// whether it follows the end.
 #[derive(Clone, Copy, Debug)]
 pub struct ChatView {
     pub top: usize,
@@ -1725,16 +1552,9 @@ pub struct ChatView {
     pub follow: bool,
 }
 
-/// How long one frame spends rendering items that are not on screen; the
-/// rest wait for the next frame, so opening a long session stays quick.
 const RENDER_BUDGET: Duration = Duration::from_millis(25);
 
-/// Forget the cached items of chat `buf` whose view read chat data that has
-/// changed since (`bone.chat.items` and `bone.chat.item` record what a view
-/// read); returns the data generation they were checked at.
 pub fn check_chat_deps<H: Host>(h: &mut H, buf: usize) -> u64 {
-    // Views that read other chat data are drawn again when it changed.
-    // Unchanged since the last walk: nothing cached can have gone stale.
     let data = crate::data::generation(h.chat_store().chats);
     if h.chat_store()
         .chats
@@ -1745,7 +1565,6 @@ pub fn check_chat_deps<H: Host>(h: &mut H, buf: usize) -> u64 {
     }
     let c = h.chat_store();
     let checked: Vec<_> = {
-        // Each chat is indexed once, not once per view that read it.
         let mut chats = HashMap::new();
         c.chats[buf]
             .unchecked_deps(data)
@@ -1772,12 +1591,6 @@ pub fn check_chat_deps<H: Host>(h: &mut H, buf: usize) -> u64 {
     data
 }
 
-/// Render the stale items of chat `buf` through `bone.ui.views` at
-/// `width_cols` and cache them: the ones on screen (`view`) first, then the
-/// others nearest to them, for up to [`RENDER_BUDGET`]; if some are left
-/// the chat asks for another frame. `line` lays out one line of a view's
-/// items; `bare` is an item's rows when no view applies. Returns the top
-/// row that keeps the same text at the top of the screen.
 pub fn render_chat<H: Host>(
     h: &mut H,
     buf: usize,
@@ -1825,7 +1638,6 @@ pub fn render_chat<H: Host>(
     let now = pending.then(Instant::now);
     let at = h.chat_expiry();
     *at = (*at).into_iter().chain(expiry).chain(now).min();
-    // Rows drawn above the top move it down by as many.
     let rows = h.chat_store().chats[buf].item_rows();
     anchor
         .and_then(|(index, line)| {
@@ -1835,9 +1647,6 @@ pub fn render_chat<H: Host>(
         .unwrap_or(view.top)
 }
 
-/// `stale` reordered so the items on screen come first, then the rest by
-/// how far they are from the screen; and how many are on screen. Where an
-/// item has no rows yet, it is taken to be one row.
 fn visible_first<L>(
     chat: &ChatBuffer<L>,
     items: &[ChatItem],
@@ -1848,8 +1657,6 @@ fn visible_first<L>(
     if stale.is_empty() {
         return (stale, 0);
     }
-    // Indexes are 1-based. Following, the screen ends at the last item;
-    // otherwise it starts at the item at the top.
     let from = match anchor {
         Some((index, _)) => index,
         None if view.follow => items.len(),
@@ -1902,7 +1709,6 @@ fn render_item<H: Host>(
             return Ok(None);
         };
         let v = f.call::<Value>((to_lua(lua, &data)?, to_lua(lua, &ctx)?))?;
-        // nil hides the item.
         Ok(Some(crate::model::parse_lines_copy(v)?.unwrap_or_default()))
     })
     .flatten();
@@ -1915,9 +1721,6 @@ fn render_item<H: Host>(
     }
 }
 
-// ---- running commands ------------------------------------------------------
-
-/// Send typed request `M`; `then` gets its typed result on the UI thread.
 pub(crate) fn request_typed<H: Host, M: bone_proto::Method>(
     h: &mut H,
     params: M::Params,
@@ -1939,8 +1742,6 @@ fn cmd<H: Host>(h: &mut H, lua: &Lua, a: MultiValue) -> mlua::Result<MultiValue>
     ret(lua, ())
 }
 
-/// Run a command line (with or without the leading `/`): a command Lua
-/// defined, with its arguments parsed by its spec.
 pub fn execute<H: Host>(h: &mut H, line: &str) {
     let line = line.trim().trim_start_matches('/');
     let (word, args) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
@@ -1973,16 +1774,12 @@ pub fn execute<H: Host>(h: &mut H, line: &str) {
         if let Some(parsed) = parsed {
             let value = to_lua(lua, &parsed)?;
             t.set("arguments", value.clone())?;
-            // `parsed` is an explicit alias for plugins that prefer not to
-            // overload the word "arguments".
             t.set("parsed", value)?;
         }
         Ok(Value::Table(t))
     });
 }
 
-/// `bone.ui.geometry()`: the leaves drawn last frame (empty ones left out)
-/// and the column separators.
 fn geometry(g: &Geometry) -> serde_json::Value {
     let rect = |r: &crate::layout::Rect| serde_json::json!({ "x": r.x, "y": r.y, "width": r.width, "height": r.height });
     let leaves: Vec<_> = (g.leaves.iter())
@@ -2003,11 +1800,8 @@ fn geometry(g: &Geometry) -> serde_json::Value {
     serde_json::json!({ "leaves": leaves, "seps": seps })
 }
 
-// ---- windows ---------------------------------------------------------------
-
 use crate::popup::{self, Popup};
 
-/// The focus moved: `focus/changed` with what has the keyboard.
 pub fn emit_focus_changed<H: Host>(h: &mut H) {
     let data = serde_json::json!({
         "context": h.context().name(),
@@ -2021,8 +1815,6 @@ fn focused_popup<H: Host>(h: &mut H) -> Option<u64> {
     popup::focused(h.popups()).map(|p| p.id)
 }
 
-/// Set the fields of a window that `spec` names (for opening and
-/// `bone.ui.update`). Replaced callbacks are released.
 fn apply_win_spec<H: Host>(h: &mut H, lua: &Lua, p: &mut Popup, spec: &Table) -> mlua::Result<()> {
     match spec.get::<Value>("lines")? {
         Value::Nil => {}
@@ -2071,7 +1863,6 @@ fn apply_win_spec<H: Host>(h: &mut H, lua: &Lua, p: &mut Popup, spec: &Table) ->
     if let Some(ms) = spec.get::<Option<u64>>("guard")? {
         p.guard = Duration::from_millis(ms);
     }
-    // Size and position: a number sets, false goes back to automatic.
     let num = |k: &str| -> mlua::Result<Option<Option<i64>>> {
         Ok(match spec.get::<Value>(k)? {
             Value::Nil => None,
@@ -2171,13 +1962,10 @@ fn popup_close<H: Host>(h: &mut H, lua: &Lua, a: MultiValue) -> mlua::Result<Mul
     ret(lua, ())
 }
 
-/// Size and place every window, bottom first, recording where each went;
-/// what to paint, in that order: its id, area and lines.
 pub fn layout_popups<H: Host>(
     h: &mut H,
     anchors: &popup::Anchors,
 ) -> Vec<(u64, crate::layout::Rect, Vec<Vec<crate::model::Item>>)> {
-    // Skipped or zero-sized windows must not keep bounds from an earlier frame.
     for p in h.popups().iter_mut() {
         p.rect = None;
     }
@@ -2200,7 +1988,6 @@ pub fn layout_popups<H: Host>(
         let Some((rect, lines)) = placed else {
             continue;
         };
-        // A render callback may have closed the window.
         let Some(q) = h.popups().iter_mut().find(|q| q.id == p.id) else {
             continue;
         };

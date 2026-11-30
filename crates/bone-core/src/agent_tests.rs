@@ -1,5 +1,3 @@
-//! Agent loop tests against a scripted provider.
-
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -19,9 +17,7 @@ use crate::{Core, Event};
 
 enum Step {
     Reply(Completion),
-    /// Reply after this many milliseconds.
     Delay(u64, Completion),
-    /// Stream this text, then hang until cancelled.
     Hang(String),
     Fail(String),
 }
@@ -29,11 +25,8 @@ enum Step {
 #[derive(Default)]
 struct Scripted {
     steps: Mutex<VecDeque<Step>>,
-    /// Messages sent on each request (system prompt excluded).
     seen: Mutex<Vec<Vec<ChatMessage>>>,
-    /// Tool names offered on each request.
     tools: Mutex<Vec<Vec<String>>>,
-    /// The system prompt of each request.
     systems: Mutex<Vec<String>>,
 }
 
@@ -96,7 +89,6 @@ fn calls(calls: &[(&str, &str, Value)]) -> Step {
             .map(|(id, name, args)| ToolCall {
                 id: (*id).into(),
                 name: (*name).into(),
-                // A JSON string stands for raw (possibly invalid) argument text.
                 arguments: args
                     .as_str()
                     .map_or_else(|| args.to_string(), str::to_owned),
@@ -138,12 +130,10 @@ impl Harness {
         Self::finish(core, provider, work, data).await
     }
 
-    /// A core running a small inline Lua fixture plus the runtime.
     async fn with_lua(core_lua: &str, steps: Vec<Step>) -> Self {
         Self::with_lua_data(core_lua, steps).await.0
     }
 
-    /// [`with_lua`], also handing back the config dir.
     async fn with_lua_data(core_lua: &str, steps: Vec<Step>) -> (Self, PathBuf) {
         let data = tempfile::tempdir().unwrap();
         let config_dir = data.path().to_path_buf();
@@ -214,7 +204,6 @@ impl Harness {
             .unwrap()
     }
 
-    /// Skip events until one of type `N`.
     async fn until<N: Notification>(&mut self) -> N::Params {
         loop {
             let e = self.next().await;
@@ -224,7 +213,6 @@ impl Harness {
         }
     }
 
-    /// The next session created on another's behalf.
     async fn child_created(&mut self) -> SessionInfo {
         loop {
             let info = self.until::<SessionCreated>().await;
@@ -297,7 +285,7 @@ async fn runs_tools_until_the_model_answers() {
         "hi"
     );
     let t = h.transcript().await;
-    assert_eq!(t.len(), 7, "{t:#?}"); // user, asst, tool, tool, asst, tool, asst
+    assert_eq!(t.len(), 7, "{t:#?}");
     assert!(!tool_result(&t[2]).1);
     assert!(tool_result(&t[3]).0.starts_with("Unknown tool \"nope\""));
     assert!(
@@ -315,7 +303,6 @@ async fn runs_tools_until_the_model_answers() {
         }
     );
 
-    // The model saw every tool result before answering.
     assert_eq!(h.provider.seen.lock().unwrap()[2].len(), 6);
 }
 
@@ -387,7 +374,6 @@ async fn hooks_run_at_every_step() {
         h.until::<TurnFinished>().await.outcome,
         TurnOutcome::Completed
     );
-    // Answering twice is an error.
     let err = h
         .call::<AskRespond>(AskRespondParams {
             ask_id: q.ask_id,
@@ -422,7 +408,6 @@ async fn hooks_run_at_every_step() {
             reasoning_state: None,
         }
     );
-    // The request hook removed a tool and added a message.
     assert!(!h.provider.tools.lock().unwrap()[0].contains(&"shell".to_owned()));
     assert_eq!(
         h.provider.seen.lock().unwrap()[0][0],
@@ -481,9 +466,6 @@ async fn turns_leave_usage_and_tool_calls_in_the_index() {
                 usage: Some(used(5, 1)),
                 ..Default::default()
             }),
-            // The relay's inner call: it answers through the turns' provider
-            // and is not recorded separately, but its usage rides up and is
-            // recorded once, as the relay's.
             Step::Reply(Completion {
                 content: "relay".into(),
                 usage: Some(used(9, 3)),
@@ -500,8 +482,6 @@ async fn turns_leave_usage_and_tool_calls_in_the_index() {
     h.start("go").await;
     h.until::<TurnFinished>().await;
     let sid = h.session_id.clone();
-    // Model calls outside the turn count too: from core Lua for the
-    // session, and from a client for none.
     let answer = h
         .call::<LuaCall>(LuaCallParams {
             name: "ask".into(),
@@ -512,7 +492,6 @@ async fn turns_leave_usage_and_tool_calls_in_the_index() {
         .await
         .unwrap();
     assert_eq!(answer, json!("lua"));
-    // The relay answers from core Lua and is counted once, not twice.
     let answer = h
         .call::<LuaCall>(LuaCallParams {
             name: "relay".into(),
@@ -594,7 +573,6 @@ async fn cancel_while_streaming_keeps_partial_text() {
     let delta = h.until::<MessageDelta>().await;
     assert_eq!(delta.text, "partial");
 
-    // A second turn on a busy session is refused.
     let err = h
         .call::<TurnStart>(TurnStartParams {
             session_id: h.session_id.clone(),
@@ -621,7 +599,6 @@ async fn cancel_while_streaming_keeps_partial_text() {
         }
     );
 
-    // The session is usable again.
     let turn = h.start("two").await;
     assert_eq!(turn, 2);
     assert_eq!(
@@ -653,7 +630,6 @@ async fn cancel_while_asking_closes_every_tool_call() {
         (Some("approval"), Some("shell"))
     );
     h.cancel().await;
-    // The question is dropped (answer null) and the turn ends, in either order.
     let (mut resolved, mut outcome) = (None, None);
     while resolved.is_none() || outcome.is_none() {
         let e = h.next().await;
@@ -667,7 +643,6 @@ async fn cancel_while_asking_closes_every_tool_call() {
     assert_eq!((resolved.ask_id, resolved.answer), (q.ask_id, Value::Null));
     assert_eq!(outcome, Some(TurnOutcome::Cancelled));
 
-    // Every tool call has a result, so the next request is well-formed.
     let t = h.transcript().await;
     assert_eq!(t.len(), 4, "{t:#?}");
     assert!(tool_result(&t[2]).1 && tool_result(&t[3]).1);
@@ -747,7 +722,6 @@ async fn health_check_reports_core_and_lua_checks() {
     };
     use bone_proto::methods::HealthStatus::*;
     assert_eq!(get("provider").0, Ok);
-    // "http://unused" is remote and has no key, and nothing answers there.
     assert_eq!(get("api key").0, Warn);
     assert_eq!(get("reachable").0, Error);
     assert_eq!(get("sessions").0, Ok);
@@ -758,10 +732,7 @@ async fn health_check_reports_core_and_lua_checks() {
     assert!(status == Error && msg.contains("oops"), "{msg}");
 }
 
-// ---- reloading the Lua configuration ----------------------------------------
-
 impl Harness {
-    /// Replace `core.lua` (with the test provider entry in front).
     fn write_core_lua(&self, core_lua: &str) {
         std::fs::write(
             self._data.path().join("core.lua"),
@@ -796,7 +767,6 @@ async fn reload_switches_config_but_running_turns_keep_theirs() {
     .await;
     h.start("first").await;
     h.until::<ToolStarted>().await;
-    // Reload while the old probe is still sleeping.
     h.write_core_lua(
         r#"bone.tool.register { name = "probe", run = function() return "new" end }
            bone.tool.register { name = "extra", run = function() return "" end }"#,
@@ -859,7 +829,6 @@ async fn core_plugins_load_and_unload_by_reloading() {
             },
         ]
     );
-    // Installed after startup: a reload picks it up.
     assert!(!h.tool_names().contains(&"p_tool".to_owned()));
     h.call::<CoreReload>(Empty {}).await.unwrap();
     assert!(h.tool_names().contains(&"p_tool".to_owned()));
@@ -868,7 +837,6 @@ async fn core_plugins_load_and_unload_by_reloading() {
     let r = h.call::<PluginUnload>(name()).await.unwrap();
     assert!(!r.plugins[0].loaded);
     assert!(!h.tool_names().contains(&"p_tool".to_owned()));
-    // Its shutdown hook ran on the outgoing configuration.
     assert!(h._data.path().join("state/core/p-bye.json").is_file());
     let r = h.call::<PluginLoad>(name()).await.unwrap();
     assert!(r.plugins[0].loaded);
@@ -910,7 +878,6 @@ async fn shutdown_errors_are_warnings_and_hooks_can_be_added_later() {
     h.start("go").await;
     h.until::<TurnFinished>().await;
     let t = h.transcript().await;
-    // Registered while the first call ran, the hook already sees its result.
     assert_eq!(tool_result(&t[2]).0, "result (seen)");
     assert_eq!(tool_result(&t[4]).0, "result (seen)");
 
@@ -937,7 +904,6 @@ async fn questions_survive_a_reload_and_ids_stay_unique() {
     h.start("first").await;
     let q1 = h.until::<AskRequested>().await;
     h.core.reload().await.unwrap();
-    // The old configuration still answers its own question.
     h.call::<AskRespond>(AskRespondParams {
         ask_id: q1.ask_id,
         answer: json!("yes"),
@@ -960,9 +926,6 @@ async fn questions_survive_a_reload_and_ids_stay_unique() {
     assert_eq!(tool_result(&t[6]).0, "again");
 }
 
-// ---- more hook points and session writes ------------------------------------
-
-/// Wait until `path` exists and return its text.
 async fn file_text(path: &std::path::Path) -> String {
     for _ in 0..200 {
         if let Ok(t) = std::fs::read_to_string(path) {
@@ -1005,12 +968,9 @@ async fn system_and_context_hooks_shape_each_request() {
             source: None,
         }]
     );
-    // The stored transcript is untouched.
     assert_eq!(h.transcript().await.len(), 4);
 }
 
-// Exercise the actual provider options as well as the usage metadata. The
-// scripted runtime default deliberately differs from the configured entries.
 async fn request_override_case(
     override_fields: &str,
     pin: Option<(&str, &str)>,
@@ -1075,7 +1035,6 @@ async fn request_override_case(
         Some(original.clone())
     );
 
-    // The next call does not inherit either request override.
     h.start("second").await;
     assert_eq!(
         h.until::<TurnFinished>().await.outcome,
@@ -1096,9 +1055,7 @@ async fn request_override_case(
 async fn request_hook_overrides_provider_and_model() {
     for (hook, pin, entry, model) in [
         ("provider = 'y', model = 'custom'", None, "y", "custom"),
-        // Provider only uses that entry's model.
         ("provider = 'y'", None, "y", "y-default"),
-        // Model only uses the selected entry, or the session's pin.
         ("model = 'custom'", None, "x", "custom"),
         (
             "model = 'custom'",
@@ -1156,7 +1113,6 @@ async fn request_error_hooks_can_retry() {
     .await;
     h.start("go").await;
     let finished = h.until::<TurnFinished>().await;
-    // The third failure of the second call is not retried.
     assert_eq!(
         finished.outcome,
         TurnOutcome::Failed {
@@ -1216,11 +1172,9 @@ async fn hooks_can_add_to_and_compact_the_transcript() {
     )
     .await;
     let first = h.start("go").await;
-    // The injection, then the compaction (turn_end runs before turn/finished).
     assert_eq!(h.until::<SessionUpdated>().await.reason, "append");
     assert_eq!(h.until::<SessionUpdated>().await.reason, "compact");
     h.until::<TurnFinished>().await;
-    // Mid tool calls the transcript cannot change.
     let seen = h.provider.seen.lock().unwrap().clone();
     let poke = seen[1].iter().find_map(|m| match m {
         ChatMessage::Tool { content, .. } => Some(content.clone()),
@@ -1232,13 +1186,11 @@ async fn hooks_can_add_to_and_compact_the_transcript() {
         ),
         "{seen:#?}"
     );
-    // The injected message reached the model on the next call.
     assert!(seen[1].contains(&ChatMessage::User {
         content: "remember: be brief".into(),
         images: Vec::new(),
         source: None,
     }));
-    // go, injected, assistant(poke), tool, done = 5 before compaction.
     let t = h.transcript().await;
     assert_eq!(
         t,
@@ -1248,7 +1200,6 @@ async fn hooks_can_add_to_and_compact_the_transcript() {
             source: None,
         }]
     );
-    // Turn ids keep counting, and the checkpoint survives a restart.
     let second = h.start("next").await;
     assert!(second > first);
     h.until::<TurnFinished>().await;
@@ -1265,8 +1216,6 @@ async fn hooks_can_add_to_and_compact_the_transcript() {
         }
     );
 }
-
-// ---- model calls ------------------------------------------------------------
 
 #[tokio::test]
 async fn lua_tools_call_the_model() {
@@ -1382,7 +1331,6 @@ async fn lua_tools_run_owned_child_sessions() {
     assert_eq!(owner.session_id, h.session_id);
     assert_eq!(owner.call_id.as_deref(), Some("c1"));
     assert_eq!(created.title.as_deref(), Some("helper"));
-    // The child's turn runs and is reported like any other.
     let started = h.until::<TurnStarted>().await;
     assert_eq!(started.session_id, created.session_id);
     loop {
@@ -1393,7 +1341,6 @@ async fn lua_tools_run_owned_child_sessions() {
     }
     let t = h.transcript().await;
     assert_eq!(tool_result(&t[2]).0, "completed:child answer|c1");
-    // The child keeps its transcript and owner on disk.
     let child: SessionMessagesResult = h
         .call::<SessionMessages>(SessionMessagesParams {
             session_id: created.session_id.clone(),
@@ -1470,7 +1417,6 @@ async fn clients_call_the_model_over_the_protocol() {
         Some(ChatMessage::Assistant { ref content, .. }) if content == "streamed answer"
     ));
 
-    // A call that hangs can be cancelled.
     let req = h
         .call::<ModelComplete>(ModelCompleteParams {
             provider: None,
@@ -1490,8 +1436,6 @@ async fn clients_call_the_model_over_the_protocol() {
     let done = h.until::<ModelCompleted>().await;
     assert_eq!(done.error.as_deref(), Some("cancelled"));
 }
-
-// ---- MCP ----------------------------------------------------------------------
 
 #[tokio::test]
 async fn mcp_tools_reach_the_model_and_survive_reloads() {
@@ -1550,7 +1494,6 @@ async fn mcp_tools_reach_the_model_and_survive_reloads() {
         .collect();
     assert_eq!(names, [("fromfile", "ready"), ("sh", "ready")]);
 
-    // Reloading with the same server keeps its process; changing it restarts it.
     let started = || std::fs::read_to_string(&starts).unwrap().lines().count();
     assert_eq!(started(), 1);
     h.write_core_lua(&(mcp("") + "\n-- something else changed"));
@@ -1560,14 +1503,11 @@ async fn mcp_tools_reach_the_model_and_survive_reloads() {
     h.core.reload().await.unwrap();
     h.core.mcp().ensure_ready(Duration::from_secs(10)).await;
     assert_eq!(started(), 2);
-    // And removing it stops it.
     h.write_core_lua("");
     h.core.reload().await.unwrap();
     assert!(h.call::<McpList>(Empty {}).await.unwrap().is_empty());
 }
 
-/// A server added with `on_call` waits until a plugin starts it, and an
-/// empty list is still a list after a hook has handed it on.
 #[tokio::test]
 async fn mcp_servers_can_wait_and_empty_lists_survive_hooks() {
     let fixtures = tempfile::tempdir().unwrap();
@@ -1609,10 +1549,7 @@ async fn mcp_servers_can_wait_and_empty_lists_survive_hooks() {
     assert!(tools[2].contains(&"sh_hello".to_owned()), "{tools:?}");
 }
 
-// ---- lua/call ------------------------------------------------------------------
-
 impl Harness {
-    /// `lua/call` for this session.
     async fn lua_call(
         &self,
         name: &str,
@@ -1670,8 +1607,6 @@ async fn clients_call_functions_core_lua_registered() {
     assert!(e.message.contains("nope"), "{e:?}");
 }
 
-// ---- compaction ------------------------------------------------------------------
-
 impl Harness {
     async fn compact(&self, clear: bool) -> Result<SessionCompactedParams, RpcError> {
         self.call::<SessionCompact>(SessionCompactParams {
@@ -1681,7 +1616,6 @@ impl Harness {
         .await
     }
 
-    /// The model calls' messages, last first.
     fn last_seen(&self) -> Vec<ChatMessage> {
         self.provider.seen.lock().unwrap().last().unwrap().clone()
     }
@@ -1735,14 +1669,12 @@ async fn compact_summarizes_for_the_model_and_keeps_the_transcript() {
     assert_eq!((done.messages, done.reason.as_str()), (2, "manual"));
     assert!(done.tokens_before > 0 && done.tokens_after > 0, "{done:?}");
     assert_eq!(h.until::<SessionCompacted>().await, done);
-    // The summarizer read the older turn, not the kept one.
     let read = h.last_seen();
     assert!(
         matches!(&read[0], ChatMessage::User { content, .. } if content.contains("USER: q1") && !content.contains("q2")),
         "{read:#?}"
     );
 
-    // The model gets the summary and handoff, then the kept turn word for word...
     h.start("q3").await;
     h.until::<TurnFinished>().await;
     let seen = h.last_seen();
@@ -1752,11 +1684,9 @@ async fn compact_summarizes_for_the_model_and_keeps_the_transcript() {
         "{seen:?}"
     );
     assert_eq!(&seen[1..], &[user("q2"), assistant("a2"), user("q3")]);
-    // ...while the transcript (what clients show) keeps everything.
     let t = h.transcript().await;
     assert_eq!(t.len(), 6, "{t:#?}");
     assert_eq!(t[0], user("q1"));
-    // And the summary is a record in the session file.
     let file = h
         ._data
         .path()
@@ -1767,9 +1697,6 @@ async fn compact_summarizes_for_the_model_and_keeps_the_transcript() {
 
 #[tokio::test]
 async fn compaction_uses_the_session_model_unless_explicitly_overridden() {
-    // Entries answer with the model they were called with, so the summary
-    // says who wrote it; the scripted runtime default is what a wrong
-    // choice would have said.
     for (named, expected) in [("nil", "session-model"), ("\"x\"", "x-default")] {
         let mut h = Harness::with_lua(
             &format!(
@@ -1891,7 +1818,6 @@ async fn the_limit_compacts_before_the_call() {
         vec![text("a1"), text("SUM"), text("a2")],
     )
     .await;
-    // Over the limit, but nothing older than the kept turn: sent as is.
     h.start("q1").await;
     h.until::<TurnFinished>().await;
     assert_eq!(h.last_seen(), vec![user("q1")]);
@@ -1901,8 +1827,6 @@ async fn the_limit_compacts_before_the_call() {
     let seen = h.last_seen();
     assert_handoff(&seen[0], "SUM");
     assert_eq!(&seen[1..], &[user("q2")]);
-    // A failed summary (in place, then from the rendered transcript) leaves
-    // the context intact; the end-of-turn check retries.
     h.provider.steps.lock().unwrap().extend([
         Step::Fail("summary unavailable".into()),
         Step::Fail("summary unavailable".into()),
@@ -1941,8 +1865,6 @@ async fn the_limit_summarizes_in_place_with_the_previous_request_as_prefix() {
     let tools = h.provider.tools.lock().unwrap().clone();
     let systems = h.provider.systems.lock().unwrap().clone();
     assert_eq!(seen.len(), 3, "{seen:#?}");
-    // The summary request is the call the turn was about to make, then the
-    // instruction: a continuation a prompt cache already holds.
     assert_eq!(&seen[1][..3], &[user("q1"), assistant("a1"), user("q2")]);
     assert_eq!(seen[1].len(), 4, "{:#?}", seen[1]);
     let ChatMessage::User { content, .. } = &seen[1][3] else {
@@ -1953,14 +1875,12 @@ async fn the_limit_summarizes_in_place_with_the_previous_request_as_prefix() {
     assert!(!tools[0].is_empty());
     assert_eq!(tools[1], tools[0]);
     assert_eq!(systems[1], systems[0]);
-    // The turn then goes on with the summary and the kept turn.
     assert_handoff(&seen[2][0], "SUM");
     assert_eq!(&seen[2][1..], &[user("q2")]);
 }
 
 #[tokio::test]
 async fn an_in_place_reply_with_a_tool_call_falls_back_to_the_rendered_transcript() {
-    // Text with a tool call is the model going on with the task, not a summary.
     let busy = Step::Reply(Completion {
         content: "Let me check first.".into(),
         tool_calls: vec![ToolCall {
@@ -1983,7 +1903,6 @@ async fn an_in_place_reply_with_a_tool_call_falls_back_to_the_rendered_transcrip
     let seen = h.provider.seen.lock().unwrap().clone();
     let tools = h.provider.tools.lock().unwrap().clone();
     assert_eq!(seen.len(), 4, "{seen:#?}");
-    // The fallback: the summarizer prompt, the transcript as text, no tools.
     assert!(tools[2].is_empty());
     let ChatMessage::User { content, .. } = &seen[2][0] else {
         panic!("not the rendered transcript: {:?}", seen[2]);
@@ -2007,7 +1926,6 @@ async fn cd_moves_the_session_and_tells_the_model_where() {
     assert!(h.call::<SessionCd>(cd("missing")).await.is_err());
     let to = h.call::<SessionCd>(cd("sub")).await.unwrap().cwd;
     assert_eq!(to, format!("{from}/sub"));
-    // The first message from the new directory says so; later ones do not.
     h.start("q2").await;
     h.until::<TurnFinished>().await;
     h.start("q3").await;
@@ -2020,7 +1938,6 @@ async fn cd_moves_the_session_and_tells_the_model_where() {
     assert!(content.starts_with(&format!("[The working directory changed from {from} to {to}.")));
     assert!(content.ends_with("\n\nq2"), "{content}");
     assert_eq!(seen[4], user("q3"));
-    // A fresh core finds it there, with the same note, and lists it there.
     let store = crate::session::SessionStore::new(h._data.path());
     let fresh = store.get(&h.session_id).unwrap();
     assert_eq!(fresh.lock().unwrap().info.cwd, to);
@@ -2042,9 +1959,6 @@ async fn provider_limits_override_the_global_limit_at_both_checks() {
         ).await;
         h.start("q1").await;
         if keep == 0 {
-            // Over the 1-token limit before the first call: the request is
-            // summarized (a1). Still over it after, so the reply (SUM) is
-            // not summarized again: compacting cannot get under this limit.
             assert_eq!(h.until::<SessionCompacted>().await.reason, "limit");
             h.until::<TurnFinished>().await;
         } else {
@@ -2080,9 +1994,6 @@ async fn provider_limits_follow_the_session_provider() {
 
 #[tokio::test]
 async fn tool_definitions_do_not_inflate_the_estimate() {
-    // ~100k tokens of tool definitions and a short transcript: the reply's
-    // usage is mostly the tools, so the estimate must count them, or the
-    // learned chars per token makes the next call look several times bigger.
     let used = |s: &str| {
         Step::Reply(Completion {
             content: s.into(),
@@ -2111,11 +2022,6 @@ async fn tool_definitions_do_not_inflate_the_estimate() {
 
 #[tokio::test]
 async fn a_long_tool_loop_compacts_again_without_a_new_user_message() {
-    // keep = 0 summarizes everything, so a turn whose tool loop outgrows
-    // the limit again after one compaction is compacted again. It used to
-    // wait for a user message after the summary, and a long run of tool
-    // calls (screenshots, say) went on past the limit until the server
-    // refused it.
     let mut h = Harness::with_lua(
         r#"bone.config.compact = { keep = 0, limit = 20000 }
         bone.tool.register { name = "look", run = function() return string.rep("x", 100000) end }"#,
@@ -2137,7 +2043,6 @@ async fn a_long_tool_loop_compacts_again_without_a_new_user_message() {
         TurnOutcome::Completed
     );
     assert!(h.provider.steps.lock().unwrap().is_empty());
-    // The last call got the second summary in place of the whole tool loop.
     let seen = h.last_seen();
     assert_eq!(seen.len(), 1, "{seen:#?}");
     let ChatMessage::User { content, .. } = &seen[0] else {
@@ -2148,8 +2053,6 @@ async fn a_long_tool_loop_compacts_again_without_a_new_user_message() {
         "{content}"
     );
 }
-
-// ---- parallel tool calls and output limits --------------------------------------
 
 const PARALLEL_TOOLS: &str = r#"
 log = {}
@@ -2185,7 +2088,6 @@ fn parallel_steps() -> Vec<Step> {
 async fn read_only_calls_run_together_in_order() {
     let mut h = Harness::with_lua(PARALLEL_TOOLS, parallel_steps()).await;
     h.start("go").await;
-    // Both parallel calls start before either finishes.
     let mut seen = Vec::new();
     while seen.len() < 3 {
         let e = h.next().await;
@@ -2224,8 +2126,6 @@ async fn parallel_calls_can_be_switched_off() {
     );
 }
 
-// ---- session management --------------------------------------------------------
-
 #[tokio::test]
 async fn sessions_can_be_renamed_and_deleted() {
     let mut h = Harness::new(vec![text("a1"), text("a2"), Step::Hang("…".into())]).await;
@@ -2246,7 +2146,6 @@ async fn sessions_can_be_renamed_and_deleted() {
         .unwrap();
     assert_eq!(info.title.as_deref(), Some("Typo hunt"));
     assert_eq!(h.until::<SessionChanged>().await, info);
-    // It survives a restart, and shows in the list.
     let store = crate::session::SessionStore::new(h._data.path());
     let listed = &store.list().unwrap()[0];
     assert_eq!(
@@ -2254,7 +2153,6 @@ async fn sessions_can_be_renamed_and_deleted() {
         (Some("Typo hunt"), true)
     );
 
-    // Not while a turn runs; then it is gone.
     let msgs = |id: &str| SessionRef {
         session_id: id.to_owned(),
     };
@@ -2307,7 +2205,6 @@ async fn session_active_tracks_all_running_turns_without_disk_access() {
     .unwrap();
     h.until::<MessageDelta>().await;
 
-    // The query only inspects in-memory state, even when disk is unavailable.
     let sessions = h._data.path().join("sessions");
     let hidden = h._data.path().join("hidden-sessions");
     std::fs::rename(&sessions, &hidden).unwrap();
@@ -2333,8 +2230,6 @@ async fn session_active_tracks_all_running_turns_without_disk_access() {
     assert!(h.call::<SessionActive>(Empty {}).await.unwrap().is_empty());
 }
 
-// ---- steering a running turn ------------------------------------------------------
-
 fn later(ms: u64, s: &str) -> Step {
     Step::Delay(
         ms,
@@ -2357,7 +2252,6 @@ async fn a_message_steered_during_the_last_answer_still_gets_one() {
     )
     .await;
     h.start("go").await;
-    // One steer while a tool call runs...
     h.until::<ToolStarted>().await;
     h.call::<TurnSteer>(TurnSteerParams {
         session_id: h.session_id.clone(),
@@ -2368,7 +2262,6 @@ async fn a_message_steered_during_the_last_answer_still_gets_one() {
     .unwrap();
     let steered = h.until::<TurnSteered>().await;
     assert_eq!(steered.text, "also check the README");
-    // ...and one during the final answer.
     tokio::time::sleep(Duration::from_millis(50)).await;
     h.call::<TurnSteer>(TurnSteerParams {
         session_id: h.session_id.clone(),
@@ -2400,7 +2293,6 @@ async fn a_message_steered_during_the_last_answer_still_gets_one() {
             "assistant: second answer"
         ]
     );
-    // The first steer joined before the next model call.
     assert_eq!(
         t[3],
         ChatMessage::User {
@@ -2410,7 +2302,6 @@ async fn a_message_steered_during_the_last_answer_still_gets_one() {
         }
     );
     assert_eq!(h.provider.seen.lock().unwrap()[1].last(), Some(&t[3]));
-    // With no turn running there is nothing to steer.
     let e = h
         .call::<TurnSteer>(TurnSteerParams {
             session_id: h.session_id.clone(),
@@ -2421,8 +2312,6 @@ async fn a_message_steered_during_the_last_answer_still_gets_one() {
         .unwrap_err();
     assert!(e.message.contains("no turn is running"), "{e:?}");
 }
-
-// ---- the message queue ------------------------------------------------------------
 
 impl Harness {
     async fn queue(&self, text: &str, mode: QueueMode) -> QueueAddResult {
@@ -2442,7 +2331,6 @@ impl Harness {
         s.queue.iter().map(|q| q.text.clone()).collect()
     }
 
-    /// The text of each turn that starts, until `n` have finished.
     async fn turns(&mut self, n: usize) -> Vec<(String, TurnOutcome)> {
         let mut out = Vec::new();
         let mut text = String::new();
@@ -2467,10 +2355,8 @@ async fn queued_messages_run_one_turn_each_in_order() {
         text("a4"),
     ])
     .await;
-    // Idle: it starts a turn right away.
     let first = h.queue("one", QueueMode::Next).await;
     assert!(first.turn_id.is_some() && first.id.is_none());
-    // Busy: queued, in order. A failed turn does not stop the queue.
     let second = h.queue("two", QueueMode::Next).await;
     assert!(second.id.is_some());
     h.queue("three", QueueMode::Next).await;
@@ -2489,7 +2375,6 @@ async fn a_cancelled_turn_pauses_the_queue_until_resumed() {
     let mut h = Harness::new(vec![Step::Hang("…".into()), text("after")]).await;
     h.queue("first", QueueMode::Next).await;
     h.until::<MessageDelta>().await;
-    // A steer message that never joins the turn waits for the next one.
     h.queue("steered", QueueMode::Steer).await;
     h.queue("second", QueueMode::Next).await;
     h.cancel().await;
@@ -2510,7 +2395,6 @@ async fn a_cancelled_turn_pauses_the_queue_until_resumed() {
             .collect::<Vec<_>>(),
         [("steered", QueueMode::Next), ("second", QueueMode::Next)]
     );
-    // Edit it while paused.
     let second = state.queue[1].id;
     let steered = state.queue[0].id;
     let r = |id| QueueItemRef {
@@ -2536,7 +2420,6 @@ async fn a_cancelled_turn_pauses_the_queue_until_resumed() {
     h.call::<QueueRemove>(r(steered)).await.unwrap();
     assert!(h.call::<QueueRemove>(r(99)).await.is_err());
     assert_eq!(h.queued_texts(), ["second, edited"]);
-    // Resume: it runs.
     h.call::<QueueResume>(SessionRef {
         session_id: h.session_id.clone(),
     })
@@ -2558,7 +2441,6 @@ async fn the_queue_survives_a_restart() {
         .path()
         .join(format!("sessions/{}.queue.json", h.session_id));
     assert!(path.is_file());
-    // A fresh core finds it, waiting.
     let store = crate::session::SessionStore::new(h._data.path());
     {
         let s = store.get(&h.session_id).unwrap();
@@ -2587,7 +2469,6 @@ async fn accepted_queue_changes_report_persistence_failures_without_rejecting() 
         ._data
         .path()
         .join(format!("sessions/{}.queue.json", h.session_id));
-    // A failed replacement still accepts the message and reports the error.
     std::fs::create_dir(&path).unwrap();
     h.queue("later", QueueMode::Next).await;
     let changed = h.until::<QueueChanged>().await;
@@ -2601,7 +2482,6 @@ async fn accepted_queue_changes_report_persistence_failures_without_rejecting() 
     let session = fresh.get(&h.session_id).unwrap();
     std::fs::remove_file(&path).unwrap();
     std::fs::create_dir(&path).unwrap();
-    // A failed save of an empty queue must not permit eviction of its edits.
     {
         let mut s = session.lock().unwrap();
         s.queue.clear();
@@ -2712,7 +2592,6 @@ async fn tool_events_carry_timing_and_live_output() {
         "{:?}",
         finished.duration_ms
     );
-    // The turn is timed too, and kept with the session as turn 1.
     let timing = h.until::<TurnFinished>().await.timing.unwrap();
     assert!(timing.duration_ms >= finished.duration_ms.unwrap());
     let all = SessionMessagesParams {
@@ -2747,7 +2626,6 @@ async fn settings_choose_the_model_and_are_saved_for_every_client() {
         json!({})
     );
 
-    // A model for the provider in use: saved, broadcast, used at once.
     let all = h
         .core
         .handle(
@@ -2763,7 +2641,6 @@ async fn settings_choose_the_model_and_are_saved_for_every_client() {
         ("providers.x.model", &json!("m2"))
     );
     assert_eq!(current(&h), ("x".into(), "m2".into()));
-    // The saved provider wins over core.lua's bone.config.provider.
     h.core
         .handle(
             SettingsSet::METHOD,
@@ -2781,7 +2658,6 @@ async fn settings_choose_the_model_and_are_saved_for_every_client() {
         json!({ "provider": "y", "providers": { "x": { "model": "m2" } } })
     );
 
-    // Unknown providers are refused; a change that breaks the reload is undone.
     let e = h
         .core
         .handle(
@@ -2806,7 +2682,6 @@ async fn settings_choose_the_model_and_are_saved_for_every_client() {
         json!("y")
     );
 
-    // Any other path is plugin or TUI data; core Lua reads it.
     h.core
         .handle(
             SettingsSet::METHOD,
@@ -2842,7 +2717,6 @@ async fn settings_choose_the_model_and_are_saved_for_every_client() {
 async fn a_broken_settings_file_is_never_overwritten() {
     let h = Harness::with_lua("", vec![]).await;
     std::fs::write(h._data.path().join("settings.json"), "{ not json").unwrap();
-    // The core read it at start (empty then); load it again as a restart would.
     *h.core.inner.settings.lock().unwrap() = crate::settings::load(h._data.path());
     let e = h
         .core
@@ -2905,13 +2779,10 @@ async fn providers_list_models_to_switch_between() {
             )
             .await
     }
-    // core.lua's list, each name once; Lua's empty table is no list; the
-    // model in use is always one of them.
     assert_eq!(models(&h, "y"), ["y2", "y1"]);
     assert_eq!(models(&h, "z"), ["z1"]);
     assert_eq!(models(&h, "x"), ["m"]);
 
-    // settings.json's list replaces it; a model it leaves out goes first.
     set(&h, "providers.y.models", json!(["a", "b"])).await.unwrap();
     assert_eq!(models(&h, "y"), ["y1", "a", "b"]);
     set(&h, "providers.y.model", json!("b")).await.unwrap();
@@ -2920,7 +2791,6 @@ async fn providers_list_models_to_switch_between() {
         let e = set(&h, "providers.y.models", bad.clone()).await.unwrap_err();
         assert!(e.message.contains("list of model names"), "{bad}: {e:?}");
     }
-    // A session keeps its model when the default moves on: both are listed.
     let pinned = h
         .core
         .inner
@@ -2928,10 +2798,8 @@ async fn providers_list_models_to_switch_between() {
         .model_list(Some((Some("y".into()), "old".into())));
     let y = pinned.iter().find(|m| m.name == "y").unwrap();
     assert_eq!((y.model.as_str(), &y.models[..]), ("old", &["old", "a", "b"].map(String::from)[..]));
-    // Removing the setting goes back to core.lua's list.
     set(&h, "providers.y.models", Value::Null).await.unwrap();
     assert_eq!(models(&h, "y"), ["b", "y2", "y1"]);
-    // A provider added in the app can carry a list too.
     set(
         &h,
         "providers.w",
@@ -2965,21 +2833,16 @@ async fn model_use_switches_provider_model_and_list_in_one_change() {
         serde_json::from_str(&std::fs::read_to_string(h._data.path().join("settings.json")).unwrap())
             .unwrap()
     };
-    // A listed model of another provider: chosen, and core.lua's list is
-    // not copied into settings.
     use_model(&h, json!({ "provider": "y", "model": "y2" })).await.unwrap();
     assert_eq!(
         saved(&h),
         json!({ "provider": "y", "providers": { "y": { "model": "y2" } } })
     );
-    // A new model of the chosen provider joins its list.
     use_model(&h, json!({ "model": "y3" })).await.unwrap();
     assert_eq!(
         saved(&h)["providers"]["y"],
         json!({ "model": "y3", "models": ["y1", "y2", "y3"] })
     );
-    // The session that asked moves to it, and keeps it when the default
-    // moves on.
     let sid = h.session_id.clone();
     use_model(&h, json!({ "session_id": sid, "model": "y1" })).await.unwrap();
     use_model(&h, json!({ "provider": "x", "model": "m" })).await.unwrap();
@@ -3009,7 +2872,6 @@ async fn providers_and_keys_from_settings_and_secrets() {
         )
         .await
     }
-    // A provider defined in settings (as /setup does), then chosen.
     set_on(
         &h.core,
         "providers.local",
@@ -3022,7 +2884,6 @@ async fn providers_and_keys_from_settings_and_secrets() {
     let local = models.iter().find(|m| m.name == "local").unwrap();
     assert!(local.current && local.model == "small" && local.added);
     assert_eq!(local.compact_limit, Some(0));
-    // Bad entries are refused; keys never go in settings.json.
     for (v, want) in [
         (json!({ "base_url": "http://x" }), "needs a model"),
         (json!({ "model": "m" }), "needs a base_url"),
@@ -3035,7 +2896,6 @@ async fn providers_and_keys_from_settings_and_secrets() {
         assert!(e.message.contains(want), "{want}: {e:?}");
     }
 
-    // A key: saved owner-only, used by the provider, never sent back.
     let names = h
         .core
         .handle(
@@ -3078,8 +2938,6 @@ async fn providers_and_keys_from_settings_and_secrets() {
         .unwrap();
     assert_eq!(h.core.inner.runtime().models["local"].api_key, None);
 
-    // When core.lua defines it too, settings change its fields; resetting
-    // them goes back to core.lua's, and it is no longer an added provider.
     h.write_core_lua(
         r#"bone.config.providers["local"] = { base_url = "http://mine", model = "mine" }"#,
     );
@@ -3101,7 +2959,6 @@ async fn providers_and_keys_from_settings_and_secrets() {
         .await
         .unwrap();
     assert_eq!(h.core.inner.runtime().models["local"].model, "mine");
-    // One field at a time, as /config edits.
     set_on(&h.core, "providers.local.reasoning_effort", json!("high"))
         .await
         .unwrap();

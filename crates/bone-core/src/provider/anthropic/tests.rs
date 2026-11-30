@@ -100,7 +100,6 @@ fn converts_messages_and_places_cache_checkpoints() {
             .is_none()
     );
 
-    // The entry's `body` adjusts any field; `null` removes one.
     config.options = json!({ "cache": false });
     config.body = json!({ "max_tokens": 1024, "thinking": null });
     config.reasoning_effort = Some("high".into());
@@ -142,7 +141,6 @@ fn images_and_empty_text() {
         },
     ];
     let b = body(&config(), &messages);
-    // No blank text blocks: Anthropic rejects them.
     assert_eq!(b["messages"][0]["content"].as_array().unwrap().len(), 1);
     assert_eq!(
         b["messages"][0]["content"][0]["source"]["media_type"],
@@ -228,7 +226,6 @@ fn thinking_goes_back_only_while_its_history_is_unchanged() {
     assert_eq!(deltas, vec![Delta::Reasoning("plan".into())]);
     let thinking = json!({ "type": "thinking", "thinking": "plan", "signature": "sig" });
 
-    // The fingerprint is of the request that produced the reply.
     let asked = vec![user("go")];
     let tools = shell();
     let req = CompletionRequest {
@@ -257,8 +254,6 @@ fn thinking_goes_back_only_while_its_history_is_unchanged() {
     assert_eq!(b["messages"][1]["content"][0], thinking);
     assert_eq!(b["messages"][1]["content"][1]["id"], "c1");
     assert!(b.get("thinking").is_some());
-    // An edited history, or another model: the thinking stays out, and the
-    // tool loop it belonged to finishes without thinking.
     let b = body(&config(), &history("went", &state));
     assert_eq!(b["messages"][1]["content"][0]["type"], "tool_use");
     assert!(b.get("thinking").is_none());

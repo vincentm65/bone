@@ -1,7 +1,3 @@
-//! `bone.job` for frontend Lua: starting, writing to and stopping jobs
-//! (`crate::jobs`), their callbacks and events as they run, and a `pty`
-//! job's screen.
-
 use bone_lua::to_lua;
 use mlua::{Function, Lua, MultiValue, Table, Value};
 use serde_json::{Value as Json, json};
@@ -11,7 +7,6 @@ use super::{Host, Owned, args, drop_callback, err, fire, opt, own, ret, store_ca
 use crate::jobs::{Callbacks, Command, Ctl, Event, Exit, Spec, State, Stdin, Stream, split_lines};
 use crate::model::Item;
 
-/// The job ops; `Err` gives the arguments back for an op that is not one.
 pub fn dispatch<H: Host>(
     h: &mut H,
     lua: &Lua,
@@ -73,7 +68,6 @@ fn start_op<H: Host>(h: &mut H, lua: &Lua, a: MultiValue) -> mlua::Result<MultiV
     let cb = Callbacks {
         name: opt(&opts, "name")?,
         lines: flag("lines")?.unwrap_or(false),
-        // Without output callbacks, keep the output for on_exit.
         buffer: flag("buffer")?.unwrap_or(on_stdout.is_none() && on_stderr.is_none()),
         on_stdout,
         on_stderr,
@@ -86,7 +80,6 @@ fn start_op<H: Host>(h: &mut H, lua: &Lua, a: MultiValue) -> mlua::Result<MultiV
 
 fn screen_op<H: Host>(h: &mut H, lua: &Lua, a: MultiValue) -> mlua::Result<MultiValue> {
     let (id, opts): (u64, Option<Table>) = args(lua, a)?;
-    // Without a size it stays the size it is.
     let size = (h.jobs().get(id)).and_then(|j| Some(j.term.as_ref()?.state()?.size()));
     let (rows, cols, scroll) = screen_size(&opts, size.unwrap_or((24, 80)))?;
     let Some((lines, scroll, max, state)) = screen(h, id, rows, cols, scroll) else {
@@ -102,7 +95,6 @@ fn screen_op<H: Host>(h: &mut H, lua: &Lua, a: MultiValue) -> mlua::Result<Multi
     ret(lua, r)
 }
 
-/// Start a job; its callbacks run on the UI thread as it goes.
 pub fn start<H: Host>(h: &mut H, spec: Spec, cb: Callbacks) -> u64 {
     let o = h.owners();
     *o.next_callback += 1;
@@ -113,8 +105,6 @@ pub fn start<H: Host>(h: &mut H, spec: Spec, cb: Callbacks) -> u64 {
     id
 }
 
-/// Ask a running job to stop, and drop its screen. Returns whether it was
-/// running.
 pub fn cancel<H: Host>(h: &mut H, id: u64) -> bool {
     let Some(j) = h.jobs().get_mut(id) else {
         return false;
@@ -123,7 +113,6 @@ pub fn cancel<H: Host>(h: &mut H, id: u64) -> bool {
     j.running() && j.ctl.send(Ctl::Cancel).is_ok()
 }
 
-/// Write to a job's stdin (opened with `stdin = true`) or terminal.
 pub fn write<H: Host>(h: &mut H, id: u64, data: Vec<u8>) -> bool {
     match h.jobs().get(id) {
         Some(j) if j.running() => j.ctl.send(Ctl::Write(data)).is_ok(),
@@ -138,9 +127,6 @@ pub fn close_stdin<H: Host>(h: &mut H, id: u64) -> bool {
     }
 }
 
-/// A `pty` job's screen at `rows` × `cols` (resizing its terminal to that
-/// first), scrolled back `scroll` rows: its lines, the scroll, how far it
-/// could scroll, and the state keys and paste depend on.
 pub fn screen<H: Host>(
     h: &mut H,
     id: u64,
@@ -148,8 +134,6 @@ pub fn screen<H: Host>(
     cols: u16,
     scroll: usize,
 ) -> Option<(Vec<Vec<Item>>, usize, usize, Json)> {
-    // The job and the theme are both the frontend's: take the term out to
-    // draw it.
     let j = h.jobs().get_mut(id)?;
     let running = j.running();
     let mut term = j.term.take()?;
@@ -188,7 +172,6 @@ pub fn screen<H: Host>(
     Some((lines, scroll, max, state?))
 }
 
-/// What a job's task reported, on the UI thread.
 pub fn event<H: Host>(h: &mut H, id: u64, ev: Event) {
     match ev {
         Event::Started(pid) => started(h, id, pid),
@@ -255,7 +238,6 @@ fn exited<H: Host>(h: &mut H, id: u64, exit: Exit) {
     let Some(j) = h.jobs().get_mut(id) else {
         return;
     };
-    // Whatever is left: a split character, a last line without "\n".
     let mut rest = Vec::new();
     let (lines, buffer) = (j.lines, j.buffer);
     for (out, cb) in [(&mut j.out, j.on_stdout), (&mut j.err, j.on_stderr)] {
@@ -301,14 +283,12 @@ fn exited<H: Host>(h: &mut H, id: u64, exit: Exit) {
     h.changed();
 }
 
-/// Call a job callback with `(data, job)`.
 fn callback<H: Host>(h: &mut H, cb: u64, id: u64, context: &str, data: Json) {
     h.call_callback_multi(cb, context, |lua| {
         Ok(vec![to_lua(lua, &data)?, handle(lua, id)?].into())
     });
 }
 
-/// Drop stored callbacks no one will call again.
 fn release<H: Host>(h: &mut H, ids: &[u64]) {
     if ids.is_empty() {
         return;
@@ -321,7 +301,6 @@ fn release<H: Host>(h: &mut H, ids: &[u64]) {
     });
 }
 
-/// The Lua handle of job `id` (`bone.job._handle`), passed to its callbacks.
 pub fn handle(lua: &Lua, id: u64) -> mlua::Result<Value> {
     let job: Table = lua.globals().get::<Table>("bone")?.get("job")?;
     match job.get::<Option<Function>>("_handle")? {
@@ -330,7 +309,6 @@ pub fn handle(lua: &Lua, id: u64) -> mlua::Result<Value> {
     }
 }
 
-/// `bone.job.start(cmd, opts)`: the process to run.
 fn job_spec(cmd: Value, opts: &Option<Table>) -> mlua::Result<Spec> {
     let command = match cmd {
         Value::String(s) => Command::Shell(s.to_str()?.to_owned()),

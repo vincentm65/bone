@@ -1,6 +1,3 @@
-//! Reading an image (or text) for the prompt: from a file, or from the
-//! clipboard through a disposable helper process (`bone --clipboard-read`),
-//! so a native hang can be killed. Both frontends use it.
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -9,19 +6,15 @@ use std::time::Duration;
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
-/// Where to read from.
 pub enum Input {
     Clipboard,
     File(PathBuf),
 }
-/// What was read: text from a clipboard that holds no image, or an image's
-/// bytes (the core validates and normalizes them on upload).
 pub enum Content {
     Text(String),
     Image { bytes: Vec<u8>, name: String },
 }
 
-/// Read `input`; `executable` is the helper (the running binary if `None`).
 pub async fn read(input: Input, executable: Option<PathBuf>) -> Result<Content, String> {
     match input {
         Input::Clipboard => {
@@ -37,9 +30,8 @@ pub async fn read(input: Input, executable: Option<PathBuf>) -> Result<Content, 
                     None => cmd.env_remove(key),
                 };
             }
-            // Avoid opening a console window for the helper on Windows.
             #[cfg(windows)]
-            cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+            cmd.creation_flags(0x08000000);
             read_helper(cmd, Duration::from_secs(10)).await
         }
         Input::File(path) => tokio::time::timeout(Duration::from_secs(10), file(path))
@@ -48,9 +40,6 @@ pub async fn read(input: Input, executable: Option<PathBuf>) -> Result<Content, 
     }
 }
 
-/// The running binary. On Linux `/proc/self/exe` still execs it after the
-/// file was replaced (a rebuild or reinstall), when `current_exe` names a
-/// path that no longer exists.
 fn running_exe() -> std::io::Result<PathBuf> {
     #[cfg(target_os = "linux")]
     if std::path::Path::new("/proc/self/exe").exists() {
@@ -59,10 +48,6 @@ fn running_exe() -> std::io::Result<PathBuf> {
     std::env::current_exe()
 }
 
-/// The variables that decide which clipboard is reachable, `None` when
-/// unset. Inside tmux a pane's shell keeps the environment it started with,
-/// which goes stale once the session is attached from elsewhere (the local
-/// desktop after SSH, or the reverse), so tmux's session environment wins.
 pub fn display_env() -> Vec<(&'static str, Option<OsString>)> {
     const KEYS: [&str; 3] = ["WAYLAND_DISPLAY", "DISPLAY", "SSH_CONNECTION"];
     let tmux = std::env::var_os("TMUX")
@@ -106,7 +91,6 @@ async fn file(path: PathBuf) -> Result<Content, String> {
     if bytes.len() > bone_media::MAX_IMAGE_BYTES {
         return Err("image exceeds the 20 MiB limit".into());
     }
-    // The core validates and normalizes file bytes once, on upload.
     Ok(Content::Image {
         bytes,
         name: path
@@ -159,7 +143,6 @@ async fn read_helper(mut cmd: Command, deadline: Duration) -> Result<Content, St
     })
     .await
     .unwrap_or_else(|_| Err("clipboard read timed out; try again or use /attach PATH".into()));
-    // Stop and reap unfinished helpers on timeout or excessive output.
     if result.is_err() && child.id().is_some() {
         child
             .kill()
@@ -189,7 +172,6 @@ mod tests {
             .trim()
             .parse()
             .unwrap();
-        // wait()/kill() must reap the process, not merely abandon a worker.
         assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
         assert_eq!(
             std::io::Error::last_os_error().raw_os_error(),

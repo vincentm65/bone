@@ -1,21 +1,3 @@
-//! Compaction: keeping long sessions inside the model's context without
-//! changing them. The older part of a session is summarized by a model and
-//! the summary is kept as a session record (`session.rs`); from then on
-//! model calls get the summary in place of those messages, while the
-//! transcript, the session file and what clients show keep everything.
-//! Compacting again folds the earlier summary into the new one.
-//!
-//! The summary is a paraphrase, so each model call also gets a handoff
-//! rebuilt from the transcript at the cut: the request in progress, the
-//! last step, and whether newer turns follow word for word. That is what
-//! tells the assistant what the work is, what the last rounds found, and
-//! what is left, instead of treating the summary as a new request.
-//!
-//! It runs on request (`session/compact`), before a model call estimated
-//! above `compact.limit`, and when the model says the context is too long
-//! (the call is then retried with the summary). `bone.config.compact`, with
-//! settings.json's `compact` over it, configures it ([`CompactConfig`]).
-
 use bone_proto::methods::{SessionCompacted, SessionCompactedParams};
 use bone_proto::types::{ChatMessage, ToolCall};
 use serde_json::Value;
@@ -37,15 +19,11 @@ Do not invent.";
 
 const SUMMARY_HEADER: &str = "Summary of the earlier conversation:\n\n";
 
-/// Characters per token until a reply reports its usage.
 const CHARS_PER_TOKEN: f64 = 4.0;
 
-/// Most characters of one message (and of one tool result) the summarizer
-/// reads; longer ones keep their start and end.
 const MESSAGE_CHARS: usize = 4000;
 const TOOL_RESULT_CHARS: usize = 2000;
 
-/// How providers say the context is too long.
 const OVERFLOW: &[&str] = &[
     "context length",
     "context window",
@@ -56,8 +34,6 @@ const OVERFLOW: &[&str] = &[
     "prompt is too long",
 ];
 
-/// The previous summary as the next summarizer reads it. Not what the
-/// continuing assistant sees: that handoff is rebuilt from the transcript.
 pub(crate) fn summary_message(text: &str) -> ChatMessage {
     ChatMessage::User {
         content: format!("{SUMMARY_HEADER}{text}"),
@@ -66,9 +42,6 @@ pub(crate) fn summary_message(text: &str) -> ChatMessage {
     }
 }
 
-/// What a model call gets in place of `covered`. The handoff is rebuilt on
-/// each call from the transcript at the cut, not stored in the summary, so
-/// a later compaction cannot paraphrase it away.
 pub(crate) fn context_message(text: &str, covered: &[ChatMessage], kept: bool) -> ChatMessage {
     ChatMessage::User {
         content: format!("{SUMMARY_HEADER}{text}{}", handoff(covered, kept)),
@@ -77,15 +50,10 @@ pub(crate) fn context_message(text: &str, covered: &[ChatMessage], kept: bool) -
     }
 }
 
-/// How much of the cut to quote. The summary holds the older story; this
-/// only has to say what the work is, what the last rounds found, and what
-/// is left. Tool names are not part of that.
 const REQUEST_CHARS: usize = 1500;
 const LEARNED_CHARS: usize = 500;
 const LEFT_CHARS: usize = 600;
 const LEARNED_ROUNDS: usize = 4;
-/// A shorter reply than this, next to a tool result, is a preamble ("Looking.")
-/// rather than what was found.
 const STUB_CHARS: usize = 80;
 
 fn handoff(covered: &[ChatMessage], kept: bool) -> String {
@@ -218,8 +186,6 @@ fn write_learned(steps: &[Step<'_>], out: &mut String) {
     }
 }
 
-/// What a round established: the assistant's conclusion, or, when it only
-/// called tools, the result itself. The tool name is not the finding.
 fn round_findings(step: &Step<'_>) -> Vec<String> {
     let said = step.content.trim();
     let substantive = !said.is_empty() && (said.len() >= STUB_CHARS || step.results.is_empty());
@@ -275,7 +241,6 @@ fn format_finding(call: Option<&ToolCall>, content: &str, is_error: bool, image:
     line
 }
 
-/// The path or command a call was about, when the arguments say. Not the tool name.
 fn subject(call: &ToolCall) -> Option<String> {
     let value: Value = serde_json::from_str(&call.arguments).ok()?;
     for key in ["command", "path", "file", "pattern", "query"] {
@@ -324,13 +289,11 @@ fn flatten_clip_tail(text: &str, max: usize) -> String {
     clip_tail(&flatten(text), max)
 }
 
-/// Whether a provider error says the context is too long.
 pub(crate) fn is_overflow(error: &str) -> bool {
     let e = error.to_lowercase();
     OVERFLOW.iter().any(|p| e.contains(p))
 }
 
-/// Characters a model call sends for these messages.
 pub(crate) fn chars(messages: &[ChatMessage], replays_reasoning: bool) -> usize {
     messages
         .iter()
@@ -346,7 +309,6 @@ pub(crate) fn chars(messages: &[ChatMessage], replays_reasoning: bool) -> usize 
                     + images
                         .iter()
                         .map(|i| {
-                            // Conservative image allowance, independent of base64 size.
                             let tiles = u64::from(i.width.div_ceil(512))
                                 * u64::from(i.height.div_ceil(512));
                             (85 + 170 * tiles.min(256)) as usize * 4
@@ -374,7 +336,6 @@ pub(crate) fn chars(messages: &[ChatMessage], replays_reasoning: bool) -> usize 
         .sum()
 }
 
-/// Characters a model call sends for these tool definitions.
 pub(crate) fn tool_chars(tools: &[ToolSpec]) -> usize {
     tools
         .iter()
@@ -382,30 +343,21 @@ pub(crate) fn tool_chars(tools: &[ToolSpec]) -> usize {
         .sum()
 }
 
-/// Estimated tokens for a model call with these messages in this session,
-/// tool definitions included.
 pub(crate) fn tokens(s: &Session, messages: &[ChatMessage]) -> u64 {
     ((chars(messages, s.replays_reasoning) + s.tool_chars) as f64
         / s.chars_per_token.unwrap_or(CHARS_PER_TOKEN))
     .round() as u64
 }
 
-/// What one compaction would summarize: the earlier summary (if any) and
-/// the messages after it, up to `cut`, the start of the last `keep` user
-/// turns (so no tool call is separated from its result), or with `keep`
-/// 0 everything, the tool loop of a running turn included.
 struct Plan {
     cut: usize,
     input: Vec<ChatMessage>,
-    /// Transcript messages newly summarized.
     messages: usize,
 }
 
 fn plan(s: &Session, keep: usize) -> Option<Plan> {
     let from = s.summary.as_ref().map_or(0, |sum| sum.through);
     let cut = if keep == 0 {
-        // Not "a user message since the summary": a long tool loop
-        // compacted once could then never be compacted again in that turn.
         s.messages.len()
     } else {
         let users: Vec<usize> = (from..s.messages.len())
@@ -436,7 +388,6 @@ pub(crate) fn can_compact(s: &Session, keep: usize) -> bool {
     plan(s, keep).is_some()
 }
 
-/// `text` cut to about `max` bytes, keeping its start and end.
 fn clip(text: &str, max: usize) -> String {
     if text.len() <= max {
         return text.to_owned();
@@ -452,8 +403,6 @@ fn clip(text: &str, max: usize) -> String {
     format!("{} […] {}", &text[..head], &text[tail..])
 }
 
-/// Like [`clip`], but most of what remains is the end. Errors and command
-/// output put the part that matters last.
 fn clip_tail(text: &str, max: usize) -> String {
     if text.len() <= max {
         return text.to_owned();
@@ -475,7 +424,6 @@ fn clip_tail(text: &str, max: usize) -> String {
     format!("{} […] {}", &text[..head], &text[tail..])
 }
 
-/// The conversation as text for the summarizer.
 fn render(messages: &[ChatMessage]) -> String {
     let mut out = Vec::with_capacity(messages.len());
     for m in messages {
@@ -517,19 +465,11 @@ fn render(messages: &[ChatMessage]) -> String {
     out.join("\n")
 }
 
-/// The model call a turn was about to make, as its hooks left it: the
-/// system prompt, the context and the tools. Summarizing with these and one
-/// more user message (the instruction) keeps the request a continuation of
-/// the last one, so a provider that caches prompts (a local server's
-/// checkpoint, a hosted prompt cache) reads only the instruction instead of
-/// the whole conversation again. The rendered transcript is the fallback.
 pub(crate) struct Prefix {
     pub messages: Vec<ChatMessage>,
     pub tools: Vec<ToolSpec>,
 }
 
-/// The instruction appended to a [`Prefix`]. `kept` is the start of the
-/// first turn kept word for word, if any.
 fn in_place_instruction(custom: Option<&str>, kept: Option<&str>) -> String {
     let stop =
         "Stop the task here. Do not call any tools and do not continue the work. Reply only with";
@@ -537,7 +477,6 @@ fn in_place_instruction(custom: Option<&str>, kept: Option<&str>) -> String {
         Some(prompt) => format!(
             "{stop} what the instructions below ask for, about the conversation above.\n\n{prompt}"
         ),
-        // PROMPT, its first sentence ("Summarize the conversation below …") made "above".
         None => format!(
             "{stop} a summary of the conversation above, as a handoff for the assistant that will continue it. {}",
             PROMPT.split_once(". ").map_or("", |(_, rest)| rest)
@@ -555,8 +494,6 @@ so quote the findings and the remaining work exactly. Do not list tool names."
     }
 }
 
-/// Clears a session's `compacting` flag however the compaction ends
-/// (including a cancelled turn dropping it).
 struct Compacting<'a>(&'a SessionHandle);
 
 impl Drop for Compacting<'_> {
@@ -566,8 +503,6 @@ impl Drop for Compacting<'_> {
 }
 
 impl Inner {
-    /// `bone.config.compact` with settings.json's `compact` over it, field
-    /// by field. A field that doesn't fit is left out.
     pub(crate) fn compact_config(&self) -> CompactConfig {
         let base = self.runtime().config.compact.clone();
         let saved = match &*self.settings.lock().unwrap() {
@@ -590,15 +525,12 @@ impl Inner {
             }
         }
         let mut cfg = serde_json::from_value(Value::Object(merged)).unwrap_or(base);
-        // 0 and "" (as a settings page saves "none") mean none.
         cfg.limit = cfg.limit.filter(|&l| l > 0);
         cfg.provider = cfg.provider.filter(|p| !p.trim().is_empty());
         cfg.prompt = cfg.prompt.filter(|p| !p.trim().is_empty());
         cfg
     }
 
-    /// Summarize the older part of a session for the model and announce
-    /// it. `reason` is how it came about (see `SessionCompactedParams`).
     pub(crate) async fn compact(
         &self,
         session: &SessionHandle,
@@ -642,9 +574,6 @@ impl Inner {
             source: Some("compact"),
         };
         let mut text = String::new();
-        // In place first: the call the turn was about to make, plus the
-        // instruction. Not with a separate summarizer (`compact.provider`),
-        // which holds none of this conversation.
         if let Some(p) = prefix.filter(|_| cfg.provider.is_none()) {
             let mut messages = p.messages;
             messages.push(ChatMessage::User {
@@ -659,8 +588,6 @@ impl Inner {
                 Ok(reply) if reply.tool_calls.is_empty() && !reply.content.trim().is_empty() => {
                     text = reply.content.trim().to_owned();
                 }
-                // (a tool call instead of a summary, or no room for the
-                // instruction: the rendered transcript is smaller)
                 Ok(_) => eprintln!(
                     "bone: compact: the in-place reply was no summary; summarizing the transcript"
                 ),
@@ -671,8 +598,6 @@ impl Inner {
         }
         if text.is_empty() {
             let can_see_images = rt.supports_images(provider.as_deref(), true);
-            // The kept turns are not in the rendered transcript. Say so, or the
-            // summary describes the previous request as if it were still current.
             let note = if plan.cut < messages_len {
                 "Newer turns after this transcript are kept word for word and are not shown here. \
 Summarize only this part."
@@ -713,8 +638,6 @@ older, so quote the findings and the remaining work exactly. Do not list tool na
             }
         }
         let mut s = session.lock().unwrap();
-        // Positions only move when bone.session.compact rewrites the
-        // transcript; then this summary no longer fits it.
         if s.generation != generation {
             return Err("the transcript was replaced while compacting".into());
         }
@@ -736,7 +659,6 @@ older, so quote the findings and the remaining work exactly. Do not list tool na
         Ok(done)
     }
 
-    /// Drop a session's summary: the model gets the whole transcript again.
     pub(crate) fn clear_compaction(
         &self,
         session: &SessionHandle,

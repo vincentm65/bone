@@ -21,7 +21,6 @@ use libc::{c_char, c_void, size_t};
 
 use util::{allocate_loop, name_to_c, path_to_c};
 
-/// An iterator over a set of extended attributes names.
 pub struct XAttrs {
     data: Box<[u8]>,
     offset: usize,
@@ -43,9 +42,6 @@ impl Clone for XAttrs {
     }
 }
 
-// Yes, I could avoid these allocations on linux/macos. However, if we ever want to be freebsd
-// compatible, we need to be able to prepend the namespace to the extended attribute names.
-// Furthermore, borrowing makes the API messy.
 impl Iterator for XAttrs {
     type Item = OsString;
     fn next(&mut self) -> Option<OsString> {
@@ -53,7 +49,6 @@ impl Iterator for XAttrs {
         if data.is_empty() {
             None
         } else {
-            // always null terminated (unless empty).
             let end = data.iter().position(|&b| b == 0u8).unwrap();
             self.offset += end + 1;
             Some(OsStr::from_bytes(&data[..end]).to_owned())

@@ -1,13 +1,3 @@
-//! Client for a bone server over any [`Connection`].
-//!
-//! Get a connection from [`connect`], [`spawn`] (a headless server as a
-//! child process over its stdio), or a server's in-process transport; after
-//! losing a socket server, [`reconnect`] gets a new one.
-//!
-//! [`Client::new`] splits a connection into a request handle and an
-//! [`EventStream`] of server notifications. Requests are typed by
-//! [`Method`]; responses are matched to requests by id.
-
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -50,7 +40,6 @@ pub struct Client {
     next_id: AtomicI64,
 }
 
-/// A notification received from the server.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Event {
     pub method: String,
@@ -58,15 +47,12 @@ pub struct Event {
 }
 
 impl Event {
-    /// Decode as `N` if this event is an `N`.
     pub fn parse<N: Notification>(&self) -> Option<Result<N::Params, serde_json::Error>> {
         (self.method == N::METHOD)
             .then(|| serde_json::from_value(self.params.clone().unwrap_or(Value::Null)))
     }
 }
 
-/// Server notifications in arrival order. Unbounded so a slow consumer never
-/// stalls response delivery; ends when the connection closes.
 pub struct EventStream {
     rx: mpsc::UnboundedReceiver<Event>,
 }
@@ -78,8 +64,6 @@ impl EventStream {
 }
 
 impl Client {
-    /// Take over a connection. Spawns a reader task, so a tokio runtime must
-    /// be running.
     pub fn new(conn: Connection) -> (Client, EventStream) {
         let Connection { tx, rx } = conn;
         let pending = Arc::new(Mutex::new(Pending::default()));
@@ -93,7 +77,6 @@ impl Client {
         (client, EventStream { rx: events_rx })
     }
 
-    /// Send a typed request and wait for its response.
     pub async fn request<M: Method>(&self, params: M::Params) -> Result<M::Result, ClientError> {
         let value = self
             .request_raw(M::METHOD, serde_json::to_value(params)?)
@@ -101,7 +84,6 @@ impl Client {
         Ok(serde_json::from_value(value)?)
     }
 
-    /// Send a request by method name with untyped params (for scripting).
     pub async fn request_raw(&self, method: &str, params: Value) -> Result<Value, ClientError> {
         let id = RequestId::Number(self.next_id.fetch_add(1, Ordering::Relaxed));
         let (reply_tx, reply_rx) = oneshot::channel();
@@ -124,7 +106,6 @@ impl Client {
         Ok(reply_rx.await.map_err(|_| ClientError::Disconnected)??)
     }
 
-    /// Perform the handshake with this build's protocol version.
     pub async fn initialize(&self, client_name: &str) -> Result<InitializeResult, ClientError> {
         let result = self
             .request::<Initialize>(InitializeParams {
@@ -140,14 +121,11 @@ impl Client {
         Ok(result)
     }
 
-    /// Ask the server to close the connection.
     pub async fn shutdown(&self) -> Result<(), ClientError> {
         self.request::<Shutdown>(Default::default()).await
     }
 }
 
-/// Connect to a server started with `--listen`: a Unix socket, or on
-/// Windows a named pipe.
 pub async fn connect(path: impl AsRef<std::path::Path>) -> std::io::Result<Connection> {
     #[cfg(unix)]
     let (r, w) = tokio::net::UnixStream::connect(path).await?.into_split();
@@ -156,8 +134,6 @@ pub async fn connect(path: impl AsRef<std::path::Path>) -> std::io::Result<Conne
     Ok(crate::transport::framed(r, w))
 }
 
-/// A new connection after the server went away, with the snapshots a client
-/// catches up from: the settings and the open questions.
 pub struct Reconnected {
     pub client: Client,
     pub events: EventStream,
@@ -165,9 +141,6 @@ pub struct Reconnected {
     pub asks: Vec<AskRequestedParams>,
 }
 
-/// Connect to `path` again, initialized as `client_name`. Retry with backoff;
-/// dropping this future cancels retries. Fetch snapshots before consuming
-/// notifications, so buffered changes catch them up in order.
 pub async fn reconnect(path: PathBuf, client_name: &'static str) -> Reconnected {
     let mut wait = Duration::from_millis(250);
     loop {
@@ -191,7 +164,6 @@ pub async fn reconnect(path: PathBuf, client_name: &'static str) -> Reconnected 
     }
 }
 
-/// Open a named pipe, waiting while every instance is busy.
 #[cfg(windows)]
 async fn open_pipe(
     path: &std::path::Path,
@@ -207,8 +179,6 @@ async fn open_pipe(
     }
 }
 
-/// Start `cmd` (e.g. `bone --headless`) and talk to it over its stdin/stdout.
-/// stderr is inherited. The child is killed when the returned handle drops.
 pub fn spawn(
     mut cmd: tokio::process::Command,
 ) -> std::io::Result<(Connection, tokio::process::Child)> {
@@ -238,11 +208,9 @@ async fn read_loop(
             Message::Notification { method, params } => {
                 let _ = events.send(Event { method, params });
             }
-            // The server sends no requests yet.
             Message::Request { .. } => {}
         }
     }
-    // Dropping the reply senders fails every in-flight request.
     let mut pending = pending.lock().unwrap();
     pending.closed = true;
     pending.replies.clear();

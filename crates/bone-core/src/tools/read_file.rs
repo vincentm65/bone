@@ -7,7 +7,6 @@ use super::{Tool, ToolContext, ToolResponse, ToolResult, ToolSpec, typed_args};
 
 const DEFAULT_LIMIT: usize = 2000;
 const MAX_LINE_CHARS: usize = 2000;
-/// About 64k tokens: 2000 wide lines would be a million.
 const MAX_BYTES: usize = 256 * 1024;
 
 pub struct ReadFile(ToolSpec);
@@ -89,8 +88,6 @@ impl Tool for ReadFile {
             if bytes[..bytes.len().min(8192)].contains(&0) {
                 return Err(format!("{} looks like a binary file", path.display()));
             }
-            // A legacy-encoded file as edit_file edits it; UTF-8 with a
-            // stray byte as before.
             let text = String::from_utf8(bytes).unwrap_or_else(|e| {
                 super::decode_legacy(e.as_bytes())
                     .unwrap_or_else(|| String::from_utf8_lossy(e.as_bytes()).into_owned())
@@ -128,9 +125,6 @@ impl Tool for ReadFile {
                 } else {
                     format!("{rest} lines not shown")
                 };
-                // A short window used to say "use offset to read more", and models
-                // obeyed by rereading the file 40 lines at a time. A large window
-                // only needs the fact; a small one should be widened, not continued.
                 let advice = if shown < limit {
                     ". Output is capped at 256 KB; continue with offset"
                 } else if limit < DEFAULT_LIMIT {

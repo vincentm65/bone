@@ -1,10 +1,3 @@
-//! Golden wire-format tests: one file per method or event under
-//! `tests/golden/`, holding an example exchange exactly as it goes over the
-//! wire. Any change to the protocol's JSON shows up as a diff here.
-//!
-//! Regenerate after an intended change with:
-//!   UPDATE_GOLDEN=1 cargo test -p bone-proto --test golden
-
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
@@ -23,8 +16,6 @@ fn file_name(method: &str) -> String {
     format!("{}.json", method.replace('/', "_"))
 }
 
-/// Encode messages as NDJSON lines (the real wire form), then pretty-print
-/// each line for a readable golden file.
 fn wire(messages: &[Message]) -> Value {
     Value::Array(
         messages
@@ -43,15 +34,12 @@ fn check(method: &str, messages: Vec<Message>) {
     }
     let want = std::fs::read_to_string(&path)
         .unwrap_or_else(|_| panic!("missing {}; run with UPDATE_GOLDEN=1", path.display()));
-    // As JSON, not text: building with the desktop GUI turns on serde_json's
-    // `preserve_order`, which keeps keys in insertion order, not sorted.
     let want_json: Value = serde_json::from_str(&want).unwrap();
     assert_eq!(
         wire(&messages),
         want_json,
         "wire format of {method} changed; if intended, run with UPDATE_GOLDEN=1"
     );
-    // And the golden file decodes back to the same messages.
     let lines: Vec<Value> = serde_json::from_str(&want).unwrap();
     for (line, msg) in lines.iter().zip(&messages) {
         assert_eq!(&codec::decode(&line.to_string()).unwrap(), msg, "{method}");
@@ -62,7 +50,6 @@ fn value<T: Serialize>(v: &T) -> Value {
     serde_json::to_value(v).unwrap()
 }
 
-/// A request and its successful response.
 fn exchange<M: Method>(id: i64, params: M::Params, result: M::Result)
 where
     M::Params: PartialEq + std::fmt::Debug,
@@ -79,7 +66,6 @@ where
             result: Ok(value(&result)),
         },
     ];
-    // Typed values survive the trip.
     if let Message::Request {
         params: Some(p), ..
     } = &msgs[0]
@@ -900,7 +886,6 @@ fn errors_and_handshake_failures() {
     );
 }
 
-/// Every method and event has a golden file, and no file is stale.
 #[test]
 fn golden_files_cover_the_protocol() {
     if std::env::var_os("UPDATE_GOLDEN").is_some() {

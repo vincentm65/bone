@@ -1,7 +1,3 @@
-//! One core, one TUI, one GUI: what holds between clients (see "Multiple
-//! clients" in docs/protocol.md). Both frontends run headless against a
-//! real core whose model is a fake OpenAI-compatible server.
-
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -17,7 +13,6 @@ use tokio::net::TcpListener;
 
 const WAIT: Duration = Duration::from_secs(10);
 
-/// Serve one canned SSE body per request.
 async fn fake_model(bodies: Vec<String>) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/v1", listener.local_addr().unwrap());
@@ -72,18 +67,13 @@ struct Env {
     server: Server,
 }
 
-/// Who answers the "Allow <tool>?" question the core asks before every
-/// tool call, if it asks.
 #[derive(PartialEq)]
 enum Ask {
     No,
-    /// Asked, and the TUI shows it in a popup (`y` allows).
     TuiPopup,
-    /// Asked; only the GUI shows it.
     GuiOnly,
 }
 
-/// A core on the fake model.
 async fn env(bodies: Vec<String>, ask: Ask) -> Env {
     let url = fake_model(bodies).await;
     let config = tempfile::tempdir().unwrap();
@@ -154,7 +144,6 @@ impl Env {
         let gui = bone_gui::Headless::start(self.server.connect_in_process(), opts, 1000.0, 700.0)
             .await
             .unwrap();
-        // The standard library loads in the GUI as it does in the TUI.
         assert!(
             gui.gui.lua_errors().is_empty(),
             "{:?}",
@@ -176,8 +165,6 @@ fn idle(gui: &bone_gui::Gui) -> bool {
     !gui.running()
 }
 
-/// 1, 2, 4: both attach to one session, see each other's turns, and both
-/// submit to it.
 #[tokio::test(flavor = "multi_thread")]
 async fn both_clients_drive_one_session() {
     let e = env(vec![text("hi gui"), text("hi tui")], Ask::No).await;
@@ -207,8 +194,6 @@ async fn both_clients_drive_one_session() {
     assert_eq!(session_of(&gui.gui), id);
 }
 
-/// 3: tool and message events arrive in order: the live transcript is the
-/// one the core saved.
 #[tokio::test(flavor = "multi_thread")]
 async fn events_arrive_in_order() {
     let e = env(
@@ -227,7 +212,6 @@ async fn events_arrive_in_order() {
     .await
     .unwrap();
     let live = gui.gui.transcript();
-    // Drawn by the standard views, as in the TUI: tools collapsed.
     let order: Vec<_> = ["run something", "Ran echo tool-ran", "all done"]
         .iter()
         .map(|s| {
@@ -237,8 +221,6 @@ async fn events_arrive_in_order() {
         .collect();
     assert!(order.is_sorted(), "out of order:\n{live}");
 
-    // The TUI, attaching afterwards, loads the same transcript (it shows
-    // tools collapsed). Like a running TUI, it has kept up with events.
     tui.settle(Duration::from_millis(50)).await;
     tui.open_session(session_of(&gui.gui));
     let screen = tui
@@ -249,14 +231,11 @@ async fn events_arrive_in_order() {
         .unwrap();
     assert_eq!(screen.matches("all done").count(), 1, "{screen}");
 
-    // Reloading from the core's snapshot gives the same rows.
     lagged(&mut gui.gui);
     gui.settle(Duration::from_millis(100)).await;
     assert_eq!(gui.gui.transcript(), live);
 }
 
-/// A tool view's `many` phrase says calls that differ as one count in the
-/// summary line, as in the TUI.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_summary_counts_calls_whose_view_gives_a_many_phrase() {
     let e = env(
@@ -284,14 +263,12 @@ async fn a_summary_counts_calls_whose_view_gives_a_many_phrase() {
     gui.wait_for(WAIT, |g| g.transcript().contains("all done") && idle(g))
         .await
         .unwrap();
-    // The summary types itself out over a few frames.
     gui.wait_for(WAIT, |g| g.transcript().contains("Said 3 words"))
         .await
         .unwrap();
     assert!(!gui.gui.transcript().contains("said one"));
 }
 
-/// 5: a question answered in one client disappears from the other.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_question_answered_in_one_client_closes_in_the_other() {
     let e = env(
@@ -316,18 +293,15 @@ async fn a_question_answered_in_one_client_closes_in_the_other() {
     gui.wait_for(WAIT, |g| g.transcript().contains("finished") && idle(g))
         .await
         .unwrap();
-    // The summary types itself out over a few frames.
     gui.wait_for(WAIT, |g| g.transcript().contains("Ran echo allowed"))
         .await
         .unwrap();
-    // The core no longer has it either: a late answer is refused.
     gui.gui.answer(ask.ask_id, json!("allow"));
     gui.wait_for(WAIT, |g| g.status.as_ref().is_some_and(|s| s.error))
         .await
         .unwrap();
 }
 
-/// 7: a GUI that missed events reloads every open chat.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_lagging_gui_reloads_its_chats() {
     let e = env(vec![text("first answer")], Ask::No).await;
@@ -337,7 +311,6 @@ async fn a_lagging_gui_reloads_its_chats() {
         .await
         .unwrap();
     let saved = gui.gui.transcript();
-    // Something only this client has, as if it had applied events wrongly.
     let cur = gui.gui.current;
     gui.gui.chats[cur].notice("stale".into(), false);
     gui.gui.view.invalidate();
@@ -358,8 +331,6 @@ fn lagged(gui: &mut bone_gui::Gui) {
     });
 }
 
-/// 6: reconnecting restores the transcript, the running turn, the queue,
-/// and open questions, all changed while the GUI was away.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn reconnecting_restores_everything() {
@@ -391,7 +362,6 @@ async fn reconnecting_restores_everything() {
     gui.wait_for(WAIT, |g| !g.asks.is_empty()).await.unwrap();
     let id = session_of(&gui.gui);
 
-    // The GUI drops off; meanwhile the TUI queues a message.
     proxy.cut();
     gui.wait_for(WAIT, |g| {
         g.status
@@ -410,7 +380,6 @@ async fn reconnecting_restores_everything() {
         .await
         .unwrap();
 
-    // Back: the snapshot has everything that happened.
     gui.wait_for(WAIT, |g| {
         let c = &g.chats[g.current];
         g.status
@@ -428,7 +397,6 @@ async fn reconnecting_restores_everything() {
         "steer from tui"
     );
 
-    // And it still drives the session: answer, and the turn goes on.
     let ask_id = *gui.gui.asks.keys().next().unwrap();
     gui.gui.answer(ask_id, json!("allow"));
     gui.wait_for(WAIT, |g| {
@@ -444,9 +412,6 @@ async fn reconnecting_restores_everything() {
     .unwrap_or_else(|t| panic!("{t}"));
 }
 
-/// Forwards connections from one socket to another; `cut` drops the ones
-/// open now and keeps accepting new ones, and `retarget` sends new ones to
-/// another socket (a restarted server).
 #[cfg(unix)]
 struct Proxy {
     open: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>>,
@@ -487,7 +452,6 @@ impl Proxy {
     }
 }
 
-/// Serve `server` at `sock` until the task is aborted.
 #[cfg(unix)]
 async fn serve(
     server: Server,
@@ -497,9 +461,6 @@ async fn serve(
     tokio::spawn(async move { listener.run(&server).await })
 }
 
-/// A server that restarts (a new process on the same data) comes back with
-/// the session from disk; the GUI reconnects at the same path, reloads its
-/// chat, and drives the new server.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_restarted_server_gives_back_the_session() {
@@ -524,7 +485,6 @@ async fn a_restarted_server_gives_back_the_session() {
         .unwrap();
     let id = session_of(&gui.gui);
 
-    // The server goes away; a new one starts on the same config and data.
     task.abort();
     proxy.cut();
     let url = fake_model(vec![text("after the restart")]).await;

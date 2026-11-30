@@ -1,6 +1,3 @@
--- The prompt from Lua, the same in every frontend: the cursor and the
--- selection, editing at them, positions and offsets, and recalling sent
--- messages with up and down.
 bone.prompt.set("hello world\nsecond")
 local c = bone.prompt.cursor()
 eq(c.row, 1, "set leaves the cursor on the last line")
@@ -26,7 +23,6 @@ bone.prompt.set_range({ row = 1, col = 0 }, { row = 1, col = 6 }, "2nd")
 eq(bone.prompt.get_range(0, 5), "hello", "get_range by offsets")
 eq(bone.prompt.lines()[2], "2nd", "set_range replaced the second line")
 
--- Up on the first line recalls what was sent; down comes back.
 bone.prompt.history_add("sent before")
 bone.prompt.set("draft")
 bone.press("up")
@@ -36,7 +32,6 @@ bone.press("down")
 eq(bone.prompt.get(), "draft", "down brings the draft back")
 bone.prompt.set("")
 
--- A long paste is a placeholder in the prompt, the whole text when sent.
 return {
   function()
     __paste = string.rep("x", 600)

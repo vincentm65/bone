@@ -1,4 +1,3 @@
--- bone.on/off and bone.cmd (shared ops in bone-ui).
 local heard = {}
 local id = bone.on("settings/changed", function(ev)
   heard[#heard + 1] = ev.path

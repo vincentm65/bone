@@ -1,13 +1,3 @@
-//! The GUI's Lua host. The same Lua API as the TUI's: `runtime/ui/api.lua`
-//! over `bone._api`, whose shared ops are `bone_ui::lua`'s, run against the
-//! GUI through [`Host`]. Ops only a frontend can do are here; one the GUI
-//! does not have yet raises an error saying so.
-//!
-//! Load order, as the TUI's: the API, the defaults (`gui/defaults.lua`,
-//! which sets up the standard UI, or the bare library's file), each
-//! enabled plugin's `ui.lua` and `gui.lua`, then the user's `ui.lua` and
-//! `gui.lua` (not with the bare library), then `ready`.
-
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::Instant;
@@ -29,11 +19,8 @@ use serde_json::Value as Json;
 
 use crate::{Gui, Msg, wake};
 
-/// What a plugin, the user's config, or a project runs in the GUI, in
-/// order: the UI code it shares with the TUI, then the GUI's own.
 pub const CONFIG_FILES: [&str; 2] = ["ui.lua", "gui.lua"];
 
-/// The GUI's Lua state and what the Lua API keeps in it.
 #[derive(Default)]
 pub struct LuaSide {
     pub state: Option<Lua>,
@@ -56,42 +43,25 @@ pub struct LuaSide {
     pub render_deps: Option<Vec<Dep>>,
     pub render_expires: Option<Instant>,
     pub chat_expiry: Option<Instant>,
-    /// When `bone.ui.refresh_in` asked for the next frame.
     pub ui_expiry: Option<Instant>,
     pub lua_item_seq: u64,
     pub spinner: bone_ui::model::Spinner,
-    /// Lua windows (`bone.ui.popup`).
     pub popups: Vec<bone_ui::popup::Popup>,
-    /// Where the keyboard is and the key sequence in progress.
     pub input: bone_ui::lua::input::KeyState,
-    /// Text Lua copied, for the window to put on the clipboard after the
-    /// frame.
     pub copied: Option<String>,
-    /// The prompt as `prompt/changed` last reported it: text, images,
-    /// anchor and cursor. `None` until the first report.
     pub last_prompt: Option<(String, Vec<ImageAttachment>, usize, usize)>,
-    /// The known plugins and their shutdown hooks.
     pub plugins: Vec<bone_ui::lua::plugins::Plugin>,
     pub shutdown_hooks: Vec<(Option<String>, u64)>,
     pub carry_hooks: Vec<bone_ui::lua::handover::CarryHook>,
-    /// Lua panels (`bone.ui.panel`).
     pub panels: Vec<bone_ui::panel::Panel>,
     pub panel_focus: Option<String>,
-    /// Streaming jobs from Lua (`bone.job`).
     pub jobs: bone_ui::jobs::Jobs,
     pub log: Vec<String>,
     pub lua_errors: Vec<String>,
-    /// While the configuration loads: where each error happened and what
-    /// it said, numbers blanked (see `failure_key`).
     load_errors: Option<Vec<String>>,
-    /// Where the load in use had errors. A reload that fails only there is
-    /// still taken, so an old error cannot pin the old configuration.
     load_failures: HashSet<String>,
 }
 
-/// What identifies a load error across reloads: where it happened and what
-/// it said, with numbers blanked so the same error on another line (after
-/// an edit above it) still matches.
 fn failure_key(context: &str, message: &str) -> String {
     let mut key = format!("{context}\n");
     let mut digits = false;
@@ -110,8 +80,6 @@ fn failure_key(context: &str, message: &str) -> String {
 }
 
 impl Gui {
-    /// Create the Lua state and load the configuration into it, noting
-    /// where it had errors.
     pub(crate) fn load_lua(&mut self) {
         self.lua.load_errors = Some(Vec::new());
         self.load_lua_files();
@@ -124,18 +92,7 @@ impl Gui {
             .collect();
     }
 
-    /// Load the configuration again (after its files changed) into a fresh
-    /// state while the current one waits, as the TUI does: plugin state is
-    /// saved first, `ready` gets `{ reload = true, panels }`, and what the
-    /// old state hands over (`bone.plugin.carry`, `bone.job.adopt`) reaches
-    /// the new one in memory. The new one is taken only if it loaded
-    /// without an error the current one did not also have; otherwise the
-    /// current one stays and the error is shown. When it is taken, the old
-    /// state's shutdown hooks run on it, and it goes with the jobs nothing
-    /// took over. Option values carry over; the chats, prompt and session
-    /// are Rust's and stay.
     pub fn reload_lua(&mut self) -> bool {
-        // The new state reads plugin state from disk, so write it first.
         bone_ui::lua::plugins::save_plugin_states(self, None);
         bone_ui::lua::handover::collect(self);
         let panels: Vec<String> = self.lua.panels.iter().map(|p| p.id.clone()).collect();
@@ -144,7 +101,6 @@ impl Gui {
             .collect();
         let bound = self.view.unbind();
         let old = std::mem::take(&mut self.lua);
-        // Later than anything cached under the old state.
         self.lua.views_rev = old.views_rev + 1;
         self.lua.opts_rev = old.opts_rev + 1;
         self.lua.carried_options = carried;
@@ -170,23 +126,16 @@ impl Gui {
             return false;
         }
         self.lua.load_failures = errors.into_iter().collect();
-        // The jobs the new state took over (bone.job.adopt) move to it
-        // before the old state's shutdown hooks could stop them.
         let mut old = old;
         bone_ui::lua::handover::accept(self, &mut old.jobs);
         bone_ui::lua::handover::finish(self);
         let focus = old.panel_focus.clone();
-        // The old state's shutdown hooks run on it, with its own view
-        // functions bound, just before it goes.
         let new_bound = std::mem::replace(&mut self.view.bound, bound);
         let new = std::mem::replace(&mut self.lua, old);
         bone_ui::lua::plugins::run_shutdown(self, None);
         let mut old = std::mem::replace(&mut self.lua, new);
         drop(std::mem::replace(&mut self.view.bound, new_bound));
-        // Its other jobs go with it.
         old.jobs.cancel_all();
-        // The keyboard stays where it was: the prompt, or a panel the new
-        // state opened again.
         if focus.is_none() || self.lua.panels.iter().any(|p| Some(&p.id) == focus.as_ref()) {
             self.lua.panel_focus = focus;
         }
@@ -197,8 +146,6 @@ impl Gui {
 
     fn load_lua_files(&mut self) {
         let dir = self.opts.config_dir.clone();
-        // The sources as loaded now: the watcher reloads for a change after
-        // this, not for this one (a library just switched to).
         if let Some(dir) = dir.as_deref()
             && self.config_hash.is_some()
         {
@@ -208,7 +155,6 @@ impl Gui {
             Ok(lua) => self.lua.state = Some(lua),
             Err(e) => return self.lua_error("lua", &e),
         }
-        // Bare loads its own small file in place of the standard UI's.
         let library = dir.as_deref().and_then(|d| bone_lua::library(d, Side::Gui));
         let bare = library.as_deref() == Some("bare");
         let defaults = if bare {
@@ -230,7 +176,6 @@ impl Gui {
             self.load_user_files(dir, bare);
         }
         self.apply_gui_settings(None);
-        // After a reload, as in the TUI: which panels were open.
         let ready = match &self.reload_panels {
             Some(panels) => serde_json::json!({ "reload": true, "panels": panels }),
             None => Json::Null,
@@ -238,9 +183,6 @@ impl Gui {
         bone_ui::lua::fire(self, "ready", ready);
     }
 
-    /// Apply the GUI's saved options (settings.json `gui.<name>`, what
-    /// /config saves here), skipping values unchanged from `previous`.
-    /// Unknown or invalid ones are reported, as `bone.o.<name> = value`.
     pub(crate) fn apply_gui_settings(&mut self, previous: Option<&Json>) {
         let Some(gui) = self
             .settings
@@ -259,7 +201,6 @@ impl Gui {
                 o.set(name.as_str(), bone_lua::to_lua(lua, &value)?)
             });
             if let Err(e) = r {
-                // A library without that option (bare) just leaves it.
                 if !bone_lua::short_error(&e).contains("unknown option") {
                     self.lua_error(&format!("settings.json gui.{name}"), &e);
                 }
@@ -268,7 +209,6 @@ impl Gui {
     }
 
     fn load_user_files(&mut self, dir: &Path, bare: bool) {
-        // Plugins switched off in settings.json are not loaded.
         let disabled: Vec<String> = self.settings["plugins"]["disabled"]
             .as_array()
             .map(|l| {
@@ -286,14 +226,12 @@ impl Gui {
                 plugins::load_plugin(self, &name, &plugin, Kind::Plugin);
             }
         }
-        // Bare is the plain UI: the user's files would build a full one.
         if !bare {
             self.run_files(dir);
             plugins::load_project(self);
         }
     }
 
-    /// `ui.lua` then `gui.lua` in `dir`, stopping at an error.
     fn run_files(&mut self, dir: &Path) {
         for path in CONFIG_FILES.map(|f| dir.join(f)) {
             if let Err(e) = self.with_api(|lua| bone_lua::run_file(lua, &path)) {
@@ -303,7 +241,6 @@ impl Gui {
         }
     }
 
-    /// Run Lua with the API bound to the GUI.
     pub fn with_api<R>(&mut self, body: impl FnOnce(&Lua) -> mlua::Result<R>) -> mlua::Result<R> {
         let Some(lua) = self.lua.state.clone() else {
             return Err(mlua::Error::runtime("Lua is not available"));
@@ -311,7 +248,6 @@ impl Gui {
         bone_ui::lua::state::lend(self, &lua, dispatch, body)
     }
 
-    /// A Lua expression's value, as a string.
     pub fn eval(&mut self, expr: &str) -> Result<String, String> {
         self.with_api(|lua| {
             lua.load(format!("return tostring({expr})"))
@@ -320,13 +256,11 @@ impl Gui {
         .map_err(|e| e.to_string())
     }
 
-    /// Run a Lua chunk named `name`; its error, if any.
     pub fn run_lua(&mut self, name: &str, code: &str) -> Result<(), String> {
         self.with_api(|lua| lua.load(code).set_name(name).exec())
             .map_err(|e| e.to_string())
     }
 
-    /// Fire `event` to its Lua handlers, if it has any.
     pub(crate) fn fire_event(&mut self, event: &str, data: Json) {
         if self.lua.state.is_some() && bone_ui::lua::has_autocmd(self, event) {
             bone_ui::lua::fire(self, event, data);
@@ -366,9 +300,7 @@ impl Gui {
     }
 }
 
-/// `bone._api` in the GUI: the shared ops, then the GUI's own.
 fn dispatch(gui: &mut Gui, lua: &Lua, op: &str, a: MultiValue) -> mlua::Result<MultiValue> {
-    // A window's or panel's content as nodes is the GUI's to keep.
     if matches!(
         op,
         "popup_open" | "popup_update" | "panel_open" | "panel_update"
@@ -431,8 +363,6 @@ impl Host for Gui {
         }
     }
 
-    /// What has the keyboard: a focused window (`popup`), a focused panel
-    /// (its context, or `panel`), else the prompt.
     fn context(&self) -> Context {
         let l = &self.lua;
         bone_ui::lua::input::context_of(&l.popups, &l.panels, &l.panel_focus, &l.input)
@@ -569,7 +499,6 @@ impl Host for Gui {
         Gui::prompt_changed(self);
     }
 
-    /// The text box keeps its own cursor; this reports the end of the text.
     fn prompt_info(&mut self, lua: &Lua) -> mlua::Result<Table> {
         let t = lua.create_table()?;
         let lines: Vec<String> = self.draft.split('\n').map(str::to_owned).collect();
@@ -618,8 +547,6 @@ impl Host for Gui {
         wake(&self.repaint);
     }
 
-    /// The GUI's checks: what draws it, its connection, Lua, plugins, and
-    /// its font.
     fn frontend_health(&self) -> Vec<Json> {
         let item = |name: &str, status: &str, message: String| serde_json::json!({ "name": name, "status": status, "message": message });
         let mut out = Vec::new();
@@ -728,10 +655,6 @@ impl Host for Gui {
     }
 
     fn geometry(&self) -> Geometry {
-        // GUI nodes are laid out in pixels, while the shared mouse API uses
-        // character cells. Publish panel node bounds in that coordinate
-        // space so terminal mouse forwarding can use the same event path as
-        // the TUI.
         let (Some(area), Some((cw, ch))) = (self.view.area, self.view.cell) else {
             return Geometry::default();
         };
@@ -754,8 +677,6 @@ impl Host for Gui {
         }
     }
 
-    /// The prompt has the keyboard unless a question, a focused window or
-    /// a node with the focus has it.
     fn prompt_focused(&self, buf: usize) -> bool {
         buf == self.current
             && bone_ui::popup::focused(&self.lua.popups).is_none()
@@ -834,10 +755,6 @@ impl Host for Gui {
     }
 }
 
-/// Where the GUI's Lua comes from, as a hash of paths and metadata, to
-/// notice edits by polling. Only what the GUI loads: the user's `ui.lua`
-/// and `gui.lua`, modules, colorschemes, which library is in use and its
-/// files, and plugins.
 pub fn lua_sources(dir: &Path) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut files = Vec::new();
@@ -865,7 +782,6 @@ pub fn lua_sources(dir: &Path) -> u64 {
     h.finish()
 }
 
-/// Every `*.lua` under `dir`, skipping hidden folders.
 fn collect_lua_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;

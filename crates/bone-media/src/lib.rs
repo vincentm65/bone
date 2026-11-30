@@ -1,4 +1,3 @@
-//! Image inputs are bounded, decoded by content, and normalized to lossless PNG.
 use std::io::Cursor;
 
 use image::ImageDecoder;
@@ -14,7 +13,6 @@ pub struct PngImage {
     pub height: u32,
 }
 
-/// Recognize supported image content, independent of the filename.
 pub fn is_image(bytes: &[u8]) -> bool {
     matches!(
         image::guess_format(bytes),
@@ -29,7 +27,6 @@ fn dimensions(width: u32, height: u32) -> Result<(), String> {
     Ok(())
 }
 
-/// Inspect a canonical PNG without allocating or re-encoding its pixels.
 pub fn png_dimensions(bytes: &[u8]) -> Result<(u32, u32), String> {
     if bytes.len() > MAX_IMAGE_BYTES {
         return Err("image exceeds the 20 MiB limit".into());
@@ -86,8 +83,6 @@ pub fn from_rgba(width: usize, height: usize, bytes: &[u8]) -> Result<PngImage, 
     encode(image::DynamicImage::ImageRgba8(img))
 }
 
-/// A normalized PNG as RGBA pixels, scaled down to fit `max_side` (for a
-/// frontend to draw): width, height, pixels.
 pub fn to_rgba(png: &[u8], max_side: u32) -> Result<(u32, u32, Vec<u8>), String> {
     let (width, height) = png_dimensions(png)?;
     let img = image::load_from_memory_with_format(png, image::ImageFormat::Png)

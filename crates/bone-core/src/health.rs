@@ -1,6 +1,3 @@
-//! `health/check`: the core's own checks, then those core Lua registered
-//! with `bone.health(name, fn)`.
-
 use std::time::Duration;
 
 use bone_proto::methods::{HealthItem, HealthStatus};
@@ -19,7 +16,6 @@ fn item(name: &str, status: HealthStatus, message: impl Into<String>) -> HealthI
 pub(crate) async fn check(inner: &Inner) -> Vec<HealthItem> {
     use HealthStatus::*;
     let rt = inner.runtime();
-    // Plugins whose core.lua failed, so the running configuration left out.
     let failed = (rt.plugin_errors.iter())
         .map(|(name, e)| item(&format!("plugin {name}"), Error, format!("not loaded: {e}")));
     let p = &rt.config.provider;
@@ -113,7 +109,6 @@ pub(crate) async fn check(inner: &Inner) -> Vec<HealthItem> {
     out
 }
 
-/// Ask the provider for its model list: proves the address and key work.
 async fn reachable(p: &crate::config::ProviderConfig) -> HealthItem {
     use HealthStatus::*;
     let url = format!("{}/models", p.base_url.trim_end_matches('/'));

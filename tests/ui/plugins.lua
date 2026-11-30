@@ -1,5 +1,3 @@
--- bone.plugin: a plugin's lifecycle, the same in every frontend. A plugin
--- with a ui.lua runs in both; its tui.lua or gui.lua only in that one.
 local side = bone.api_info().side
 local function write(path, text)
   local f = assert(io.open(path, "w"))

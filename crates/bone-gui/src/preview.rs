@@ -1,9 +1,3 @@
-//! The pictures of the node view (`image = { id | path }`): their pixels are
-//! read once (from the core for an attachment, from disk for a path),
-//! decoded off the UI thread and kept for the window to draw. Where and how they are
-//! shown is Lua's: an image node in a chat item, or the overlay that
-//! `bone.gui.preview` opens.
-
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -17,11 +11,8 @@ use crate::Gui;
 use crate::backend::Picture;
 use crate::node::ImageSource;
 
-/// The largest side a texture is decoded at.
 const MAX_SIDE: u32 = 2048;
-/// Textures past this many bytes are dropped, least recently shown first.
 const BUDGET: usize = 256 << 20;
-/// A failed load is tried again after this long (a file that was missing).
 const FAIL_RETRY: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
@@ -42,7 +33,6 @@ enum Preview {
     },
 }
 
-/// What an image node can draw now.
 pub(crate) enum Pixels {
     Loading,
     Ready(Arc<Picture>),
@@ -50,8 +40,6 @@ pub(crate) enum Pixels {
 }
 
 impl Gui {
-    /// Whether the image with this key (an attachment's id) was read and can
-    /// be drawn.
     pub fn image_shown(&self, id: &str) -> bool {
         matches!(
             self.previews.textures.borrow().get(id),
@@ -59,7 +47,6 @@ impl Gui {
         )
     }
 
-    /// The pixels of `source`; the first ask starts reading them.
     pub(crate) fn pixels(&self, source: &ImageSource) -> Pixels {
         let key = source.key();
         let now = Instant::now();
@@ -89,7 +76,6 @@ impl Gui {
         Pixels::Loading
     }
 
-    /// Drop the least recently shown textures once they pass [`BUDGET`].
     pub(crate) fn sweep_previews(&self) {
         let mut map = self.previews.textures.borrow_mut();
         let mut total = 0usize;
@@ -117,7 +103,6 @@ impl Gui {
     }
 
     fn load_pixels(&self, key: String, source: ImageSource) {
-        // Decoded off the UI thread: an image can be large.
         let decode = move |png: Vec<u8>, _key: String| {
             let (w, h, pixels) = bone_media::to_rgba(&png, MAX_SIDE)?;
             Ok::<_, String>(Arc::new(Picture::new(w, h, pixels)))
@@ -167,7 +152,6 @@ impl Gui {
                 let decoded = async move {
                     (tokio::task::spawn_blocking(work).await).unwrap_or_else(|e| Err(e.to_string()))
                 };
-                // Not through the core: this machine's file.
                 let (tx, repaint) = (self.tx.clone(), self.repaint.clone());
                 self.rt.spawn(async move {
                     let r = decoded.await;

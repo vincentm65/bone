@@ -1,23 +1,9 @@
-//! The conformance runner, shared by every frontend's test crate
-//! (`#[path]`-included): each `tests/ui/*.lua` script runs in a headless
-//! frontend against a real core. A script is a chunk, or returns a list of
-//! steps (functions) run in order with the frontend's events handled
-//! between them; a step that sets `__click = { x, y }` has that cell clicked
-//! before the next, one that sets `__paste = text` has that pasted, and one
-//! that sets `__wait = function` waits (up to five seconds) for it to
-//! return true. A script fails by raising an error; `eq(got, want,
-//! what)` is the one helper.
-
 use std::path::{Path, PathBuf};
 
-/// What the runner needs from a frontend's headless driver.
 pub trait UiDriver {
     fn run_lua(&mut self, name: &str, code: &str) -> Result<(), String>;
-    /// A Lua expression's value, as a string.
     fn eval(&mut self, expr: &str) -> Result<String, String>;
-    /// Press and release the left button over character cell `(x, y)`.
     fn click(&mut self, x: u16, y: u16);
-    /// Paste `text`, as the terminal or window would.
     fn paste(&mut self, text: &str);
     async fn settle(&mut self);
 }
@@ -31,16 +17,12 @@ function eq(got, want, what)
 end
 "#;
 
-/// Run one script: its chunk, then each step it returned.
 pub async fn run_script(ui: &mut impl UiDriver, path: &Path) -> Result<(), String> {
     let name = format!("@{}", path.display());
     let source = std::fs::read_to_string(root().join(path)).map_err(|e| e.to_string())?;
     ui.run_lua("=prelude", PRELUDE)?;
-    // On the chunk's first line, so error line numbers match the file.
     ui.run_lua(&name, &format!("__steps = (function(...) {source}\nend)()"))?;
     ui.settle().await;
-    // Counted now: a step that loads the UI again must not end the script
-    // early by losing the rest.
     let steps: usize = ui
         .eval("type(__steps) == 'table' and #__steps or 0")?
         .parse()
@@ -63,7 +45,6 @@ pub async fn run_script(ui: &mut impl UiDriver, path: &Path) -> Result<(), Strin
             &format!("__steps[{step}]()"),
         )?;
         ui.settle().await;
-        // A step that set `__click = { x, y }` gets that cell clicked.
         let at = ui.eval("__click and (__click[1] .. ' ' .. __click[2]) or ''")?;
         if let Some((x, y)) = at.split_once(' ') {
             let cell = |v: &str| v.parse::<u16>().map_err(|e| e.to_string());
@@ -71,7 +52,6 @@ pub async fn run_script(ui: &mut impl UiDriver, path: &Path) -> Result<(), Strin
             ui.run_lua("=click", "__click = nil")?;
             ui.settle().await;
         }
-        // `__wait`: settle until it holds (a job finishing, a reply).
         if ui.eval("type(__wait) == 'function'")? == "true" {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
             while ui.eval("__wait() == true")? != "true" {
@@ -92,10 +72,8 @@ pub async fn run_script(ui: &mut impl UiDriver, path: &Path) -> Result<(), Strin
     Ok(())
 }
 
-/// Raised when a script has no more steps.
 const DONE: &str = "__conformance_done";
 
-/// The repository root, which script paths are reported from.
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -103,7 +81,6 @@ fn root() -> PathBuf {
         .unwrap()
 }
 
-/// `tests/ui/*.lua`, relative to the root.
 pub fn scripts() -> Vec<PathBuf> {
     let dir = root().join("tests/ui");
     let mut out: Vec<PathBuf> = std::fs::read_dir(&dir)
@@ -115,7 +92,6 @@ pub fn scripts() -> Vec<PathBuf> {
     out
 }
 
-/// Run every script in `ui`s from `start`; the failures, one per line.
 pub async fn run_all<D: UiDriver, F: std::future::Future<Output = D>>(
     start: impl Fn() -> F,
 ) -> Vec<String> {

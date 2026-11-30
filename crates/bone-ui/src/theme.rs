@@ -1,11 +1,3 @@
-//! Highlight groups.
-//!
-//! Named styles resolve from overrides, then the current colorscheme, then
-//! defaults (groups a library or plugin adds, for a scheme to replace), then
-//! built-in ANSI fallbacks. Loading a scheme replaces only its layer. Links
-//! are followed on every lookup, so they track the current layers; a
-//! self-link starts from the layer below.
-
 use std::collections::{BTreeSet, HashMap};
 use std::sync::LazyLock;
 
@@ -13,29 +5,22 @@ use crate::style::{Color, Modifier, Style};
 
 #[derive(Debug, Clone, Default)]
 pub struct Theme {
-    /// In lookup order: overrides, then the colorscheme, then defaults.
     layers: [Layer; 3],
-    /// A colorscheme file is running: `set` and `reset` touch its layer.
     loading: bool,
 }
 
 type Layer = HashMap<String, Group>;
 
-/// The colorscheme layer from before a load, put back if the load fails.
 pub struct SavedScheme(Layer);
 
-/// One layer's definition of a group: `style` on top of the `link` group.
 #[derive(Debug, Clone)]
 struct Group {
     link: Option<String>,
     style: Style,
 }
 
-/// Links deeper than this are a cycle.
 const MAX_DEPTH: usize = 32;
 
-/// `(group, fallback)`. The fallback only uses the 16 ANSI colors so it
-/// works on any terminal.
 fn fallback() -> Vec<(&'static str, Style)> {
     let fg = |c| Style::default().fg(c);
     let bold = Style::default().add_modifier(Modifier::BOLD);
@@ -94,8 +79,6 @@ fn fallback() -> Vec<(&'static str, Style)> {
         ("PopupBorder", fg(Color::DarkGray)),
         ("PopupTitle", fg(Color::Cyan).add_modifier(Modifier::BOLD)),
         ("PanelTitle", bold),
-        // The settings pages (/config, /catalog, /setup): attributes only,
-        // so they follow the terminal's own colors.
         ("SettingsTitle", bold),
         ("SettingsTab", Style::default().add_modifier(Modifier::DIM)),
         (
@@ -127,10 +110,7 @@ static FALLBACK: LazyLock<HashMap<String, Style>> = LazyLock::new(|| {
 });
 
 impl Theme {
-    /// A group's style. Unknown groups, and links that lead nowhere, are
-    /// `Normal`.
     pub fn hl(&self, name: &str) -> Style {
-        // `Group#rrggbb`: the group in that color (markdown's <#f80>text</>).
         if let Some((group, _)) = name.split_once('#')
             && let Some((r, g, b, _)) = parse_hex(&name[group.len()..])
         {
@@ -145,8 +125,6 @@ impl Theme {
         FALLBACK.contains_key(name) || self.layers.iter().any(|l| l.contains_key(name))
     }
 
-    /// Define a group from Lua: a `default` one under the colorscheme, else
-    /// in the colorscheme's layer while one loads, else in the overrides.
     pub fn set(&mut self, name: &str, spec: &StyleSpec) -> Result<(), String> {
         let group = spec.to_group()?;
         let layer = if spec.default {
@@ -158,7 +136,6 @@ impl Theme {
         Ok(())
     }
 
-    /// Define an override: `style` on top of the `link` group.
     pub fn set_linked(&mut self, name: &str, link: &str, style: Style) {
         let link = Some(link.to_owned());
         self.layers[0].insert(name.to_owned(), Group { link, style });
@@ -173,8 +150,6 @@ impl Theme {
         names.into_iter().collect()
     }
 
-    /// A colorscheme starts loading into an empty layer. `None` when it is
-    /// nested in another load, which it adds to.
     pub fn begin_scheme(&mut self) -> Option<SavedScheme> {
         if self.loading {
             return None;
@@ -183,8 +158,6 @@ impl Theme {
         Some(SavedScheme(std::mem::take(&mut self.layers[1])))
     }
 
-    /// The load from `begin_scheme` ends; a failed one puts the previous
-    /// colorscheme back.
     pub fn end_scheme(&mut self, saved: Option<SavedScheme>, ok: bool) {
         if let Some(SavedScheme(prev)) = saved {
             self.loading = false;
@@ -194,17 +167,12 @@ impl Theme {
         }
     }
 
-    /// Back to the defaults and fallback colors: in a colorscheme file, its
-    /// own groups go; anywhere else, the overrides and the colorscheme's.
     pub fn reset(&mut self) {
         self.layers[usize::from(self.loading)..2]
             .iter_mut()
             .for_each(HashMap::clear);
     }
 
-    /// `name` from layer `from` down (0 overrides, 1 scheme, 2 defaults, 3
-    /// fallback);
-    /// `None` when it is undefined or its links never end.
     fn resolve(&self, name: &str, from: usize, depth: usize) -> Option<Style> {
         if depth > MAX_DEPTH {
             return None;
@@ -213,7 +181,6 @@ impl Theme {
             if let Some(g) = layer.get(name) {
                 let base = match &g.link {
                     None => Style::default(),
-                    // A link to its own name is the layer below's version.
                     Some(l) if l == name => self.resolve(name, i + 1, depth + 1)?,
                     Some(l) => self.resolve(l, 0, depth + 1)?,
                 };
@@ -224,7 +191,6 @@ impl Theme {
     }
 }
 
-/// `#rgb`, `#rgba`, `#rrggbb` or `#rrggbbaa`, as (r, g, b, a).
 pub fn parse_hex(s: &str) -> Option<(u8, u8, u8, u8)> {
     let h = s.strip_prefix('#')?;
     let byte = |i: usize| u8::from_str_radix(h.get(i..i + 2)?, 16).ok();
@@ -238,11 +204,8 @@ pub fn parse_hex(s: &str) -> Option<(u8, u8, u8, u8)> {
     }
 }
 
-/// `#rrggbb` or `#rgb`, an ANSI name (`red`, `darkgray`, `lightblue`...),
-/// `reset`, or a 0-255 palette index.
 pub fn parse_color(s: &str) -> Result<Color, String> {
     if let Some(hex) = s.strip_prefix('#') {
-        // A terminal has no alpha, so #rgba and #rrggbbaa are refused.
         return match parse_hex(s) {
             Some((r, g, b, _)) if matches!(hex.len(), 3 | 6) => Ok(Color::Rgb(r, g, b)),
             _ => Err(format!("bad color {s:?}: use #rrggbb")),
@@ -274,7 +237,6 @@ pub fn parse_color(s: &str) -> Result<Color, String> {
     Ok(c)
 }
 
-/// The Lua-facing description of a style: fg, bg and boolean attributes.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct StyleSpec {
     pub fg: Option<String>,
@@ -285,10 +247,7 @@ pub struct StyleSpec {
     pub strikethrough: bool,
     pub reverse: bool,
     pub dim: bool,
-    /// Another group to start from.
     pub link: Option<String>,
-    /// Below the colorscheme: what the group is until a scheme or the user
-    /// defines it.
     pub default: bool,
 }
 
@@ -363,7 +322,6 @@ mod tests {
         }
     }
 
-    /// `set` as a colorscheme file would.
     fn scheme(t: &mut Theme, name: &str, spec: StyleSpec) {
         t.loading = true;
         t.set(name, &spec).unwrap();
@@ -380,7 +338,6 @@ mod tests {
             .unwrap();
         assert_eq!(t.hl("Done").fg, Some(Color::Rgb(0x11, 0x11, 0x11)));
 
-        // A new scheme: overrides stay, links follow it, its old groups go.
         let saved = t.begin_scheme();
         t.end_scheme(saved, true);
         assert!(!t.has("SchemeOnly"));
@@ -388,7 +345,6 @@ mod tests {
         assert!(t.hl("Done").add_modifier.contains(Modifier::BOLD));
         assert_eq!(t.hl("ToolPath").fg, Some(Color::Rgb(0x22, 0x22, 0x22)));
 
-        // The top layer's definition replaces the lower one, no merging.
         scheme(&mut t, "Accent", spec(None, Some("blue"), true));
         t.set("Accent", &spec(None, None, false)).unwrap();
         assert_eq!(t.hl("Accent"), Style::default());
@@ -407,18 +363,15 @@ mod tests {
         let s = t.hl("ToolPath");
         assert_eq!(s.fg, Some(Color::Rgb(0x33, 0x33, 0x33)));
         assert!(s.add_modifier.contains(Modifier::BOLD));
-        // A scheme's self-link is the fallback's version.
         scheme(&mut t, "Dim", spec(Some("Dim"), None, true));
         assert_eq!(t.hl("Dim").fg, Some(Color::DarkGray));
 
-        // A missing link target is Normal; a cycle is Normal.
         t.set("Normal", &spec(None, Some("white"), false)).unwrap();
         t.set("Lost", &spec(Some("Nowhere"), None, false)).unwrap();
         assert_eq!(t.hl("Lost").fg, Some(Color::White));
         t.set("A", &spec(Some("B"), None, false)).unwrap();
         t.set("B", &spec(Some("A"), None, false)).unwrap();
         assert_eq!(t.hl("A").fg, Some(Color::White));
-        // A cycle through Normal is the fallback Normal.
         t.set("Normal", &spec(Some("A"), None, false)).unwrap();
         assert_eq!(t.hl("Normal"), Style::default());
         assert_eq!(t.hl("A"), Style::default());

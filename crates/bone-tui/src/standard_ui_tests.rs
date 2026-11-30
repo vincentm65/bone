@@ -1,7 +1,3 @@
-//! Regressions for the standard Lua UI. Use the app's real Lua API and mouse
-//! hit testing; advance the Lua clock explicitly rather than sleeping for UI
-//! animation or turn timing.
-
 use super::*;
 
 fn exec(h: &mut Harness, source: &str) {
@@ -109,8 +105,6 @@ async fn standard_tool_output_click_toggles_and_global_detail_resets_override() 
     click_row(&mut h, "shell echo one");
     assert!(!h.screen(100, 40).contains("HIDDEN_MIDDLE"));
 
-    // Full mode can be locally collapsed too. Changing the global level
-    // clears that local choice rather than carrying it to the next mode.
     exec(&mut h, "bone.o.tool_detail = 'full'; bone.ui.refresh()");
     assert!(h.screen(100, 40).contains("HIDDEN_MIDDLE"));
     click_row(&mut h, "shell echo one");
@@ -132,8 +126,6 @@ async fn standard_tool_expansion_is_scoped_to_the_session() {
     .await;
     click_row(&mut h, "click or ctrl+t");
     assert!(h.screen(100, 40).contains("HIDDEN_MIDDLE"));
-    // Another chat can reuse the same item keys; it must not inherit this
-    // chat's expansion state (nor its animation state).
     exec(
         &mut h,
         "original_session = bone.chat.session; bone.chat.session = function() return { session_id = 'another' } end; bone.ui.refresh()",
@@ -170,7 +162,6 @@ async fn standard_summary_click_expands_and_collapses_the_whole_group() {
     let mut h = tool_fixture("summary", vec![shell("one"), shell("two")]).await;
     output(&mut h, "one", "OUTPUT_ONE").await;
     output(&mut h, "two", "OUTPUT_TWO").await;
-    // The first draw is already completed history: no type-in delay.
     let screen = h.screen(100, 40);
     assert_eq!(
         screen.matches("Ran 2 shell commands").count(),
@@ -238,8 +229,6 @@ async fn standard_summary_animation_uses_clock_and_finishes_without_retyping_his
     assert_eq!(text(&mut h, "return summary_text()"), "Ran 1 shell command");
     assert_eq!(text(&mut h, "return tostring(#refreshes)"), "0");
 
-    // When the same stretch grows, retain its common prefix instead of
-    // clearing the entire summary and typing it again from the first letter.
     h.emit::<MessageCompleted>(tool_calls("s-new", vec![shell("two")]))
         .await;
     assert_eq!(text(&mut h, "return summary_text()"), "Ran 2");
@@ -289,8 +278,6 @@ async fn standard_turn_footer_comes_from_the_core_not_the_statusline() {
     );
     drop(h);
 
-    // A fresh app has only what the core sends: the transcript and when
-    // its turns ran.
     let mut resumed = Harness::build(Some(dir.path().to_owned())).await;
     resumed.app.load_user_config();
     exec(&mut resumed, "bone.api.open_session('s-new')");
@@ -308,8 +295,6 @@ async fn standard_turn_footer_comes_from_the_core_not_the_statusline() {
 #[tokio::test]
 async fn standard_agents_spend_is_separate_and_scoped_to_root() {
     let mut h = Harness::new().await;
-    // Drive the public event handlers directly to cover nested ownership,
-    // usage accumulation, and agents known only from a session list.
     exec(
         &mut h,
         r#"
@@ -331,8 +316,6 @@ async fn standard_agents_spend_is_separate_and_scoped_to_root() {
             .unwrap(),
         )
         .await;
-        // Usage only arrives inside a turn; an agent is listed (and its
-        // spend counted) once one starts, not at creation.
         h.emit::<TurnStarted>(started(id, "go")).await;
     }
     for (id, input, output) in [
@@ -426,10 +409,6 @@ async fn standard_agents_spend_is_separate_and_scoped_to_root() {
     );
 }
 
-/// What waits for you knows no tool: any `bone.ask` (here of a kind no
-/// plugin draws) puts "waiting for you" on its chat's statusline in place of
-/// "thinking", and another chat's question or finished turn is counted
-/// there until it is answered or seen. The sessions sidebar marks them.
 #[tokio::test]
 async fn standard_ui_shows_what_waits_for_you() {
     let mut h = Harness::new().await;
@@ -464,7 +443,6 @@ async fn standard_ui_shows_what_waits_for_you() {
         "waiting waiting"
     );
 
-    // Answered (by any client, or dropped with its turn): gone.
     for ask_id in [1, 2] {
         h.emit::<AskResolved>(AskResolvedParams {
             ask_id,
@@ -478,8 +456,6 @@ async fn standard_ui_shows_what_waits_for_you() {
         "{line}"
     );
 
-    // A turn that ends in another chat is new until that chat is seen; one
-    // that ends in the chat on screen is not.
     h.emit::<TurnFinished>(finished("s-other", TurnOutcome::Completed))
         .await;
     h.emit::<TurnFinished>(finished("s-new", TurnOutcome::Completed))
@@ -497,8 +473,6 @@ async fn standard_ui_shows_what_waits_for_you() {
     let line = statusline(&mut h, "s-new");
     assert!(!line.contains("new"), "{line}");
 
-    // The sidebar's rows: a dot before the title, which blinks while the
-    // chat waits (its color comes and goes), and stays for a reply not seen.
     h.input("{ctrl+o}").await;
     h.unfold_archive().await;
     h.settle().await;
@@ -507,12 +481,10 @@ async fn standard_ui_shows_what_waits_for_you() {
     h.emit::<AskRequested>(ask(3, "s-two")).await;
     let screen = h.screen(100, 30);
     assert!(screen.contains("second") && screen.contains("● Waiting"), "{screen}");
-    // A whole beat (1200 ms) in, then 900 ms on: lit, then off.
     exec(
         &mut h,
         "TEST_NOW = 1200 * 1000000; bone.now = function() return TEST_NOW end",
     );
-    // The dot's color on the row of `title`.
     let dot = |h: &mut Harness, title: &str| {
         let (w, rows) = (100u16, 30u16);
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, rows)).unwrap();
@@ -531,7 +503,6 @@ async fn standard_ui_shows_what_waits_for_you() {
     let lit = dot(&mut h, "second");
     exec(&mut h, "TEST_NOW = TEST_NOW + 900");
     let dim = dot(&mut h, "second");
-    // The waiting color (the theme's warning one by default), then dim.
     let warn = text(&mut h, "return bone.hl.get('WarningMsg').fg");
     let (r, g, b, _) = bone_ui::theme::parse_hex(&warn).unwrap();
     assert_eq!(lit, ratatui::style::Color::Rgb(r, g, b), "{warn}");

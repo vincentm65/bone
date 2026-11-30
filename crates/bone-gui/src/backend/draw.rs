@@ -1,6 +1,3 @@
-//! What a frame paints: a list of simple shapes, each with the clip it is
-//! drawn in and how opaque, for the window's renderer to draw in order.
-
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -8,9 +5,7 @@ use super::geom::{Pos, Rect, Vec2};
 use super::text::Shaped;
 use crate::node::{Corners, Gradient, Rgba};
 
-/// Decoded pixels to draw: straight (not premultiplied) RGBA, row by row.
 pub struct Picture {
-    /// Unique for the life of the process, for a renderer's texture cache.
     pub id: u64,
     pub width: u32,
     pub height: u32,
@@ -44,13 +39,11 @@ impl std::fmt::Debug for Picture {
 
 #[derive(Clone, Debug)]
 pub enum Shape {
-    /// A filled box.
     Rect {
         rect: Rect,
         corners: Corners,
         fill: Rgba,
     },
-    /// A box's outline, inside its edge or outside it.
     Stroke {
         rect: Rect,
         corners: Corners,
@@ -58,7 +51,6 @@ pub enum Shape {
         color: Rgba,
         outside: bool,
     },
-    /// A box's shadow, under it.
     Shadow {
         rect: Rect,
         corners: Corners,
@@ -72,13 +64,11 @@ pub enum Shape {
         corners: Corners,
         gradient: Gradient,
     },
-    /// Laid-out text with its top left at `at`; `color` over the runs' own.
     Text {
         at: Pos,
         text: Arc<Shaped>,
         color: Option<Rgba>,
     },
-    /// A picture in `rect`, the part `uv` of it (0 to 1).
     Image {
         rect: Rect,
         uv: Rect,
@@ -91,8 +81,6 @@ pub enum Shape {
         fill: Option<Rgba>,
         stroke: Option<(f32, Rgba)>,
     },
-    /// A line through `points`, closed or not; a fill is the polygon under
-    /// it (convex).
     Path {
         points: Vec<Pos>,
         closed: bool,
@@ -102,7 +90,6 @@ pub enum Shape {
 }
 
 impl Shape {
-    /// The same shape moved by `by`.
     pub fn translate(self, by: Vec2) -> Shape {
         match self {
             Shape::Rect {
@@ -151,13 +138,10 @@ impl Shape {
 #[derive(Clone, Debug)]
 pub struct Item {
     pub shape: Shape,
-    /// Nothing is drawn outside it.
     pub clip: Rect,
-    /// Every color's alpha is multiplied by it.
     pub opacity: f32,
 }
 
-/// The frame's shapes, in painting order.
 #[derive(Default, Debug)]
 pub struct DrawList {
     pub items: Vec<Item>,
@@ -176,7 +160,6 @@ impl DrawList {
     }
 }
 
-/// The color `c` at `opacity`.
 pub fn faded(c: Rgba, opacity: f32) -> Rgba {
     if opacity >= 1.0 {
         return c;

@@ -1,10 +1,3 @@
-//! Editor state and everything that changes it: keys, actions, server events
-//! and request replies. Drawing lives in `render`.
-//!
-//! One view: the current chat above, the prompt below. You always type into
-//! the prompt; `/` starts a command. Popups (from Lua, or the session picker)
-//! take the keyboard while they are open; a Lua panel takes it while focused.
-
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -32,7 +25,6 @@ use crate::panel::Panel;
 use crate::theme::Theme;
 use bone_ui::lua::input::{self, KeyState};
 
-/// A second ctrl+c within this long quits.
 const QUIT_WINDOW: Duration = Duration::from_secs(2);
 
 pub const CHAT_WIN: WindowId = 0;
@@ -46,7 +38,6 @@ pub enum Level {
     Error,
 }
 
-/// What `prompt/changed` reports: text, cursor and selection.
 type PromptState = (
     String,
     crate::editor::Pos,
@@ -54,9 +45,6 @@ type PromptState = (
     Vec<ImageAttachment>,
 );
 
-/// The Lua state and everything it made, kept aside during a reload (see
-/// [`App::swap_lua_side`]). The default has no Lua state and nothing made
-/// by Lua, as before `lua::init`.
 #[derive(Default)]
 pub(crate) struct LuaSide {
     lua: Option<Lua>,
@@ -83,7 +71,6 @@ pub(crate) struct LuaSide {
     spinner: crate::ui::Spinner,
 }
 
-/// Work to apply on the UI thread, e.g. a request reply.
 pub struct AppEvent(pub(crate) Box<dyn FnOnce(&mut App) + Send>);
 
 pub struct App {
@@ -92,74 +79,46 @@ pub struct App {
     tx: mpsc::UnboundedSender<AppEvent>,
     pub cwd: String,
     pub chats: Vec<ChatBuffer>,
-    /// The chat on screen.
     pub current: BufferId,
     pub prompt: TextBuffer,
     pub windows: HashMap<WindowId, Window>,
-    /// Scroll position of every other chat (`chat:<id>` layout leaves, and
-    /// where a chat was when it is shown again).
     pub chat_views: HashMap<BufferId, Window>,
-    /// The chat a view is drawing, which chat queries default to.
     pub rendering: Option<BufferId>,
-    /// Column separators from last frame: their cells and the layout path
-    /// (1-based) to the column after each (`bone.ui.geometry`).
     pub seps: Vec<(Rect, Vec<usize>)>,
-    /// Where the chat and prompt were drawn last frame.
     pub placed: HashMap<WindowId, Placed>,
-    /// Every layout leaf (regions and the built-in ones) and where it was
-    /// drawn last, for mouse events.
     pub leaves: Vec<(String, ratatui::layout::Rect)>,
     pub screen: Rect,
     pub keymaps: Keymaps,
-    /// Where the keyboard is and the key sequence in progress.
     pub input: KeyState,
     pub message: Option<(String, Level)>,
-    /// Every message shown (`bone.api.log`).
     pub log: Vec<String>,
     pub options: Options,
     pub dynamic_options: HashMap<String, DynamicOption>,
     pub opts_rev: u64,
-    /// Bumped when Lua changes views; part of every render cache key.
     pub views_rev: u64,
-    /// While a chat view draws: the chat queries it made, and when it asked
-    /// to be drawn again (`bone.chat.refresh_in`).
     pub render_deps: Option<Vec<bone_ui::data::Dep>>,
     pub render_expires: Option<std::time::Instant>,
-    /// When the chat on screen next needs drawing for a view's timer.
     pub chat_expiry: Option<std::time::Instant>,
-    /// A UI redraw requested without invalidating cached chat views.
     pub ui_expiry: Option<std::time::Instant>,
-    /// Numbers the items Lua adds to chats.
     pub lua_item_seq: u64,
     pub spinner: crate::ui::Spinner,
-    /// The terminal title last set (`bone.ui.title`).
     pub title: Option<String>,
     pub theme: Theme,
     pub colors_name: Option<String>,
-    /// `bone.ui` functions that errored; skipped until restart.
     pub ui_broken: HashSet<String>,
     pub popups: Vec<Popup>,
-    /// Docked Lua panels (`bone.ui.panel`), in opening order.
     pub panels: Vec<Panel>,
-    /// The panel with the keyboard (see `focused_panel`).
     pub panel_focus: Option<String>,
-    /// Streaming jobs from Lua (`bone.job`).
     pub jobs: bone_ui::jobs::Jobs,
-    /// Core-managed shell processes of the chat on screen.
     pub processes: bone_ui::lua::processes::Processes,
-    /// Text highlighted with the mouse.
     pub selection: Option<crate::selection::Selection>,
-    /// The chat rows on screen that say how they copy: (chat area, row, how).
     pub copy_rows: Vec<(Rect, u16, bone_ui::model::LineCopy)>,
-    /// Text to put on the system clipboard after the next draw.
     pub clipboard: Option<String>,
     composer: Composer,
     pub(crate) clipboard_executable: Option<PathBuf>,
     last_prompt_state: PromptState,
     pub(crate) quit_armed: Option<Instant>,
     pub dirty: bool,
-    /// Draw once more after this frame: something drawn earlier in it
-    /// (a region) saw state the frame then changed.
     pub redraw: bool,
     pub quit: Option<Option<String>>,
     pub lua: Option<Lua>,
@@ -167,50 +126,26 @@ pub struct App {
     pub next_callback: u64,
     pub user_commands: HashMap<String, UserCommand>,
     pub autocmds: Vec<Autocmd>,
-    /// The plugin whose code is running (loading, or one of its callbacks);
-    /// `None` for the runtime and the user's config.
     pub owner: Option<String>,
-    /// The plugin each stored callback belongs to.
     pub callback_owner: HashMap<u64, String>,
-    /// What each plugin created (see `plugins.rs`).
     pub owned: HashMap<String, Vec<crate::plugins::Owned>>,
-    /// Which plugin last mapped each key.
     pub keymap_owner: HashMap<(Context, Vec<Key>), String>,
     pub plugins: Vec<crate::plugins::Plugin>,
-    /// `bone.plugin.on_shutdown` callbacks, by owner.
     pub shutdown_hooks: Vec<(Option<String>, u64)>,
-    /// `bone.plugin.carry` functions.
     pub carry_hooks: Vec<bone_ui::lua::handover::CarryHook>,
-    /// What a reload in progress hands from the old Lua state to the new.
     pub handover: bone_ui::lua::handover::Handover,
-    /// The saved settings (settings.json, via the core), kept current by
-    /// `settings/changed`.
     pub settings: serde_json::Value,
-    /// The last Lua errors in full (tracebacks included), for /health.
     pub lua_errors: Vec<String>,
-    /// Option values kept across a reload, for options defined again.
     pub carried_options: HashMap<String, crate::options::DynamicValue>,
-    /// While the Lua config loads (at startup or on a reload): each Lua
-    /// error's context and short message.
     pub load_errors: Option<Vec<(String, String)>>,
-    /// Where the last accepted load had errors. A reload that fails only
-    /// where this one did is still taken, so an old error cannot pin the
-    /// configuration.
     pub load_failures: Vec<String>,
-    /// Reload the core when its Lua files change (see `RunOptions`).
     pub reload_core: bool,
-    /// Reload the TUI's Lua from the main loop (a library was chosen).
     pub reload_requested: bool,
-    /// Lua loaded or unloaded a plugin itself: the watcher takes the files
-    /// as they are instead of reloading (which would drop pending callbacks).
     pub rewatch: bool,
-    /// The library before `/tui` switched, chosen again if the switch fails.
     pub library_prev: Option<String>,
 }
 
 impl App {
-    /// `config_dir` is where libraries and `tui.lua` live; `None`
-    /// uses only the embedded runtime.
     pub fn new(
         client: Arc<Client>,
         tx: mpsc::UnboundedSender<AppEvent>,
@@ -297,12 +232,6 @@ impl App {
         app
     }
 
-    /// Put `side` in place of the current Lua state and everything Lua made
-    /// (keymaps, commands, events, popups, panels, jobs, options, plugin
-    /// records, colors and UI state), returning what was there. Chats (Lua's
-    /// items in them too), the prompt, history, built-in options and the
-    /// session are not part of it. A reload builds the new side while the old
-    /// one waits here, so a failed reload can put the old one back.
     pub(crate) fn swap_lua_side(&mut self, mut side: LuaSide) -> LuaSide {
         use std::mem::swap;
         swap(&mut self.lua, &mut side.lua);
@@ -333,8 +262,6 @@ impl App {
         side
     }
 
-    /// Drop a Lua side that is not current: cancel its jobs without calling
-    /// back, then let it go.
     pub(crate) fn retire_lua_side(&mut self, side: LuaSide) {
         let current = self.swap_lua_side(side);
         let jobs: Vec<u64> = self.jobs.list.iter().map(|j| j.id).collect();
@@ -345,9 +272,6 @@ impl App {
         drop(self.swap_lua_side(current));
     }
 
-    // ---- requests ------------------------------------------------------------
-
-    /// Send a request; `then` runs on the UI thread with the reply.
     pub fn request<M: Method>(
         &self,
         params: M::Params,
@@ -361,7 +285,6 @@ impl App {
         });
     }
 
-    /// Untyped request, for Lua.
     pub fn request_raw(
         &self,
         method: String,
@@ -376,7 +299,6 @@ impl App {
         });
     }
 
-    /// Run `fut` in the background, then `then` on the UI thread.
     pub fn spawn<T: Send + 'static>(
         &self,
         fut: impl std::future::Future<Output = T> + Send + 'static,
@@ -389,7 +311,6 @@ impl App {
         });
     }
 
-    /// Where background tasks send work for the UI thread.
     pub fn event_sender(&self) -> mpsc::UnboundedSender<AppEvent> {
         self.tx.clone()
     }
@@ -413,13 +334,10 @@ impl App {
         self.dirty = true;
     }
 
-    // ---- chats ---------------------------------------------------------------
-
     pub fn chat_mut(&mut self, id: BufferId) -> Option<&mut ChatBuffer> {
         self.chats.get_mut(id)
     }
 
-    /// The chat on screen, which prompts are sent to.
     pub fn target_chat(&self) -> Option<BufferId> {
         Some(self.current)
     }
@@ -428,8 +346,6 @@ impl App {
         self.chats[self.current].session_id().map(str::to_owned)
     }
 
-    /// A chat by its session id, or by its number (`bone.chat.session().chat`),
-    /// which a new chat has before its session.
     pub(crate) fn chat_by_session(&self, id: &str) -> Option<BufferId> {
         bone_ui::chat::find_chat(&self.chats, id)
     }
@@ -448,15 +364,12 @@ impl App {
             self.composer.history_pos = None;
             self.composer.saved = None;
         }
-        // Each chat keeps its scroll position (render.rs drops a hidden
-        // chat's rendered lines); showing the chat on screen leaves it be.
         if id != self.current {
             let w = self.chat_views.remove(&id).unwrap_or_default();
             let old = self.windows.insert(CHAT_WIN, w).unwrap_or_default();
             self.chat_views.insert(self.current, old);
         }
         self.current = id;
-        // The tray's shells are the chat on screen's.
         match self.chats[id].session_id().map(str::to_owned) {
             Some(session_id) => self.request_processes(session_id),
             None => self.clear_processes(),
@@ -469,8 +382,6 @@ impl App {
         self.dirty = true;
     }
 
-    /// A fresh session (created on the first message), `incognito` (kept in
-    /// memory only) or not: the chat on screen if it has not started yet.
     pub fn new_session(&mut self, incognito: bool) {
         let c = &mut self.chats[self.current];
         if c.session.is_none() && c.entries.is_empty() && !c.starting && c.loading.is_none() {
@@ -505,7 +416,6 @@ impl App {
         self.composer.snapshot(&self.prompt)
     }
 
-    /// The prompt's text for chat `buf`: the one being edited, or its draft.
     pub fn prompt_of(&self, buf: BufferId) -> TextBuffer {
         if buf == self.current {
             return self.prompt.clone();
@@ -595,7 +505,6 @@ impl App {
         if pending >= bone_media::MAX_IMAGES {
             return self.error("too many clipboard/image reads are pending; try again in a moment");
         }
-        // A clipboard may hold text, which must still paste at the image limit.
         if matches!(input, crate::clipboard::Input::File(_))
             && self.composer.images.len() + pending >= bone_media::MAX_IMAGES
         {
@@ -731,11 +640,6 @@ impl App {
         self.dirty = true;
     }
 
-    // ---- keys ----------------------------------------------------------------
-
-    /// Which keymaps apply right now: a focused popup's, then a focused
-    /// panel's (`panel` or its own context), then a named context selected
-    /// by Lua, then `main`.
     pub fn context(&self) -> Context {
         input::context_of(&self.popups, &self.panels, &self.panel_focus, &self.input)
     }
@@ -745,9 +649,6 @@ impl App {
             .map(|since| since + Duration::from_millis(self.options.timeoutlen))
     }
 
-    /// Expire a pending key sequence when its current `timeoutlen` deadline
-    /// has passed. This is called by the terminal loop even when nothing is
-    /// being redrawn.
     pub fn expire_key_sequence(&mut self) -> bool {
         input::expire_key_sequence(self)
     }
@@ -758,7 +659,6 @@ impl App {
 
     pub(crate) fn type_key(&mut self, ctx: &Context, key: Key) {
         let Some(c) = key.text() else { return };
-        // Text goes to the prompt only while it has the keyboard.
         match ctx {
             Context::Main | Context::Named(_) if self.focused_panel().is_none() => {
                 self.composer.history_pos = None;
@@ -798,8 +698,6 @@ impl App {
         input::flush_pending(self);
     }
 
-    /// What `b` does to a selection in the prompt: deleting removes it,
-    /// moving drops it. True when that was all.
     pub(crate) fn builtin_on_selection(&mut self, b: Builtin) -> bool {
         use Builtin::*;
         if self.prompt.selection().is_some() {
@@ -816,8 +714,6 @@ impl App {
         false
     }
 
-    /// What a built-in action does in the TUI, when neither a panel nor Lua
-    /// took it.
     pub(crate) fn builtin_action(&mut self, b: Builtin) {
         use Builtin::*;
         match b {
@@ -833,7 +729,6 @@ impl App {
             WordRight => self.prompt.word_forward(),
             LineStart => self.prompt.line_start(),
             LineEnd => self.prompt.line_end(),
-            // A paste's placeholder goes in one backspace.
             Backspace => {
                 let (row, col) = self.prompt.cursor();
                 let before: String = self.prompt.lines()[row].chars().take(col).collect();
@@ -856,7 +751,6 @@ impl App {
                 w.follow = false;
             }
             ScrollBottom => self.windows.get_mut(&CHAT_WIN).unwrap().follow = true,
-            // Without Lua: nothing to complete; esc clears the prompt.
             Complete => {}
             Dismiss => {
                 self.clear_prompt();
@@ -882,14 +776,11 @@ impl App {
         }
     }
 
-    /// Remember a command run in the chat on screen for up/down recall.
     pub fn history_add(&mut self, text: &str) {
         self.chats[self.current].remember_command(text);
         (self.composer.history_pos, self.composer.saved) = (None, None);
     }
 
-    /// Up/Down: move between prompt lines, and past the first/last line
-    /// through what was sent in this chat.
     fn vertical(&mut self, up: bool) {
         let moved = if up {
             self.prompt.up()
@@ -907,7 +798,6 @@ impl App {
         let pos = match (self.composer.history_pos, up) {
             (None, true) => Some(len - 1),
             (None, false) => return,
-            // The list may have shrunk since (a queued message taken back).
             (Some(p), true) => Some(p.min(len).saturating_sub(1)),
             (Some(p), false) if p + 1 < len => Some(p + 1),
             (Some(_), false) => None,
@@ -939,13 +829,10 @@ impl App {
     fn scroll(&mut self, by: i64) {
         if let Some(w) = self.windows.get_mut(&CHAT_WIN) {
             w.top = (w.top as i64 + by).max(0) as usize;
-            // Render clamps and re-enables follow at the bottom.
             w.follow = false;
         }
     }
 
-    /// ctrl+c: cancel the turn, else clear the prompt, else quit on the
-    /// second press.
     pub(crate) fn interrupt(&mut self) {
         if self.chats[self.current].turn.is_some()
             && let Some(session_id) = self.chats[self.current].session_id().map(str::to_owned)
@@ -969,10 +856,6 @@ impl App {
         self.info("Press ctrl+c again to quit");
     }
 
-    // ---- turns ---------------------------------------------------------------
-
-    /// Send the prompt: a new turn when idle; while a turn runs, queued with
-    /// `mode` (default: the `queue_mode` option, else steer).
     fn submit(&mut self, mode: Option<QueueMode>) {
         if self.composer.reading(self.current) {
             return self.info("wait for the image to finish attaching before sending");
@@ -1050,7 +933,6 @@ impl App {
             text: draft.text.clone(),
             images: draft.images.clone(),
         };
-        // Running once accepted (turn/started waits on hooks and MCP), unless it already finished.
         self.request::<TurnStart>(params, move |app, r| match r {
             Ok(r) => {
                 if let Some(c) = app.chat_mut(buf).filter(|c| c.starting) {
@@ -1073,8 +955,6 @@ impl App {
         self.error(format!("{why}; message restored to its draft"));
     }
 
-    /// Open a session's chat, and show it unless `show` is false (it then
-    /// loads in the background, for a `chat:<id>` layout leaf).
     pub fn open_session(&mut self, session_id: String, show: bool) -> BufferId {
         if let Some(buf) = self.chat_by_session(&session_id) {
             if show {
@@ -1082,7 +962,6 @@ impl App {
             }
             return buf;
         }
-        // Reuse an untouched new chat rather than piling them up.
         let c = &self.chats[self.current];
         let buf = if show
             && c.session.is_none()
@@ -1136,14 +1015,10 @@ impl App {
         buf
     }
 
-    /// The session picker is Lua: `bone.ui.sessions()` (the default is in
-    /// runtime/tui/defaults.lua).
     pub fn open_picker(&mut self) {
         self.call_ui("sessions", None);
     }
 
-    /// Call `bone.ui[name](arg)`, a Lua part of the UI (session picker,
-    /// help, health).
     pub fn call_ui(&mut self, name: &str, arg: Option<&str>) {
         let r = self.with_api(|lua| {
             let ui: mlua::Table = lua.globals().get::<mlua::Table>("bone")?.get("ui")?;
@@ -1159,7 +1034,6 @@ impl App {
         }
     }
 
-    /// The TUI's own checks for /health: terminal, mouse, clipboard, Lua.
     pub fn tui_health(&self) -> Vec<serde_json::Value> {
         let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
         let item = |name: &str, status: &str, message: String| serde_json::json!({ "name": name, "status": status, "message": message });
@@ -1221,8 +1095,6 @@ impl App {
             )
         };
         out.push(item("clipboard", status, route));
-        // Reading it (ctrl+v, /paste) needs a program on Linux: the one of
-        // the display there is, Wayland first.
         if cfg!(target_os = "linux") && !ssh {
             let tools: Vec<_> = [
                 ("WAYLAND_DISPLAY", "wl-paste", "wl-clipboard"),
@@ -1275,14 +1147,12 @@ impl App {
         out
     }
 
-    /// Resume a session at startup: `None` for the newest one.
     pub fn resume(&mut self, id: Option<String>) {
         match id {
             Some(id) => {
                 self.open_session(id, true);
             }
             None => self.request::<SessionList>(Empty {}, move |app, r| match r {
-                // A subagent's session is not one to resume.
                 Ok(list) => match list.into_iter().find(|s| s.owner.is_none()) {
                     Some(info) => {
                         app.open_session(info.session_id, true);
@@ -1294,15 +1164,8 @@ impl App {
         }
     }
 
-    // ---- mouse selection -----------------------------------------------------
-
-    /// A mouse press, drag or release. Lua `mouse` handlers see it first
-    /// (with the popup, or underlying chat item and layout leaf). Returning
-    /// true takes it; otherwise the left button selects text and focuses
-    /// panels, except under popups.
     pub fn mouse(&mut self, action: &str, button: &str, at: (u16, u16)) -> bool {
         let m = input::mouse(self, action, button, at);
-        // A popup still owns this event if its handler closed it.
         if m.handled || m.popup || button != "left" {
             self.dirty = true;
             return m.handled;
@@ -1315,7 +1178,6 @@ impl App {
         m.handled
     }
 
-    /// The chat item at screen cell `at`: `{ index, line }`, or None.
     pub fn chat_at(&self, at: (u16, u16)) -> Option<serde_json::Value> {
         let area = self.placed.get(&CHAT_WIN)?.area;
         let (x, y) = at;
@@ -1328,7 +1190,6 @@ impl App {
         Some(serde_json::json!({ "index": index, "line": line }))
     }
 
-    /// The chat window: scroll position and which items show.
     pub fn chat_view(&self) -> serde_json::Value {
         let area = self
             .placed
@@ -1354,8 +1215,6 @@ impl App {
         })
     }
 
-    /// Scroll the chat so item `index` shows at the top, center or bottom.
-    /// Returns false when there is no such drawn item.
     pub fn chat_scroll_to(&mut self, index: usize, at: &str) -> bool {
         let Some((_, start, len)) = self.chats[self.current]
             .item_rows()
@@ -1381,7 +1240,6 @@ impl App {
         true
     }
 
-    /// Scroll the chat by rows, or to "top" / "bottom".
     pub fn chat_scroll(&mut self, by: Option<i64>, to: Option<&str>) {
         match (by, to) {
             (_, Some("top")) => {
@@ -1401,7 +1259,6 @@ impl App {
         self.dirty = true;
     }
 
-    /// The wheel over another session's `chat:<id>` leaf scrolls that chat.
     pub fn chat_wheel(&mut self, at: (u16, u16), up: bool) -> bool {
         let pos = Position::new(at.0, at.1);
         let Some(buf) = (self.leaves.iter())
@@ -1418,7 +1275,6 @@ impl App {
         } else {
             w.top + 3
         };
-        // Render clamps and re-enables follow at the bottom.
         w.follow = false;
         self.dirty = true;
         true
@@ -1426,7 +1282,6 @@ impl App {
 
     pub fn mouse_down(&mut self, at: (u16, u16)) {
         self.panel_click(at);
-        // A selection stays inside the panel or layout leaf it starts in.
         let pos = Position::new(at.0, at.1);
         let clip = (self.panels.iter().filter_map(|p| p.area))
             .map(|a| Rect::new(a.x, a.y, a.width, a.height))
@@ -1446,8 +1301,6 @@ impl App {
         }
     }
 
-    /// Releasing ends the selection; the next draw copies it. A click
-    /// without a drag selects nothing.
     pub fn mouse_up(&mut self, at: (u16, u16)) {
         self.mouse_drag(at);
         match &mut self.selection {
@@ -1457,14 +1310,9 @@ impl App {
         self.dirty = true;
     }
 
-    // ---- popups --------------------------------------------------------------
-
-    /// The topmost window that takes the keyboard.
     pub fn focused_popup(&self) -> Option<&Popup> {
         bone_ui::popup::focused(&self.popups)
     }
-
-    // ---- server events -------------------------------------------------------
 
     pub fn handle_server(&mut self, ev: ServerEvent) {
         if let Some(Ok(p)) = ev.parse::<AskRequested>()
@@ -1479,7 +1327,6 @@ impl App {
             let data = ev.params.clone().unwrap_or(serde_json::Value::Null);
             self.handle_server_inner(&ev);
             self.fire(&ev.method, data);
-            // Handlers change what regions show; regions draw every frame.
             self.dirty = true;
         } else {
             self.handle_server_inner(&ev);
@@ -1520,7 +1367,6 @@ impl App {
         on!(SessionDeleted, |p| self.session_deleted(&p.session_id));
     }
 
-    /// Forget the tray's shells (a chat with no session, or a deleted one).
     fn clear_processes(&mut self) {
         bone_ui::lua::processes::clear(self);
     }
@@ -1533,8 +1379,6 @@ impl App {
         self.processes.sorted()
     }
 
-    /// A session was deleted: its chat becomes a fresh one (chats keep their
-    /// places, which pending replies rely on).
     fn session_deleted(&mut self, session_id: &str) {
         if self.processes.session.as_deref() == Some(session_id) {
             self.clear_processes();
@@ -1550,8 +1394,6 @@ impl App {
         }
     }
 
-    /// Core Lua changed a session's transcript: load it again if a chat
-    /// shows it. No session (events were lost): load every chat again.
     fn reload_chat(&mut self, session_id: String) {
         if session_id.is_empty() {
             let ids: Vec<_> = self
@@ -1583,7 +1425,6 @@ impl App {
         );
     }
 
-    /// Something is moving on screen (a spinner or elapsed time).
     pub fn animating(&self) -> bool {
         self.chats.iter().any(|c| c.turn.is_some() || c.starting) || self.processes.any_running()
     }
@@ -1592,14 +1433,11 @@ impl App {
         self.quit = Some(Some("the bone server closed the connection".into()));
     }
 
-    /// The server went away and `run` is reconnecting (`--connect`). Requests
-    /// fail until then; a prompt sent meanwhile comes back to its draft.
     pub fn server_lost(&mut self) {
         self.error("lost the bone server; reconnecting…");
         self.fire("server/disconnected", serde_json::json!({}));
     }
 
-    /// Refresh snapshots before consuming the new connection's buffered events.
     pub fn reconnected(&mut self, client: Client, settings: Value, asks: Vec<AskRequestedParams>) {
         self.client = Arc::new(client);
         self.info("reconnected to the bone server");
@@ -1631,12 +1469,8 @@ impl App {
     }
 }
 
-/// Hand freed memory back to the OS. Loading a long transcript goes through
-/// large temporary JSON values, and glibc otherwise keeps the freed pages.
 fn trim_heap() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    // SAFETY: malloc_trim only releases free heap pages; it has no
-    // preconditions.
     unsafe {
         libc::malloc_trim(0);
     }

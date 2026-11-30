@@ -1,6 +1,3 @@
-//! Highlight groups (from `bone-ui`), resolved to ratatui styles for
-//! drawing.
-
 use std::ops::{Deref, DerefMut};
 
 use bone_ui::style::{Color, Modifier, Style};
@@ -9,7 +6,6 @@ use bone_ui::style::{Color, Modifier, Style};
 pub struct Theme(bone_ui::theme::Theme);
 
 impl Theme {
-    /// A group's style, for ratatui.
     pub fn hl(&self, name: &str) -> ratatui::style::Style {
         style(self.0.hl(name))
     }

@@ -1,7 +1,3 @@
-//! The shared Lua UI API in the GUI: every `tests/ui/*.lua` script (see
-//! `tests/ui/runner.rs`), in the headless GUI against a real core. The same
-//! scripts pass in the TUI (`crates/bone/tests/conformance.rs`).
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -10,14 +6,12 @@ use bone_core::scripting;
 use bone_gui::{GuiOptions, Headless};
 use bone_server::Server;
 
-// `run_all` is for the frontends that run every script.
 #[allow(dead_code)]
 #[path = "../../../tests/ui/runner.rs"]
 mod runner;
 
 use runner::UiDriver;
 
-/// The headless GUI and the directories it runs in.
 struct Fixture {
     ui: Headless,
     _dirs: (tempfile::TempDir, tempfile::TempDir),
@@ -45,8 +39,6 @@ impl UiDriver for Fixture {
     }
 }
 
-/// A core with an unreachable provider, and a headless GUI on it with
-/// `library`.
 async fn gui(library: &str) -> Fixture {
     let config = tempfile::tempdir().unwrap();
     std::fs::write(
@@ -73,24 +65,16 @@ async fn gui(library: &str) -> Fixture {
     }
 }
 
-/// The scripts that are about the TUI's cell layout: regions, docked cell
-/// panels, the chat's row scroll. The GUI draws a node tree, so what they
-/// check (where a cell went) has no meaning there; the TUI runs them.
 const CELL_LAYOUT: [&str; 4] = ["frontend.lua", "layout.lua", "panels.lua", "scrolling.lua"];
 
-/// The shared behaviour (events, commands, keymaps, options, prompt,
-/// popups, plugins, jobs...) under the library the GUI draws by default.
 #[tokio::test(flavor = "multi_thread")]
 async fn shared_api_in_the_gui() {
     let mut failures = Vec::new();
     for path in runner::scripts() {
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        // It asserts which library is drawn.
         if name == "libraries.lua" || CELL_LAYOUT.contains(&name) {
             continue;
         }
-        // It opens a terminal job, and terminals need Unix for now
-        // (`bone_ui::jobs`).
         if cfg!(windows) && name == "jobs.lua" {
             continue;
         }

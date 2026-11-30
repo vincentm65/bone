@@ -1,6 +1,3 @@
-//! The shared Lua UI API in the TUI: every `tests/ui/*.lua` script (see
-//! `tests/ui/runner.rs`), in the headless TUI against a real core.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,8 +11,6 @@ mod runner;
 
 use runner::UiDriver;
 
-/// A core with an unreachable provider and the standard library, and a
-/// headless TUI on it.
 async fn tui() -> (Headless, tempfile::TempDir, tempfile::TempDir) {
     let config = tempfile::tempdir().unwrap();
     std::fs::write(
@@ -53,7 +48,6 @@ async fn shared_api_in_the_tui() {
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }
 
-/// The headless TUI and the directories it runs in.
 struct Fixture {
     ui: Headless,
     _dirs: (tempfile::TempDir, tempfile::TempDir),
@@ -76,7 +70,6 @@ impl UiDriver for Fixture {
         self.ui.run_lua(name, code)
     }
 
-    /// Handle events, then draw a frame (which publishes the geometry).
     async fn settle(&mut self) {
         self.ui.settle(Duration::from_millis(20)).await;
         let _ = self.ui.screen();

@@ -1,8 +1,3 @@
-//! The model-facing shell and its managed process registry.
-//!
-//! A foreground command is just a job that is waited on. A background
-//! command is the same job with its id returned to the model.
-
 use std::collections::HashMap;
 use std::io::Read;
 #[cfg(unix)]
@@ -36,11 +31,8 @@ const MAX_OUTPUT: usize = 4 << 20;
 const SHOW_HEAD: usize = 10_000;
 const SHOW_TAIL: usize = 20_000;
 const MAX_COMPLETED: usize = 64;
-/// How often a running command's new output is sent.
 const SEND_EVERY: Duration = Duration::from_millis(16);
-/// Output kept as written, escape codes and all, for terminal views.
 const MAX_RAW: usize = 1 << 20;
-/// A background job's terminal until a client sets another size.
 #[cfg(unix)]
 const PTY_COLS: u16 = 120;
 #[cfg(unix)]
@@ -130,10 +122,7 @@ struct Snapshot {
     finished: Option<Instant>,
     started_at_ms: u64,
     finished_at_ms: Option<u64>,
-    /// What the model reads: for a terminal job, escape codes removed and
-    /// `\r` progress lines settled.
     combined: String,
-    /// The output as written, from byte `raw_start` of `raw_total`.
     raw: String,
     raw_start: u64,
     raw_total: u64,
@@ -163,25 +152,20 @@ pub(crate) struct ProcessView {
     pub signal: Option<i32>,
     pub error: Option<String>,
     pub terminal: bool,
-    /// The last lines of output, once the job has stopped.
     pub ending: Option<String>,
-    /// New output `(offset, text)`, when that is what changed.
     pub chunk: Option<(u64, String)>,
 }
 
 #[cfg(unix)]
 type PtyMaster = OwnedFd;
-/// Windows jobs write to pipes; there is never a pseudo-terminal.
 #[cfg(not(unix))]
 type PtyMaster = std::convert::Infallible;
 
 struct Process {
     snapshot: Mutex<Snapshot>,
-    /// The pseudo-terminal's master side while a terminal job runs.
     pty: Mutex<Option<PtyMaster>>,
     control: mpsc::UnboundedSender<Control>,
     done: Notify,
-    /// Started with `stdin = "pipe"` and not closed since: writes reach it.
     stdin_open: AtomicBool,
 }
 
@@ -206,8 +190,6 @@ struct JobHooks {
     process: Option<ProcessUpdateSink>,
 }
 
-/// Session-scoped managed commands. Completed jobs remain available for
-/// inspection until the bounded registry prunes them.
 #[derive(Clone)]
 pub(crate) struct ProcessRegistry {
     next: Arc<AtomicU64>,
@@ -281,7 +263,6 @@ impl ProcessRegistry {
         let process = self.get(owner, id)?;
         let deadline = timeout.map(|t| Instant::now() + t);
         loop {
-            // Before the check: a finish in between still wakes it.
             let notified = process.done.notified();
             if process.snapshot.lock().unwrap().state != ProcessState::Running {
                 return Ok(process.snapshot.lock().unwrap().clone());
@@ -305,7 +286,6 @@ impl ProcessRegistry {
             .ok_or_else(|| format!("unknown shell job {id:?}"))
     }
 
-    /// `f` of a job's snapshot, without copying its output.
     fn with_snapshot<T>(
         &self,
         owner: &str,
@@ -368,7 +348,6 @@ impl ProcessRegistry {
         }
     }
 
-    /// Output as written from byte `from` on: `(offset, data, total)`.
     pub(crate) fn read(
         &self,
         owner: &str,
@@ -384,7 +363,6 @@ impl ProcessRegistry {
         })
     }
 
-    /// Resize a terminal job's pseudo-terminal.
     pub(crate) fn resize(&self, owner: &str, id: &str, cols: u16, rows: u16) -> Result<(), String> {
         let process = self.get(owner, id)?;
         let pty = process.pty.lock().unwrap();
@@ -399,7 +377,6 @@ impl ProcessRegistry {
         #[cfg(unix)]
         {
             bone_lua::sys::set_winsize(master, rows, cols).map_err(|e| e.to_string())?;
-            // Without a controlling terminal nothing else tells it.
             if let Some(pid) = process.snapshot.lock().unwrap().pid {
                 unsafe { libc::kill(-(pid as i32), libc::SIGWINCH) };
             }
@@ -414,7 +391,6 @@ impl ProcessRegistry {
             .collect()
     }
 
-    /// Each process with its owner; every owner's when `owner` is None.
     pub(crate) fn owned_views(&self, owner: Option<&str>) -> Vec<(String, ProcessView)> {
         let processes: Vec<_> = self
             .processes
@@ -433,7 +409,6 @@ impl ProcessRegistry {
     }
     fn write(&self, owner: &str, id: &str, data: Vec<u8>) -> Result<(), String> {
         let p = self.get(owner, id)?;
-        // Said plainly, or the model believes input arrived that was dropped.
         if !p.stdin_open.load(Ordering::Relaxed) {
             return Err(format!("{id} has no open stdin; start it with stdin=\"pipe\""));
         }
@@ -471,7 +446,6 @@ impl ProcessRegistry {
                 (p.snapshot.lock().unwrap().state != ProcessState::Running).then_some(id.clone())
             })
             .collect();
-        // By number: as strings, "shell-100" would go before "shell-11".
         finished.sort_by_key(|id| id.trim_start_matches("shell-").parse::<u64>().unwrap_or(0));
         while finished.len() > MAX_COMPLETED {
             jobs.remove(&finished.remove(0));
@@ -498,11 +472,8 @@ fn kill(pid: Option<u32>) {
     }
 }
 
-/// Every running job's process group in this process, for [`kill_all_jobs`].
 static LIVE: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
-/// Kill every running shell job's process tree, for a frontend about to exit
-/// (its runtime will not run the jobs' own cleanup).
 pub fn kill_all_jobs() {
     LIVE.lock()
         .unwrap()
@@ -545,8 +516,6 @@ async fn run_job(
         )
     };
     let terminal = process.snapshot.lock().unwrap().background;
-    // Output goes to one pipe, or for a background job to a pseudo-terminal
-    // so programs show colors and progress as in a terminal.
     let (out_fd, err_fd, master) = match open_output(terminal) {
         Ok(fds) => fds,
         Err(error) => return fail(error.to_string()).await,
@@ -563,7 +532,6 @@ async fn run_job(
         .stderr(err_fd)
         .kill_on_drop(true);
     if terminal {
-        // Nothing may wait on a pager; there is no terminal to type into.
         cmd.env("TERM", "xterm-256color")
             .env("PAGER", "cat")
             .env("GIT_PAGER", "cat");
@@ -578,7 +546,6 @@ async fn run_job(
     if let Some(sink) = &process_sink {
         sink(registry.view_of(&process), version);
     }
-    // Our copies of the write ends go, so the reader sees the end.
     drop(cmd);
     let mut rx = match master {
         #[cfg(unix)]
@@ -589,7 +556,6 @@ async fn run_job(
                 return fail(error.to_string()).await;
             }
         },
-        // Windows anonymous pipes cannot be polled.
         #[cfg(not(unix))]
         Master::Pipe(reader) => Output::Thread(read_blocking(reader)),
         #[cfg(unix)]
@@ -606,8 +572,6 @@ async fn run_job(
         }
     };
     LIVE.lock().unwrap().extend(pid);
-    // Stdin is written on its own task: a command that writes before it
-    // reads would otherwise fill its output pipe while this loop waits.
     let mut input = child.stdin.take().map(|mut pipe| {
         let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
         tokio::spawn(async move {
@@ -626,7 +590,6 @@ async fn run_job(
     }
 
     let mut out_decoder = bone_lua::sys::Utf8Decoder::default();
-    // Windows programs end lines with \r\n even in a pipe.
     let mut cleaner = (terminal || cfg!(windows)).then(Cleaner::default);
     let mut status = None;
     let mut state = ProcessState::Running;
@@ -655,8 +618,6 @@ async fn run_job(
         status = Some(st);
     }
     drop(input);
-    // On Unix this also takes anything the command left running. A Windows
-    // tree cannot be found from a leader that has exited.
     if cfg!(unix) || status.is_none() {
         kill(pid);
     }
@@ -683,9 +644,6 @@ async fn run_job(
     .await;
 }
 
-/// Output recorded but not yet sent. Events go out at most once a frame,
-/// so a noisy command cannot flood subscribers (one that falls behind has
-/// to reload everything).
 #[derive(Default)]
 struct Unsent {
     offset: u64,
@@ -742,8 +700,6 @@ fn send_output(
     }
 }
 
-/// The last non-empty line, cut to `TAIL_MAX` bytes.
-/// About the last 20 lines of `text`, at most 2000 bytes.
 fn ending_of(text: &str) -> String {
     let text = text.trim_end();
     let mut start = text.len().saturating_sub(2000);
@@ -768,16 +724,12 @@ fn tail_of(text: &str) -> String {
     line[..end].to_owned()
 }
 
-/// Where a job's output goes: a pipe's read end, or a pseudo-terminal's
-/// master side.
 enum Master {
     Pipe(std::io::PipeReader),
     #[cfg(unix)]
     Pty(OwnedFd),
 }
 
-/// The child's stdout and stderr, and our side. Only Unix has
-/// pseudo-terminals; elsewhere a terminal job writes to a pipe too.
 fn open_output(terminal: bool) -> std::io::Result<(Stdio, Stdio, Master)> {
     #[cfg(unix)]
     if terminal {
@@ -791,15 +743,11 @@ fn open_output(terminal: bool) -> std::io::Result<(Stdio, Stdio, Master)> {
 
 #[cfg(unix)]
 fn open_pty() -> std::io::Result<(Stdio, Stdio, Master)> {
-    // The child gets only the slave side.
     let (master, slave) = bone_lua::sys::open_pty(PTY_ROWS, PTY_COLS)?;
     let slave2 = slave.try_clone()?;
     Ok((slave2.into(), slave.into(), Master::Pty(master)))
 }
 
-/// Read a pseudo-terminal's master side, or a Windows pipe, on a thread of
-/// its own (neither is a pipe tokio can poll). The channel ends when every
-/// writer is gone.
 fn read_blocking(mut file: impl Read + Send + 'static) -> mpsc::UnboundedReceiver<Vec<u8>> {
     let (tx, rx) = mpsc::unbounded_channel();
     std::thread::spawn(move || {
@@ -813,7 +761,6 @@ fn read_blocking(mut file: impl Read + Send + 'static) -> mpsc::UnboundedReceive
                     }
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-                // EIO (a pty) or a broken pipe: the last writer closed.
                 Err(_) => break,
             }
         }
@@ -828,7 +775,6 @@ enum Output {
 }
 
 impl Output {
-    /// The next bytes, or None at the end.
     async fn next(&mut self, buf: &mut [u8]) -> Option<Vec<u8>> {
         #[cfg(not(unix))]
         let _ = buf;
@@ -843,9 +789,6 @@ impl Output {
     }
 }
 
-/// Terminal output as text: escape sequences dropped, `\r\n` a newline, a
-/// lone `\r` starting its line again (so a progress bar leaves its last
-/// state), backspace taking a character back.
 #[derive(Default)]
 pub(super) struct Cleaner {
     esc: Esc,
@@ -859,7 +802,6 @@ enum Esc {
     Start,
     Csi,
     Osc,
-    /// ESC inside an OSC: the start of its `ESC \\` ending.
     OscEnd,
 }
 
@@ -915,9 +857,6 @@ impl Cleaner {
     }
 }
 
-/// Keep about the last `max` bytes of `target`, returning how many were cut.
-/// It may grow a quarter past `max` first, so a noisy job doesn't move
-/// megabytes on every chunk.
 pub(super) fn trim_front(target: &mut String, max: usize) -> usize {
     if target.len() <= max + max / 4 {
         return 0;
@@ -954,8 +893,6 @@ async fn finish_job(
     if let Some(sink) = process_sink {
         sink(registry.view_of(process), version);
     }
-    // The process event is the completion signal for detached commands. A
-    // background start already completed its tool call when it returned.
 }
 
 fn json_snapshot(snapshot: &Snapshot) -> Value {
@@ -1084,8 +1021,6 @@ async fn run_action(args: Args, ctx: &ToolContext) -> ToolResult {
             background: start,
         },
         JobHooks {
-            // A detached start owns its lifetime; cancelling the model turn
-            // must not kill a background process the model explicitly kept.
             parent_cancel: if start {
                 CancellationToken::new()
             } else {

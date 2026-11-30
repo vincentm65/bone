@@ -1,6 +1,3 @@
-//! Virtual lists: measure the items in view, and keep a chat item's node
-//! until the shared render cache says it changed.
-
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -15,48 +12,33 @@ use crate::node::{self, Kind, List, Node, TextStyle};
 
 use super::{Fonts, Scroll, Target};
 
-/// A list's measured heights and the items made for the window in view.
 #[derive(Default)]
 pub(crate) struct ListState {
     key: String,
     heights: Vec<f32>,
-    /// Which heights are measured, not the list's estimate.
     measured: Vec<bool>,
     gap: f32,
     estimate: f32,
     width: f32,
-    /// The width a chat list's items are made at, and when its width last
-    /// moved: see [`WIDTH_SETTLE`].
     made_width: usize,
     width_moved: Option<Instant>,
     pub(super) nodes: HashMap<usize, Rc<Node>>,
-    /// A chat list's items made last frame, by chat item: kept while the
-    /// chat says they are fresh.
     chat: HashMap<bone_ui::chat::Item, Rc<Node>>,
-    /// The running item made last, and when: see [`STREAM_EVERY`].
     streamed: Option<(bone_ui::chat::Item, Instant)>,
-    /// The total height, kept as it is read every frame: measuring adds
-    /// each change; whatever changes the list's shape drops it. f64, so the
-    /// changes added up do not drift.
     total: Option<f64>,
 }
 
 impl ListState {
-    /// Forget made nodes (their callbacks belong to a Lua state that is
-    /// going away) but keep measured heights, so a reload does not snap.
     pub(crate) fn drop_nodes(&mut self) {
         self.nodes.clear();
         self.chat.clear();
     }
 
-    /// `n` items came before the first: they take their estimate until
-    /// measured, and what was in view keeps its place (the offset moves).
     pub(crate) fn prepend(&mut self, n: usize, scroll: Option<&mut Scroll>) {
         let est = self.estimate.max(1.0);
         self.heights.splice(0..0, std::iter::repeat_n(est, n));
         self.measured.splice(0..0, std::iter::repeat_n(false, n));
         self.total = None;
-        // Made nodes go by index.
         self.nodes.clear();
         if let Some(sc) = scroll {
             let moved = n as f32 * (est + self.gap);
@@ -65,8 +47,6 @@ impl ListState {
         }
     }
 
-    /// The list's total height, with estimates for items not measured yet.
-    /// Summed only when not kept, or when `count` is not what is kept.
     fn total_for(&mut self, count: usize, estimate: f32, gap: f32) -> f32 {
         let same = count == self.heights.len() && (estimate, gap) == (self.estimate, self.gap);
         if let (true, Some(t)) = (same, self.total) {
@@ -80,32 +60,18 @@ impl ListState {
     }
 }
 
-/// How Lua moves the chat list (`bone.chat.scroll`, `scroll_to`).
 pub(crate) enum ChatMove {
-    /// Rows of text down (negative: up).
     By(f32),
     Top,
     Bottom,
-    /// To this many pixels from the start.
     To(f32),
 }
 
-/// A running item (an answer being streamed) is made again at most this
-/// often: each delta would otherwise remake all of it, which grows with its
-/// length. The view wakes when the time is up.
 const STREAM_EVERY: Duration = Duration::from_millis(50);
 
-/// A chat list's width that keeps moving (a split or a dock dragged, the
-/// window resized) keeps the items made at the width before, laid out at
-/// the new one, until it has rested this long: making each again at every
-/// step is most of such a frame. One change alone (a panel opening) makes
-/// them again at once.
 const WIDTH_SETTLE: Duration = Duration::from_millis(100);
 
-/// A chat list's items this frame (see `Gui::chat_items`). Built only when
-/// a visible item is missing from the cache.
 struct ChatItems {
-    /// The chat buffer the list shows.
     buf: usize,
     items: Rc<[bone_ui::chat::Item]>,
     kept: HashMap<bone_ui::chat::Item, Rc<Node>>,
@@ -117,7 +83,6 @@ struct ChatItems {
     streamed: Option<(bone_ui::chat::Item, Instant)>,
 }
 
-/// The ids of the functions node `n` and what is in it carry.
 fn handler_ids(n: &Node, out: &mut Vec<u64>) {
     let h = &n.handlers;
     out.extend(
@@ -146,9 +111,6 @@ fn handler_ids(n: &Node, out: &mut Vec<u64>) {
     }
 }
 
-/// Node `n`, made for a tree before, is kept in this one: after a rebuild
-/// its functions are still in the table before (`old`), so they come along.
-/// Without them a click on it does nothing and a canvas in it draws nothing.
 fn carry_handlers(n: &Node, old: Option<&mlua::Table>, sink: &Sink) {
     let Some(old) = old else { return };
     let mut ids = Vec::new();
@@ -162,12 +124,6 @@ fn carry_handlers(n: &Node, old: Option<&mlua::Table>, sink: &Sink) {
     }
 }
 
-/// At a rebuild, every chat item a list keeps has its functions copied from
-/// the table before (`old`) into the new one (`sink`), whatever this build
-/// goes on to lay out. A build that fails (the fallback is drawn) or that
-/// leaves the chat out would otherwise not copy them, and the build after
-/// it would find them in neither table: the buttons of a kept item (Retry,
-/// copy) would then do nothing until the item was made again.
 pub(super) fn carry_kept(
     lists: &HashMap<String, ListState>,
     old: Option<&mlua::Table>,
@@ -180,17 +136,14 @@ pub(super) fn carry_kept(
     }
 }
 
-/// The items of one list that are in view, made and placed.
 pub(super) struct Window {
     pub(super) nodes: Vec<Rc<Node>>,
     pub(super) first: usize,
     pub(super) rects: Vec<Rect>,
 }
 
-/// Lists' windows by id, and what paint draws from them.
 pub(super) type Windows = HashMap<String, Window>;
 
-/// Each list's total height, from what has been measured of it.
 pub(super) fn set_totals(n: &mut Node, lists: &mut HashMap<String, ListState>) {
     if let (Kind::List(l), Some(id)) = (&mut n.kind, &n.id) {
         l.total = match lists.get_mut(id).filter(|st| st.key == l.key) {
@@ -204,9 +157,6 @@ pub(super) fn set_totals(n: &mut Node, lists: &mut HashMap<String, ListState>) {
 }
 
 impl Gui {
-    /// Make and measure the items of each list that are in view, move the
-    /// list's offset for what that changed, and give each its window.
-    /// True when heights changed enough to want another frame.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn realize(
         &mut self,
@@ -261,7 +211,6 @@ impl Gui {
         let now = Instant::now();
         let settling = |st: &ListState| st.width_moved.is_some_and(|t| now < t + WIDTH_SETTLE);
         if (st.width - width).abs() > 0.5 {
-            // Another width wraps differently: what was seen is a guess.
             st.width = width;
             st.nodes.clear();
             if !settling(st) {
@@ -285,7 +234,6 @@ impl Gui {
         let viewport = p.inner.h;
         let (mut offset, gap) = (sc.offset, l.gap);
 
-        // The first item to make: a couple above the one at the top.
         let (mut first, mut top) = (0, 0.0);
         while first < l.count && top + st.heights[first] + gap <= offset {
             top += st.heights[first] + gap;
@@ -300,10 +248,6 @@ impl Gui {
             top -= st.heights[first] + gap;
         }
         let first_top = top;
-        // What was on screen stays where it was: an item measured for the
-        // first time above the first one that was (scrolling up into the
-        // unknown) moves the offset, not it. With none of those in reach
-        // (a jump), the item at the top is held.
         let reach = offset + viewport + viewport / 2.0;
         let pin = {
             let (mut j, mut y) = (first, first_top);
@@ -322,7 +266,6 @@ impl Gui {
         let is_chat = l.chat && buf < self.chats.len();
         let mut nodes = Vec::new();
         let mut cached = std::mem::take(&mut st.nodes);
-        // The whole transcript is read only when a visible item is missing.
         let mut chat = None;
         let mut y = top;
         let mut again = false;
@@ -348,9 +291,6 @@ impl Gui {
                 chat.used.insert(key, Rc::clone(&item));
             }
             let mg = item.style.margin;
-            // The same node at the same width (a change of either gives another
-            // node or clears `cached`) is as tall as it was, unless a height
-            // in it is still easing (`transition = { height = true }`).
             let height = if st.measured[i]
                 && !fonts.heights_moving
                 && prev.is_some_and(|p| Rc::ptr_eq(&p, &item))
@@ -380,8 +320,6 @@ impl Gui {
         if let Some(chat) = chat {
             st.chat = chat.used;
             st.streamed = chat.streamed;
-            // An item that asked to be drawn again (`bone.chat.refresh_in`)
-            // wakes the view then; one out of view waits to come back.
             let now = Instant::now();
             let next = (self.chats.get(buf)).and_then(|c| c.next_expiry_after(now));
             self.lua.chat_expiry = self.lua.chat_expiry.into_iter().chain(next).min();
@@ -395,7 +333,6 @@ impl Gui {
             self.load_earlier();
         }
 
-        // Where each item sits on screen.
         let mut rects = Vec::with_capacity(nodes.len());
         let mut y = first_top;
         for (k, n) in nodes.iter().enumerate() {
@@ -420,10 +357,6 @@ impl Gui {
         again
     }
 
-    /// What a chat list needs to keep its items: the chat's items, which of
-    /// them have changed (the shared render cache's rules: their data, the
-    /// views, options and colors, what they read of other items, a
-    /// `refresh_in`), and the nodes made last frame.
     fn chat_items(
         &mut self,
         buf: usize,
@@ -448,9 +381,6 @@ impl Gui {
         }
     }
 
-    /// Chat item `i` (0-based) of list `l`: the node made before while the
-    /// chat says it has not changed, else made again, with what its view
-    /// reads recorded. Freshness is one item, not the whole transcript.
     fn chat_item(
         &mut self,
         l: &List,
@@ -464,7 +394,6 @@ impl Gui {
             return self.chat_make_item(buf, l, i, base, sink);
         };
         let key = self.chats[buf].stale_key(&chat.items, i, chat.width, chat.generation, chat.now);
-        // Changed, but only just made, and still running: keep it a moment.
         let wait = chat.streamed.and_then(|(it, at)| {
             let due = at + STREAM_EVERY;
             (it == item && key.is_some() && chat.now < due).then_some(due)
@@ -498,8 +427,6 @@ impl Gui {
         node
     }
 
-    /// Item `i` of a list of chat `buf`: chat queries without a session
-    /// read that chat while its view runs.
     fn chat_make_item(
         &mut self,
         buf: usize,
@@ -514,7 +441,6 @@ impl Gui {
         node
     }
 
-    /// Item `i` (0-based) of `l`, from Lua; an error shows as an empty node.
     fn make_item(&mut self, l: &List, i: usize, base: &TextStyle, sink: &Sink) -> Rc<Node> {
         let item = l.item.clone();
         let r = self.with_api(|_| item.call::<mlua::Table>(i + 1));
@@ -528,7 +454,6 @@ impl Gui {
         }))
     }
 
-    /// Move the chat list, at the next frame.
     pub(crate) fn move_chat(&mut self, to: ChatMove) {
         let line_px = self.number_option("scroll_line", 20.0).max(1.0);
         let s = self.view.scroll.entry("chat".into()).or_default();
@@ -541,13 +466,10 @@ impl Gui {
         self.view.invalidate();
     }
 
-    /// Where item `index` (from 1) of the chat list is: its top and height
-    /// in the list's pixels, and the list's viewport.
     pub(crate) fn item_span(&self, index: usize) -> Option<(f32, f32, f32)> {
         self.list_item_span("chat", index)
     }
 
-    /// The same for the list with id `id`.
     pub(crate) fn list_item_span(&self, id: &str, index: usize) -> Option<(f32, f32, f32)> {
         let st = self.view.lists.get(id)?;
         let viewport = self.view.scroll.get(id)?.viewport;
@@ -556,7 +478,6 @@ impl Gui {
         Some((top, st.heights[i], viewport))
     }
 
-    /// The chat list's scroll position and the items in view.
     pub(crate) fn chat_view(&self) -> serde_json::Value {
         let (Some(st), Some(sc)) = (self.view.lists.get("chat"), self.view.scroll.get("chat"))
         else {

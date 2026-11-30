@@ -1,19 +1,3 @@
-//! `settings.json` in the config dir: the choices made in the app (which
-//! provider and model to use, TUI preferences, plugins' own settings), as
-//! opposed to `core.lua` and `tui.lua`, which are yours and never written.
-//!
-//! The core owns the file: clients change it with `settings/set` and
-//! `settings/reset`, the core checks the change, writes the file whole (a
-//! temporary file renamed over it) and tells every client
-//! (`settings/changed`). Paths are dotted keys, e.g. `tui.tool_detail`,
-//! `providers.qwen.model`, `web_search.num_results`.
-//!
-//! Precedence: `core.lua` defines providers; `providers.<name>.<field>`
-//! here changes their fields (and `providers.<name>` adds new ones), and
-//! `provider` chooses which is used; `BONE_*` environment variables
-//! override both for one run. TUI settings apply
-//! before `tui.lua`, which runs last.
-
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
@@ -22,8 +6,6 @@ pub fn path(config_dir: &Path) -> PathBuf {
     config_dir.join("settings.json")
 }
 
-/// The saved settings: an object, empty when there is no file. A file that
-/// is not a JSON object is an error (it is never overwritten silently).
 pub fn load(config_dir: &Path) -> Result<Value, String> {
     let path = path(config_dir);
     match std::fs::read_to_string(&path) {
@@ -38,7 +20,6 @@ pub fn load(config_dir: &Path) -> Result<Value, String> {
     }
 }
 
-/// Write the settings whole, atomically.
 pub fn save(config_dir: &Path, settings: &Value) -> Result<(), String> {
     let path = path(config_dir);
     let tmp = config_dir.join(".settings.json.tmp");
@@ -65,7 +46,6 @@ fn keys(path: &str) -> Result<Vec<&str>, String> {
     }
 }
 
-/// The value at `path`, if set.
 pub fn get<'a>(settings: &'a Value, path: &str) -> Option<&'a Value> {
     let mut at = settings;
     for k in keys(path).ok()? {
@@ -74,8 +54,6 @@ pub fn get<'a>(settings: &'a Value, path: &str) -> Option<&'a Value> {
     Some(at)
 }
 
-/// Check a change: the path's shape, and the types of the keys the core
-/// itself reads.
 pub fn validate(path: &str, value: &Value) -> Result<(), String> {
     let keys = keys(path)?;
     let string_or_null = |what: &str| {
@@ -178,13 +156,11 @@ pub fn validate(path: &str, value: &Value) -> Result<(), String> {
 const API: &str = "api is \"completions\", \"responses\" or \"anthropic\"";
 const MODELS: &str = "models is a list of model names";
 
-/// `models`: model names (model/list gives each once).
 fn is_models(v: &Value) -> bool {
     v.as_array()
         .is_some_and(|a| a.iter().all(|m| m.as_str().is_some_and(|m| !m.trim().is_empty())))
 }
 
-/// `headers`: an object of strings; `body`: an object.
 fn extra(key: &str, v: &Value) -> Result<(), String> {
     match (key, v) {
         ("headers", Value::Object(h)) if h.values().all(Value::is_string) => Ok(()),
@@ -198,7 +174,6 @@ fn is_api(v: &Value) -> bool {
     serde_json::from_value::<bone_proto::types::ProviderApi>(v.clone()).is_ok()
 }
 
-/// Set `path` to `value` (`null` removes it, and empty objects left behind).
 pub fn set(settings: &mut Value, path: &str, value: Value) -> Result<(), String> {
     validate(path, &value)?;
     let keys = keys(path)?;
@@ -233,8 +208,6 @@ pub fn set(settings: &mut Value, path: &str, value: Value) -> Result<(), String>
     Ok(())
 }
 
-/// `secrets.json` next to it: API keys entered in the app, readable only
-/// by the owner, never sent back to clients. `{ "providers": { name: key } }`.
 pub fn secrets_path(config_dir: &Path) -> PathBuf {
     config_dir.join("secrets.json")
 }
@@ -258,7 +231,6 @@ pub fn load_secrets(config_dir: &Path) -> Result<Value, String> {
     }
 }
 
-/// Save a provider's key (None removes it); the file is mode 0600.
 pub fn set_secret(
     config_dir: &Path,
     provider: &str,
@@ -300,7 +272,6 @@ pub fn set_secret(
     Ok(secret_names(&secrets))
 }
 
-/// Which providers have a saved key.
 pub fn secret_names(secrets: &Value) -> Vec<String> {
     let mut names: Vec<String> = secrets
         .get("providers")
@@ -311,8 +282,6 @@ pub fn secret_names(secrets: &Value) -> Vec<String> {
     names
 }
 
-/// Which configured provider to use: the saved choice when it names one,
-/// else `core.lua`'s.
 pub fn chosen_provider<'a>(
     settings: &'a Value,
     providers: &std::collections::HashMap<String, crate::config::ProviderConfig>,

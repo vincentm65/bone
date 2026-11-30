@@ -1,9 +1,5 @@
 name: gui-build
 
-# The bone binary with the desktop GUI (`--features gui`, opened with
-# `bone --gui`), for every platform. It is built and uploaded as an artifact,
-# not published: the npm packages ship the TUI-only binary.
-
 on:
   push:
     tags:

@@ -1,7 +1,3 @@
-//! Plugin lifecycle in the TUI: `bone-ui`'s (`bone_ui::lua::plugins`,
-//! shared with the GUI), reached through these. The TUI runs a plugin's
-//! `ui.lua`, then its `tui.lua`.
-
 use std::path::{Path, PathBuf};
 
 use bone_ui::lua::plugins as shared;
@@ -25,8 +21,6 @@ impl App {
         shared::unload_plugin(self, name)
     }
 
-    /// Run the shutdown hooks of `owner` (`None`: every one) and save the
-    /// `bone.plugin.state` tables they opened.
     pub fn run_shutdown(&mut self, owner: Option<&str>) {
         shared::run_shutdown(self, owner);
     }
@@ -35,24 +29,18 @@ impl App {
         shared::save_plugin_states(self, owner);
     }
 
-    /// Before quitting: every plugin's shutdown hooks and state.
     pub fn shutdown(&mut self) {
         self.run_shutdown(None);
     }
 
-    /// The trusted project's `.bone/`, while its config is registered.
     pub fn project_dir(&mut self) -> Option<PathBuf> {
         shared::project_dir(self)
     }
 
-    /// At startup, after the user's config: load a trusted project's
-    /// config, or say that there is one.
     pub fn load_project(&mut self) {
         shared::load_project(self);
     }
 
-    /// A core Lua file changed: reload the core's configuration. The core
-    /// keeps the old one if the new one fails to load.
     pub fn reload_core_config(&mut self) {
         self.request::<bone_proto::methods::CoreReload>(bone_proto::methods::Empty {}, |app, r| {
             match r {

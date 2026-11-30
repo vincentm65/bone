@@ -48,7 +48,6 @@ fn config_and_env_overrides() {
     );
     assert!(!c.provider.stream_usage);
     assert!(c.data_dir.ends_with("somewhere") && !c.data_dir.starts_with("~"));
-    // The built-in prompt is a function (it says which app and library).
     assert!(c.system_prompt.is_none() && ex.system_prompt_fn);
 
     let env = |k: &str| match k {
@@ -86,7 +85,6 @@ fn missing_or_bad_config_is_explained() {
         .unwrap(),
     )
     .unwrap();
-    // No provider: the core starts anyway, with none (turns say to run /setup).
     let none = resolve(dir.path(), &ex, &no_env).unwrap();
     assert!(crate::provider::unconfigured(&none.provider));
     let env = |k: &str| match k {
@@ -240,7 +238,6 @@ async fn hooks_tools_and_system_prompt() {
         ),
         (Some("[hidden] bad"), Some(false))
     );
-    // No hooks for a point: the event comes back as it was.
     let out = s.hooks("nothing", json!({"x": 1})).await;
     assert_eq!((out.deny, out.event), (None, json!({"x": 1})));
 }
@@ -286,7 +283,6 @@ async fn ask_waits_for_an_answer_or_a_cancel() {
         };
         tokio::spawn(async move { tool.call(json!({}), &ctx).await })
     };
-    // Two sessions ask at once; answering one doesn't block the other.
     let first = call("s1");
     let AskEvent::Requested(q1) = next_event(&mut loaded.events).await else {
         panic!()
@@ -305,7 +301,6 @@ async fn ask_waits_for_an_answer_or_a_cancel() {
     );
     assert_eq!(second.await.unwrap().unwrap(), "picked blue");
 
-    // Cancelling the session resumes its question with nil.
     s.cancel_session("s1");
     assert!(
         matches!(next_event(&mut loaded.events).await, AskEvent::Resolved(r) if r.answer.is_null())
@@ -361,7 +356,6 @@ async fn plugins_run_before_user_config() {
     assert_eq!(tool.call(json!({}), &ctx).await.unwrap(), "loaded");
 }
 
-/// A Lua tool by name, ready to call.
 fn lua_tool(loaded: &Loaded, name: &str) -> std::sync::Arc<LuaTool> {
     let spec = loaded
         .tools
@@ -386,7 +380,6 @@ fn ctx(session: &str) -> ToolContext {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn system_sleep_and_http_wait_without_blocking() {
-    // A tiny HTTP server for bone.http.
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/x", listener.local_addr().unwrap());
     tokio::spawn(async move {
@@ -439,7 +432,6 @@ async fn system_sleep_and_http_wait_without_blocking() {
     let loaded = load(dir.path()).unwrap();
     let slow = lua_tool(&loaded, "slow");
 
-    // Two slow calls overlap: about 0.4s in all, not 0.8s.
     let started = std::time::Instant::now();
     let (c1, c2) = (ctx("s1"), ctx("s2"));
     let (a, b) = tokio::join!(
@@ -460,7 +452,6 @@ async fn system_sleep_and_http_wait_without_blocking() {
     );
     let stdin = lua_tool(&loaded, "stdin");
     assert_eq!(stdin.call(json!({}), &ctx("s")).await.unwrap(), "ABC true");
-    // Connection errors raise in Lua, which the tool reports.
     let bad = lua_tool(&loaded, "bad");
     assert!(
         bad.call(json!({}), &ctx("s"))
@@ -469,7 +460,6 @@ async fn system_sleep_and_http_wait_without_blocking() {
             .contains("127.0.0.1:1")
     );
 
-    // Cancelling the session stops its command at once; others carry on.
     let started = std::time::Instant::now();
     let s = loaded.scripting.clone();
     let cancelled = tokio::spawn({
@@ -487,7 +477,6 @@ async fn system_sleep_and_http_wait_without_blocking() {
     assert_eq!(other.await.unwrap().unwrap(), "d 0");
 }
 
-/// A minimal provider exercises streaming and tool calls without a wire adapter.
 #[tokio::test(flavor = "multi_thread")]
 async fn lua_provider_streams_and_calls_tools() {
     use crate::Core;
@@ -575,7 +564,6 @@ async fn cancelling_stops_a_lua_provider_mid_stream() {
     use crate::Core;
     use bone_proto::methods::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    // A server that sends one event and then hangs.
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/", listener.local_addr().unwrap());
     tokio::spawn(async move {
@@ -633,7 +621,6 @@ async fn cancelling_stops_a_lua_provider_mid_stream() {
         }
     }
     assert!(started.elapsed() < Duration::from_secs(2));
-    // The Lua thread is free: another job runs at once.
     let s = core.inner.runtime().scripting.clone().unwrap();
     let out = tokio::time::timeout(Duration::from_secs(2), s.hooks("x", json!({})))
         .await
@@ -641,8 +628,6 @@ async fn cancelling_stops_a_lua_provider_mid_stream() {
     assert_eq!(out.deny, None);
 }
 
-/// Serve canned OpenAI SSE bodies, one per request, recording the
-/// authorization header and request body of each.
 async fn fake_openai(bodies: Vec<String>) -> (String, Arc<std::sync::Mutex<Vec<(String, Json)>>>) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -698,7 +683,6 @@ fn openai_sse(chunks: &[Json]) -> String {
     s
 }
 
-/// `model/complete` against a named OpenAI-compatible entry, with options.
 #[tokio::test(flavor = "multi_thread")]
 async fn model_calls_reach_named_providers_with_options() {
     use crate::Core;
@@ -745,7 +729,6 @@ async fn model_calls_reach_named_providers_with_options() {
     assert_eq!(seen[0].1["model"], "tiny");
 }
 
-/// A request_error hook moving a failed call to another provider.
 #[tokio::test(flavor = "multi_thread")]
 async fn request_error_hooks_can_fall_back_to_another_provider() {
     use crate::Core;

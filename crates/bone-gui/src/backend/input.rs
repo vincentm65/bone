@@ -1,13 +1,7 @@
-//! A frame's input, as the window (or a test) hands it over: keys, text,
-//! the pointer, the wheel, the clipboard and dropped files, in the node
-//! view's own types.
-
 use std::path::PathBuf;
 
 use super::geom::{Pos, Rect, Vec2};
 
-/// The modifier keys held. `command` is the platform's command key (ctrl,
-/// or cmd on a Mac); `logo` is the super / Windows / cmd key itself.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Modifiers {
     pub ctrl: bool,
@@ -36,7 +30,6 @@ impl Modifiers {
         ..Modifiers::NONE
     };
 
-    /// The platform's command modifier: cmd on a Mac, ctrl elsewhere.
     pub fn command(&self) -> bool {
         if cfg!(target_os = "macos") {
             self.logo
@@ -46,7 +39,6 @@ impl Modifiers {
     }
 }
 
-/// A key on the keyboard, by what it is, not what it types.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Key {
     ArrowDown,
@@ -64,10 +56,7 @@ pub enum Key {
     End,
     PageUp,
     PageDown,
-    /// F1 to F35.
     F(u8),
-    /// A key that types `char` without shift: letters (lowercase), digits
-    /// and punctuation.
     Char(char),
 }
 
@@ -91,7 +80,6 @@ pub enum Button {
 }
 
 impl Button {
-    /// The `mouse` event's name for it.
     pub fn name(self) -> &'static str {
         match self {
             Button::Primary => "left",
@@ -103,18 +91,13 @@ impl Button {
     }
 }
 
-/// How a wheel's travel is counted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WheelUnit {
-    /// Pixels (a trackpad).
     Point,
-    /// Lines (a mouse wheel's notches).
     Line,
     Page,
 }
 
-/// A wheel's `delta` is positive up and left: toward the start of what
-/// scrolls.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     Key {
@@ -123,12 +106,8 @@ pub enum Event {
         repeat: bool,
         mods: Modifiers,
     },
-    /// Typed text (after the keyboard layout and input method).
     Text(String),
-    /// The input method's text being composed, not typed yet (empty when
-    /// it is done or given up).
     Preedit(String),
-    /// Text from the clipboard (ctrl+v, the paste key, a middle click).
     Paste(String),
     PointerMoved(Pos),
     PointerButton {
@@ -137,7 +116,6 @@ pub enum Event {
         pressed: bool,
         mods: Modifiers,
     },
-    /// The pointer left the window.
     PointerGone,
     Wheel {
         delta: Vec2,
@@ -147,17 +125,13 @@ pub enum Event {
     DroppedFile(PathBuf),
 }
 
-/// One frame's input.
 #[derive(Clone, Debug)]
 pub struct FrameInput {
     pub events: Vec<Event>,
-    /// The window's area, in logical pixels.
     pub screen: Rect,
-    /// Whether the window has the keyboard focus.
     pub focused: bool,
     pub fullscreen: bool,
     pub maximized: bool,
-    /// The modifiers held at the end of the frame's events.
     pub mods: Modifiers,
     pub time: std::time::Instant,
 }
@@ -176,7 +150,6 @@ impl FrameInput {
     }
 }
 
-/// bone's key for `key` with `mods`.
 pub fn bone_key(key: Key, m: Modifiers) -> bone_ui::keys::Key {
     use bone_ui::keys::{KeyCode, KeyModifiers};
     let code = match key {

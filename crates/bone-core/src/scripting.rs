@@ -1,18 +1,3 @@
-//! Core-side Lua: `core.lua` configuration, Lua tools, hooks and questions.
-//!
-//! The Lua state lives on its own thread (it cannot be shared across the
-//! async runtime's workers). The rest of the core talks to it through a job
-//! channel. Every job runs as a coroutine, so Lua code can call
-//! `bone.ask(question)`: the coroutine is parked, an `ask/requested` event
-//! goes out to clients, and the coroutine resumes with whatever a client
-//! answers (`ask/respond`), or `nil` if its turn is cancelled. Other jobs keep
-//! running meanwhile.
-//!
-//! Slow work waits the same way: `bone.system`, `bone.sleep` and `bone.http`
-//! called from a job yield `{ wait = spec }`; the work runs on a small async
-//! runtime owned by the Lua thread and the coroutine resumes with the result.
-//! Cancelling a session's turn kills its processes and resumes with `nil`.
-
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -30,37 +15,25 @@ use tokio::sync::{mpsc as tokio_mpsc, oneshot};
 use crate::config::{CoreConfig, ProviderConfig};
 use crate::tools::{Tool, ToolContext, ToolResponse, ToolResult, ToolSpec};
 
-/// What loading `core.lua` produced.
 pub struct Loaded {
     pub config: CoreConfig,
     pub scripting: Arc<Scripting>,
     pub tools: Vec<ToolSpec>,
-    /// Lua tools registered with `parallel = true`.
     pub parallel_tools: HashSet<String>,
-    /// Questions asked by Lua, for the core to broadcast.
     pub events: tokio_mpsc::UnboundedReceiver<AskEvent>,
-    /// Where it was loaded from, and how, so the core can load it again.
     pub config_dir: PathBuf,
     pub options: LoadOptions,
-    /// Every `bone.config.providers` entry, and the one turns use.
     pub providers: HashMap<String, ProviderConfig>,
-    /// Those that exist only in settings.json (added in the app).
     pub settings_providers: HashSet<String>,
     pub provider_name: Option<String>,
-    /// MCP servers to run.
     pub mcp: Vec<crate::mcp::ServerConfig>,
-    /// Plugins whose `core.lua` raised an error and were left out, with
-    /// the error, in load order.
     pub plugin_errors: Vec<(String, String)>,
 }
 
-/// How to load: which plugins to leave out, and the question ids shared by
-/// every load of one core (so ids stay unique across reloads).
 #[derive(Clone, Default)]
 pub struct LoadOptions {
     pub disabled: HashSet<String>,
     pub ask_ids: Arc<AtomicU64>,
-    /// How Lua reaches the core (sessions).
     pub(crate) host: Arc<crate::runtime::Host>,
 }
 
@@ -69,10 +42,8 @@ pub enum AskEvent {
     Resolved(AskResolvedParams),
 }
 
-/// Handle to the Lua thread. Dropping the last handle stops the thread.
 pub struct Scripting {
     jobs: mpsc::Sender<Job>,
-    /// Hook points with at least one hook (`bone.hook` adds to it).
     hooks: Arc<Mutex<HashSet<String>>>,
     system_prompt_fn: bool,
 }
@@ -83,12 +54,9 @@ impl Drop for Scripting {
     }
 }
 
-/// What hooks did to an event (see `bone.hook`).
 #[derive(Debug, Default, PartialEq)]
 pub struct HookOutcome {
-    /// The event as the hooks left it.
     pub event: Json,
-    /// Set when a hook refused (`{ deny = "why" }`) or failed.
     pub deny: Option<String>,
 }
 
@@ -104,7 +72,6 @@ enum Job {
         answer: Json,
         reply: oneshot::Sender<bool>,
     },
-    /// Background work for a waiting coroutine finished.
     Resume {
         wait_id: u64,
         result: Result<Json, String>,
@@ -112,13 +79,10 @@ enum Job {
     Cancel {
         session_id: String,
     },
-    /// The open questions, oldest first.
     Asks(oneshot::Sender<Vec<AskRequestedParams>>),
-    /// The runtime was replaced and nothing refers to it any more.
     Stop,
 }
 
-/// Where a coroutine's result goes once it finishes.
 enum Done {
     Tool(oneshot::Sender<Result<ToolResponse, String>>),
     Hooks {
@@ -127,19 +91,15 @@ enum Done {
         event: Json,
     },
     Prompt(oneshot::Sender<Result<String, String>>),
-    /// The result as JSON (health checks).
     Json(oneshot::Sender<Result<Json, String>>),
-    /// A Lua provider: its `emit` calls go to `deltas`, its result to `reply`.
     Provider {
         reply: oneshot::Sender<Result<Json, String>>,
         deltas: tokio_mpsc::UnboundedSender<Json>,
     },
 }
 
-/// Everything read out of `bone.config` and `bone._tools`.
 struct Extracted {
     providers: HashMap<String, ProviderConfig>,
-    /// Providers that exist only in settings.json (added in the app).
     settings_providers: HashSet<String>,
     provider: Option<String>,
     system_prompt: Option<String>,
@@ -148,34 +108,24 @@ struct Extracted {
     tools: Vec<ToolSpec>,
     parallel_tools: HashSet<String>,
     hooks: HashSet<String>,
-    /// Names registered with `bone.provider.register`.
     lua_providers: HashSet<String>,
-    /// Shared with the Lua thread, which adds to it.
     hook_set: Arc<Mutex<HashSet<String>>>,
-    /// `bone.mcp.add` servers.
     mcp: Vec<crate::mcp::ServerConfig>,
-    /// `bone.config.parallel_tools`.
     parallel: bool,
-    /// `bone.config.compact`.
     compact: crate::config::CompactConfig,
-    /// Plugins whose `core.lua` failed (`bone._plugin_errors`).
     plugin_errors: Vec<(String, String)>,
 }
 
-/// Run the runtime, plugins and `<config_dir>/core.lua`, then apply `BONE_*`
-/// environment overrides. The Lua thread keeps running for tools and hooks.
 pub fn load(config_dir: &Path) -> Result<Loaded, String> {
     load_with(config_dir, &|k| {
         std::env::var(k).ok().filter(|v| !v.is_empty())
     })
 }
 
-/// [`load`] with the environment lookup supplied (tests pass none).
 pub fn load_with(
     config_dir: &Path,
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Loaded, String> {
-    // Plugins switched off in settings.json stay off.
     let mut options = LoadOptions::default();
     if let Some(list) = saved_settings(config_dir)
         .get("plugins")
@@ -190,7 +140,6 @@ pub fn load_with(
     load_with_options(config_dir, env, &options)
 }
 
-/// [`load_with`], leaving out disabled plugins.
 pub fn load_with_options(
     config_dir: &Path,
     env: &dyn Fn(&str) -> Option<String>,
@@ -239,11 +188,6 @@ pub fn load_with_options(
     })
 }
 
-/// After core.lua: settings.json's `providers` change those it defined
-/// (field by field, as /config edits them) and add those /setup or /config
-/// created (whole), and saved keys go in. A provider's key is the one in
-/// secrets.json, else its `api_key_env` variable, else core.lua's. The names
-/// that exist only in settings are left in `bone._settings_providers`.
 fn apply_saved_providers(lua: &Lua, dir: &Path) -> mlua::Result<()> {
     let settings = saved_settings(dir);
     let secrets = crate::settings::load_secrets(dir).unwrap_or_else(|e| {
@@ -303,7 +247,6 @@ fn apply_saved_providers(lua: &Lua, dir: &Path) -> mlua::Result<()> {
     Ok(())
 }
 
-/// settings.json, or nothing (with a warning) when it cannot be read.
 fn saved_settings(config_dir: &Path) -> serde_json::Value {
     crate::settings::load(config_dir).unwrap_or_else(|e| {
         eprintln!("bone: ignoring settings: {e}");
@@ -311,7 +254,6 @@ fn saved_settings(config_dir: &Path) -> serde_json::Value {
     })
 }
 
-/// Combine Lua settings with environment overrides into the final config.
 fn resolve(
     config_dir: &Path,
     ex: &Extracted,
@@ -341,8 +283,6 @@ fn resolve(
             _ => {}
         }
     }
-    // core.lua defines the providers; settings.json picks one and its
-    // model (an unknown saved name falls back to core.lua's choice).
     let settings = saved_settings(config_dir);
     let chosen = crate::settings::chosen_provider(&settings, &ex.providers, ex.provider.as_deref());
     let mut provider = match chosen {
@@ -379,8 +319,6 @@ fn resolve(
             config_dir.join("core.lua").display()
         ));
     }
-    // No provider at all (a first run): the core still starts, so /setup
-    // can add one; turns say how until then.
     let mut provider = provider.unwrap_or_default();
     if let Some(key) = env("BONE_API_KEY") {
         provider.api_key = Some(key);
@@ -413,8 +351,6 @@ impl Scripting {
         self.hooks.lock().unwrap().contains(event)
     }
 
-    /// Run the hooks for `name` without waiting for them (their results are
-    /// ignored). Queued in order with everything else sent to Lua.
     pub fn fire(&self, name: &str, event: Json) {
         if !self.has_hook(name) {
             return;
@@ -434,9 +370,6 @@ impl Scripting {
         );
     }
 
-    /// Run the `bone.on_shutdown` functions before this runtime is
-    /// replaced. Errors are returned as text; a stuck function is abandoned
-    /// after `limit`.
     pub async fn shutdown(&self, limit: std::time::Duration) -> Vec<String> {
         if !self.has_hook("_shutdown") {
             return Vec::new();
@@ -482,8 +415,6 @@ impl Scripting {
             .map_err(|_| "the Lua thread stopped".to_string())
     }
 
-    /// `client`: the app that sent the turn's message (`bone-tui`,
-    /// `bone-gui`…), when known.
     pub async fn system_prompt(
         &self,
         cwd: &str,
@@ -501,8 +432,6 @@ impl Scripting {
         rx.await.map_err(|_| "the Lua thread stopped".to_string())?
     }
 
-    /// Run the hooks registered for `name` on `event`. May wait for the user
-    /// (a hook calling `bone.ask`).
     pub async fn hooks(&self, name: &str, event: Json) -> HookOutcome {
         let (reply, rx) = oneshot::channel();
         let session = event["session_id"].as_str().map(str::to_owned);
@@ -524,7 +453,6 @@ impl Scripting {
         })
     }
 
-    /// Run `bone[function](args...)` as a job and return its result as JSON.
     pub async fn call(
         &self,
         function: &'static str,
@@ -536,7 +464,6 @@ impl Scripting {
         rx.await.map_err(|_| "the Lua thread stopped".to_string())?
     }
 
-    /// Run the checks core Lua registered with `bone.health`.
     pub async fn health(&self) -> Vec<bone_proto::methods::HealthItem> {
         use bone_proto::methods::{HealthItem, HealthStatus};
         let (reply, rx) = oneshot::channel();
@@ -558,7 +485,6 @@ impl Scripting {
         }
     }
 
-    /// Answer a pending question. False if there is no such question.
     pub async fn answer(&self, ask_id: AskId, answer: Json) -> bool {
         let (reply, rx) = oneshot::channel();
         if self
@@ -575,7 +501,6 @@ impl Scripting {
         rx.await.unwrap_or(false)
     }
 
-    /// The questions still waiting for an answer, oldest first.
     pub async fn open_asks(&self) -> Vec<AskRequestedParams> {
         let (reply, rx) = oneshot::channel();
         if self.jobs.send(Job::Asks(reply)).is_err() {
@@ -584,9 +509,6 @@ impl Scripting {
         rx.await.unwrap_or_default()
     }
 
-    /// A session's turn was cancelled: its open questions are dropped and
-    /// its background work (processes, timers, requests) stopped. The
-    /// waiting Lua code gets `nil`.
     pub fn cancel_session(&self, session_id: &str) {
         let _ = self.jobs.send(Job::Cancel {
             session_id: session_id.to_owned(),
@@ -594,11 +516,9 @@ impl Scripting {
     }
 }
 
-/// A tool implemented in Lua.
 pub struct LuaTool {
     spec: ToolSpec,
     scripting: Arc<Scripting>,
-    /// Registered with `parallel = true`.
     parallel: bool,
 }
 
@@ -645,7 +565,6 @@ impl Tool for LuaTool {
     }
 }
 
-/// The image files a Lua tool returned as its third value.
 fn read_tool_images(paths: Vec<String>) -> Result<Vec<(Vec<u8>, String)>, String> {
     if paths.len() > bone_media::MAX_IMAGES {
         return Err(format!(
@@ -662,15 +581,10 @@ fn read_tool_images(paths: Vec<String>) -> Result<Vec<(Vec<u8>, String)>, String
         .collect()
 }
 
-// ---- Lua providers ---------------------------------------------------------
-
-/// A model provider written in Lua (`bone.provider.register`), selected by
-/// `type` in a `bone.config.providers` entry.
 pub struct LuaProvider {
     kind: String,
     options: Json,
     scripting: Arc<Scripting>,
-    /// For requests shaped by `prepare`, so they reuse connections.
     http: reqwest::Client,
 }
 
@@ -685,8 +599,6 @@ impl LuaProvider {
     }
 }
 
-/// Cancels the session's Lua work if the completion is dropped (the turn
-/// was cancelled) before it finished.
 struct CancelGuard<'a> {
     scripting: &'a Scripting,
     session_id: &'a str,
@@ -761,7 +673,6 @@ impl crate::provider::Provider for LuaProvider {
             let Some(Json::Object(prepared)) = v.get("prepare") else {
                 return completion(&v).map_err(err);
             };
-            // The Lua provider shaped the request; a built-in one sends it.
             let mut entry = self.options.clone();
             for (k, v) in prepared {
                 entry[k] = v.clone();
@@ -776,9 +687,6 @@ impl crate::provider::Provider for LuaProvider {
     }
 }
 
-/// What a Lua provider returns: `{ content, reasoning, tool_calls = { { id,
-/// name, arguments (string or table) } }, usage = { input_tokens,
-/// output_tokens } }`.
 fn completion(v: &Json) -> Result<crate::provider::Completion, String> {
     use bone_proto::types::{ToolCall, Usage};
     if !v.is_object() {
@@ -828,10 +736,6 @@ fn completion(v: &Json) -> Result<crate::provider::Completion, String> {
     })
 }
 
-// ---- HTTP streams (bone.http_stream) --------------------------------------
-
-/// Open streaming responses by id. Each is read one server-sent event at a
-/// time by a waiting coroutine.
 #[derive(Default)]
 pub(crate) struct Streams {
     next: std::sync::atomic::AtomicU64,
@@ -859,9 +763,6 @@ impl Streams {
             .ok_or_else(|| "this stream is closed".to_string())
     }
 
-    /// Stream waits: `{ http_stream = req }` opens one, `{ stream_next = id }`
-    /// is its next event's data (nil at the end), `{ stream_text = id }` the
-    /// rest of the body. `None` for other waits.
     async fn wait(&self, spec: &Json) -> Option<Result<Json, String>> {
         if spec["http_stream"].is_object() {
             return Some(self.open_stream(&spec["http_stream"]).await);
@@ -933,7 +834,6 @@ impl HttpStream {
     }
 }
 
-/// The Lua side of an open stream; dropping it closes the stream.
 struct StreamHandle {
     id: u64,
     streams: Arc<Streams>,
@@ -947,9 +847,6 @@ impl Drop for StreamHandle {
     }
 }
 
-// ---- the Lua thread ------------------------------------------------------
-
-/// A coroutine waiting for an answer or for background work.
 struct Waiting {
     thread: Thread,
     session_id: Option<String>,
@@ -958,19 +855,13 @@ struct Waiting {
 
 struct State {
     lua: Lua,
-    /// Coroutines waiting for an answer, with what they asked, by question
-    /// (ids grow, so oldest first).
     waiting: BTreeMap<AskId, (Waiting, AskRequestedParams)>,
-    /// Shared by every runtime of one core, so ids never repeat.
     ask_ids: Arc<AtomicU64>,
-    /// Coroutines waiting for background work, with a handle to stop it.
     pending: HashMap<u64, (Waiting, tokio::task::AbortHandle)>,
     next_wait: u64,
     events: tokio_mpsc::UnboundedSender<AskEvent>,
     jobs: mpsc::Sender<Job>,
-    /// Runs background work for `bone.system`, `bone.sleep`, `bone.http`.
     rt: tokio::runtime::Runtime,
-    /// Open `bone.http_stream` responses.
     streams: Arc<Streams>,
     host: Arc<crate::runtime::Host>,
 }
@@ -1038,7 +929,6 @@ fn lua_thread(
                     let bone = st.lua.globals().get::<Table>("bone")?;
                     let f = bone.get::<mlua::Function>(function)?;
                     let thread = st.lua.create_thread(f)?;
-                    // So bone.system & co. know they may yield here.
                     bone.get::<Table>("_jobs")?.set(&thread, true)?;
                     let args = args
                         .iter()
@@ -1046,7 +936,6 @@ fn lua_thread(
                         .collect::<mlua::Result<Vec<_>>>()?;
                     Ok((thread, MultiValue::from_iter(args)))
                 })();
-                // A provider's emit(delta) goes straight to its caller.
                 let started = started.and_then(|(thread, mut args)| {
                     if let Done::Provider { deltas, .. } = &done {
                         let deltas = deltas.clone();
@@ -1106,7 +995,6 @@ fn lua_thread(
             }
         }
     }
-    // Questions nobody can answer any more: tell clients to put them away.
     for ask_id in st.waiting.keys() {
         let _ = st.events.send(AskEvent::Resolved(AskResolvedParams {
             ask_id: *ask_id,
@@ -1115,14 +1003,9 @@ fn lua_thread(
     }
 }
 
-/// How often a cancel resumes code that waits or asks again before it
-/// stops that code outright.
 const CANCEL_ROUNDS: usize = 8;
 
 impl State {
-    /// Resume the session's waiting coroutines with `nil`, again for any that
-    /// wait or ask anew, until none is left: nothing of a cancelled turn keeps
-    /// waiting. Code that keeps at it past `CANCEL_ROUNDS` is stopped.
     fn cancel(&mut self, session_id: &str) {
         self.host.cancel_models(session_id);
         let mine = |w: &Waiting| w.session_id.as_deref() == Some(session_id);
@@ -1159,7 +1042,6 @@ impl State {
         }
     }
 
-    /// One coroutine of a cancelled turn: resumed with `nil`, or stopped.
     fn cancelled(&mut self, w: Waiting, stop: bool) {
         if stop {
             let e = mlua::Error::runtime("cancelled, but kept waiting");
@@ -1173,12 +1055,7 @@ impl State {
         );
     }
 
-    /// Resume a coroutine. A yield is either background work
-    /// (`{ wait = spec }`: start it and park the coroutine) or a question
-    /// (`bone.ask`: park it and tell clients). Otherwise it finished.
     fn step(&mut self, thread: Thread, mut args: MultiValue, session_id: Option<String>, done: Done) {
-        // A loop, not recursion: a script calling bone.session.* in a long
-        // loop would otherwise grow the stack until the core aborts.
         loop {
             let r = thread.resume::<MultiValue>(args);
             if r.is_ok() && thread.status() == ThreadStatus::Resumable {
@@ -1187,7 +1064,6 @@ impl State {
                     && let Ok(spec @ Value::Table(_)) = t.get::<Value>("wait")
                 {
                     let spec = from_lua(&spec).unwrap_or(Json::Null);
-                    // Session reads and writes are quick and answered here.
                     if spec["session"].is_object() {
                         let next = match self.host.session_op(&spec["session"]) {
                             Ok(v) => to_lua(&self.lua, &v).map(|v| MultiValue::from_iter([v])),
@@ -1208,7 +1084,6 @@ impl State {
                     let streams = self.streams.clone();
                     let host = self.host.clone();
                     let calling = session_id.clone();
-                    // Listening starts now, before any other Lua runs.
                     let queue = self.host.queue_wait(&spec);
                     let task = self.rt.spawn(async move {
                         let result = if let Some(wait) = queue {
@@ -1347,7 +1222,6 @@ fn setup(
     let run = |rel: &str| {
         bone_lua::run_runtime(&lua, rel).map_err(|e| format!("runtime/{rel}: {e}"))
     };
-    // Hooks added at any time count (the core skips points with none).
     let hooks = hook_set.clone();
     let added = lua
         .create_function(move |_, name: String| {
@@ -1361,7 +1235,6 @@ fn setup(
         .map_err(|e| e.to_string())?;
     run("core/api.lua")?;
     install_helpers(&lua, dir, streams).map_err(|e| e.to_string())?;
-    // bone.mcp.list(): the MCP servers and their state.
     let host = opts.host.clone();
     let servers = lua
         .create_function(move |lua, ()| to_lua(lua, &host.mcp_list()?))
@@ -1370,7 +1243,6 @@ fn setup(
         .get::<Table>("bone")
         .and_then(|b| b.set("_mcp_list", servers))
         .map_err(|e| e.to_string())?;
-    // bone.model.list(): the providers of the configuration in use.
     let host = opts.host.clone();
     let models = lua
         .create_function(move |lua, ()| to_lua(lua, &host.model_list()?))
@@ -1379,8 +1251,6 @@ fn setup(
         .get::<Table>("bone")
         .and_then(|b| b.set("_models", models))
         .map_err(|e| e.to_string())?;
-    // bone.settings: settings.json, read when asked (read-only here; clients
-    // change it through settings/set).
     let settings_dir = dir.to_owned();
     let settings = lua
         .create_function(move |lua, ()| {
@@ -1393,8 +1263,6 @@ fn setup(
         .and_then(|b| b.set("_settings", settings))
         .map_err(|e| e.to_string())?;
     run("core/defaults.lua")?;
-    // A plugin that fails is left out, not the whole configuration: the
-    // rest still load, and its error is reported (`bone._plugin_errors`).
     let failed =
         bone_lua::run_user_plugins_each(&lua, dir, "core.lua", &|name| disabled.contains(name))
             .map_err(|e| e.to_string())?;
@@ -1402,8 +1270,6 @@ fn setup(
     for (i, (name, e)) in failed.iter().enumerate() {
         let entry = lua.create_table().map_err(|e| e.to_string())?;
         entry.set("name", name.as_str()).map_err(|e| e.to_string())?;
-        // Its first line names the file, line and cause; the traceback
-        // after it is noise in a notice.
         let text = e.to_string();
         let first = text.lines().next().unwrap_or_default();
         let first = first.strip_prefix("runtime error: ").unwrap_or(first).to_owned();
@@ -1425,7 +1291,6 @@ fn setup(
 
 fn install_helpers(lua: &Lua, dir: &Path, streams: &Arc<Streams>) -> mlua::Result<()> {
     let bone: Table = lua.globals().get("bone")?;
-    // Ties an open stream to a Lua value: when Lua drops it, it closes.
     let st = streams.clone();
     bone.set(
         "_stream_handle",
@@ -1444,8 +1309,6 @@ fn install_helpers(lua: &Lua, dir: &Path, streams: &Arc<Streams>) -> mlua::Resul
             Ok(())
         })?,
     )?;
-    // Blocking versions, for code that runs outside a job (while core.lua
-    // loads). Inside hooks and tools bone.system & co. wait without blocking.
     bone.set(
         "_sleep_sync",
         lua.create_function(|_, ms: u64| {
@@ -1475,7 +1338,6 @@ fn install_helpers(lua: &Lua, dir: &Path, streams: &Arc<Streams>) -> mlua::Resul
             Ok(t)
         })?,
     )?;
-    // The core may share a terminal with the TUI; print goes to a log file.
     let log = dir.join("core.log");
     lua.globals().set(
         "print",
@@ -1592,7 +1454,6 @@ fn extract(lua: &Lua) -> mlua::Result<Extracted> {
         compact: match config.get::<Value>("compact")? {
             Value::Nil => Default::default(),
             v => {
-                // An empty Lua table arrives as a list.
                 let json = match from_lua(&v)? {
                     serde_json::Value::Array(a) if a.is_empty() => json!({}),
                     j => j,

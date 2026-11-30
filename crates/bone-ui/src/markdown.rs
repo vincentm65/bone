@@ -1,18 +1,7 @@
-//! Markdown as data. `parse` splits text into blocks (headings, paragraphs,
-//! list items, quotes, code, rules, blank lines) with inline spans marked
-//! bold/italic/code/link. Lua decides how they look (`bone.markdown.parse`).
-//! `<#f80>text</>` colors its text (a span's `color`, as `#rrggbb`) in prose
-//! and in code blocks without a language (or `text`). Runs nest; one left
-//! open runs to the end of its block.
-
 use serde_json::{Value, json};
 
-/// Parse text into blocks. Runs of blank lines collapse to one; blank lines
-/// at the start and end are dropped. An unclosed fence (mid-stream) runs to
-/// the end.
 pub fn parse(text: &str) -> Vec<Value> {
     let mut out: Vec<Value> = Vec::new();
-    // An open code block: its fence (only the same one closes it), language, lines.
     let mut code: Option<(&str, Option<String>, Vec<String>)> = None;
     let lines: Vec<&str> = text.lines().collect();
     let mut i = 0;
@@ -119,9 +108,6 @@ pub fn parse(text: &str) -> Vec<Value> {
     out
 }
 
-/// A code block: `lines` its text as shown, `spans` each line's
-/// `{ text, color? }` spans. Only a block without a language (or `text`)
-/// takes color tags, and a run may cross its lines.
 fn code_block(lang: Option<String>, lines: &[String], open: bool) -> Value {
     let (tags, mut colors) = (lang.as_deref().is_none_or(|l| l == "text"), Vec::new());
     let spans: Vec<Vec<Value>> = lines.iter().map(|l| literal(l, tags, &mut colors)).collect();
@@ -135,9 +121,6 @@ fn code_block(lang: Option<String>, lines: &[String], open: bool) -> Value {
     b
 }
 
-/// A color tag at `c[i]`: `<#rgb>` / `<#rrggbb>` opens a run (`Some` color,
-/// as `#rrggbb`), `</>` closes the innermost (`None`; text unless `open`).
-/// With where the text goes on.
 fn tag(c: &[char], i: usize, open: bool) -> Option<(Option<String>, usize)> {
     if c[i] != '<' {
         return None;
@@ -154,8 +137,6 @@ fn tag(c: &[char], i: usize, open: bool) -> Option<(Option<String>, usize)> {
     Some((Some(format!("#{r:02x}{g:02x}{b:02x}")), at))
 }
 
-/// Text taken as written, but for color tags (when `tags`), as
-/// `{ text, color? }` spans. `colors`: the runs open before and after.
 fn literal(text: &str, tags: bool, colors: &mut Vec<String>) -> Vec<Value> {
     let c: Vec<char> = text.chars().collect();
     let (mut out, mut buf, mut i) = (Vec::new(), String::new(), 0);
@@ -177,15 +158,12 @@ fn literal(text: &str, tags: bool, colors: &mut Vec<String>) -> Vec<Value> {
     }
 }
 
-/// Give `spans` the color of the innermost open run, if any.
 fn paint(spans: &mut [Value], color: Option<&String>) {
     for s in spans.iter_mut().filter(|_| color.is_some()) {
         s["color"] = json!(color);
     }
 }
 
-/// A row like `| a | b |` to its cells (`a`, `b`); the trailing `|` is
-/// optional, and `\|` is a pipe inside a cell.
 fn split_row(row: &str) -> Vec<String> {
     let t = row.trim().replace("\\|", "\u{1}");
     let t = t.strip_prefix('|').unwrap_or(&t);
@@ -193,7 +171,6 @@ fn split_row(row: &str) -> Vec<String> {
     t.split('|').map(|c| c.trim().replace('\u{1}', "|")).collect()
 }
 
-/// `|---|:===:|`-style separator row.
 fn is_separator_row(s: &str) -> bool {
     let t = s.trim();
     t.contains('|') && t.chars().all(|c| matches!(c, '|' | '-' | ':' | ' ')) && t.contains('-')
@@ -209,7 +186,6 @@ fn is_header_separator(s: &str) -> bool {
         })
 }
 
-/// Column alignments from a separator row: `"l"`, `"c"` or `"r"`.
 fn table_align(s: &str) -> Vec<String> {
     split_row(s)
         .into_iter()
@@ -244,8 +220,6 @@ fn list_item(s: &str) -> Option<(&str, &str)> {
     None
 }
 
-/// Inline markup: `code`, **bold**, *italic* / _italic_, [text](url),
-/// <#f80>color</>. Each span is `{ text, bold?, italic?, code?, link?, color? }`.
 pub fn inline(text: &str) -> Vec<Value> {
     let c: Vec<char> = text.chars().collect();
     let n = c.len();
@@ -279,7 +253,6 @@ pub fn inline(text: &str) -> Vec<Value> {
             i = j + 1;
             continue;
         }
-        // A tag colors what came since the last one, then opens or closes.
         if let Some((col, at)) = tag(&c, i, !colors.is_empty()) {
             flush(&mut buf, &mut out, bold, italic);
             paint(&mut out[mark..], colors.last());
@@ -324,7 +297,6 @@ pub fn inline(text: &str) -> Vec<Value> {
             && let Some(end) = find(close + 2, &[')'])
         {
             flush(&mut buf, &mut out, bold, italic);
-            // A label's tags are dropped; the link takes the color around it.
             let label = c[i + 1..close].iter().collect::<String>();
             let label = literal(&label, true, &mut colors.clone());
             let label: String = label.iter().filter_map(|s| s["text"].as_str()).collect();
@@ -389,7 +361,6 @@ mod tests {
         );
         assert_eq!(b[7]["lang"], "rust");
         assert_eq!(b[7]["lines"], json!(["fn x() {}"]));
-        // An unclosed fence while streaming is still code.
         assert_eq!(parse("```\nlet a")[0]["open"], true);
     }
 
@@ -432,9 +403,7 @@ mod tests {
         let t_no_pipe = &b[2];
         assert_eq!(t_no_pipe["header"], true);
         assert_eq!(t_no_pipe["rows"][1][1][0]["bold"], true);
-        // A lone pipe line is a paragraph, not a table.
         assert_eq!(b[4]["kind"], "paragraph");
-        // Without a separator row there is no header or alignment.
         let t2 = &b[7];
         assert_eq!(t2["header"], false);
         assert!(t2["align"].is_null());

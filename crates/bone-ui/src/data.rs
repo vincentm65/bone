@@ -1,49 +1,30 @@
-//! Read-only chat data for Lua (`bone.chat`): items, turns and sessions of
-//! open chats. Everything is a fresh copy built from the transcript;
-//! changing it changes nothing. The core stays the authority:
-//! `bone.chat.messages` asks it for the stored transcript.
-
 use bone_proto::types::TurnOutcome;
 use serde_json::{Value as Json, json};
 
 use crate::chat::{ChatBuffer, Item, Part};
 
-/// Which items `bone.chat.items` returns. Indexes are 1-based, like `index`
-/// on every item.
 #[derive(Debug, Default, Clone)]
 pub struct ItemFilter {
-    /// One kind, or any of several.
     pub kind: Option<Vec<String>>,
-    /// Only the unbroken stretch of items (of `kind`) around this index.
     pub around: Option<usize>,
-    /// Tool name.
     pub name: Option<String>,
     pub turn: Option<usize>,
-    /// Tools still running, text still streaming.
     pub running: Option<bool>,
-    /// Failed tools and error notices.
     pub error: Option<bool>,
-    /// Item index range, inclusive.
     pub from: Option<usize>,
     pub to: Option<usize>,
-    /// Keep the first or last N matches.
     pub first: Option<usize>,
     pub last: Option<usize>,
-    /// Another open chat, by session id (default: the one on screen).
     pub session: Option<String>,
-    /// Include tool output, live output and raw arguments.
     pub full: bool,
 }
 
-/// A `bone.chat.items` query a chat view made while drawing, and a digest of
-/// what it could see. The view is drawn again when the digest changes.
 #[derive(Debug, Clone)]
 pub struct Dep {
     pub filter: ItemFilter,
     pub sig: u64,
 }
 
-/// A chat's items and their turns, built once for many queries.
 pub struct Indexed<'a, L> {
     chat: &'a ChatBuffer<L>,
     items: std::rc::Rc<[Item]>,
@@ -57,8 +38,6 @@ impl<'a, L> Indexed<'a, L> {
         Indexed { chat, items, turns }
     }
 
-    /// The items (0-based) that pass the filter's kind, turn, range and
-    /// `around` tests: those that need no item data.
     fn candidates<'f>(&'f self, f: &'f ItemFilter) -> impl Iterator<Item = usize> + 'f {
         let (chat, items) = (self.chat, &self.items);
         let kind_ok = move |i: &Item| {
@@ -66,7 +45,6 @@ impl<'a, L> Indexed<'a, L> {
                 .as_ref()
                 .is_none_or(|ks| ks.iter().any(|k| chat.kind_name(i) == k))
         };
-        // `around`: grow from the item while neighbours are of `kind`.
         let (lo, hi) = match f.around.and_then(|a| a.checked_sub(1)) {
             Some(at) if at < items.len() && kind_ok(&items[at]) => {
                 let mut lo = at;
@@ -82,10 +60,8 @@ impl<'a, L> Indexed<'a, L> {
             Some(_) => (0, 0),
             None => (0, items.len()),
         };
-        // `from`/`to` narrow the walk itself: a one-item query is one step.
         let lo = lo.max(f.from.map_or(0, |from| from.saturating_sub(1)));
         let hi = hi.min(f.to.unwrap_or(usize::MAX));
-        // Turns only grow along the chat: a turn's items are found, not walked to.
         let (lo, hi) = match f.turn {
             Some(t) => (
                 lo.max(self.turns.partition_point(|&n| n < t)),
@@ -97,10 +73,6 @@ impl<'a, L> Indexed<'a, L> {
             .filter(move |&n| kind_ok(&items[n]) && f.turn.is_none_or(|t| self.turns[n] == t))
     }
 
-    /// A digest of the items `f` could match: those its kind, turn, range
-    /// and `around` allow, with their revs. Coarser than the result (name,
-    /// running, error, first and last are left out), so it may redraw too
-    /// often, never too rarely.
     pub fn signature(&self, f: &ItemFilter) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -112,8 +84,6 @@ impl<'a, L> Indexed<'a, L> {
         h.finish()
     }
 
-    /// Items as data, with their `turn`, filtered. Only the items returned
-    /// are built as data.
     pub fn query(&self, f: &ItemFilter) -> Vec<Json> {
         let picked: Vec<usize> = (self.candidates(f))
             .filter(|&n| {
@@ -132,7 +102,6 @@ impl<'a, L> Indexed<'a, L> {
             .map(|n| {
                 let mut d = self.chat.item_data(self.items[n], n + 1, f.full);
                 let turn = self.turns[n];
-                // A user message says when its turn ran, once it ended.
                 let ran = self.chat.turn_times.get(&turn);
                 if let Some(t) = ran.filter(|_| self.items[n].part == Part::User) {
                     d["started_at"] = json!(t.started_at);
@@ -145,8 +114,6 @@ impl<'a, L> Indexed<'a, L> {
     }
 }
 
-/// Turn number of each item: `before` (the turns not loaded) until the
-/// first user message, then one more at each.
 fn turns_of(items: &[Item], before: usize) -> Vec<usize> {
     let mut n = before;
     items
@@ -167,7 +134,6 @@ fn outcome(o: Option<&TurnOutcome>) -> (Json, Json) {
     }
 }
 
-/// Changes whenever any of `chats`' data does.
 pub fn generation<L>(chats: &[ChatBuffer<L>]) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -177,7 +143,6 @@ pub fn generation<L>(chats: &[ChatBuffer<L>]) -> u64 {
     h.finish()
 }
 
-/// The turns of a chat: each user message and what followed it.
 pub fn turns<L>(chat: &ChatBuffer<L>) -> Vec<Json> {
     let items = chat.items();
     let turns = turns_of(&items, chat.omitted_turns);
@@ -213,9 +178,6 @@ pub fn turns<L>(chat: &ChatBuffer<L>) -> Vec<Json> {
         .collect()
 }
 
-/// One chat's session: the core's info plus what the frontend knows. `buf`
-/// is the chat's number among the open ones, and `current` whether it is
-/// the one on screen.
 pub fn session<L>(chat: &ChatBuffer<L>, buf: Option<usize>, current: bool) -> Json {
     let items = chat.items();
     let mut v = match &chat.session {
@@ -246,7 +208,6 @@ pub fn session<L>(chat: &ChatBuffer<L>, buf: Option<usize>, current: bool) -> Js
     v
 }
 
-/// Every open chat, the one on screen (`current`) marked.
 pub fn sessions<L>(chats: &[ChatBuffer<L>], current: usize) -> Vec<Json> {
     chats
         .iter()

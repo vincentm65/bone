@@ -1,5 +1,3 @@
-//! Minimal server-sent events parser: yields the `data` of each event.
-
 #[derive(Default)]
 pub struct SseParser {
     buf: Vec<u8>,
@@ -7,7 +5,6 @@ pub struct SseParser {
 }
 
 impl SseParser {
-    /// Feed bytes; returns the data payloads of every event completed by them.
     pub fn push(&mut self, bytes: &[u8]) -> Vec<String> {
         self.buf.extend_from_slice(bytes);
         let mut out = Vec::new();
@@ -26,12 +23,10 @@ impl SseParser {
                     None => self.data = Some(value.to_owned()),
                 }
             }
-            // Comments (`:`) and other fields (`event`, `id`, `retry`) are unused.
         }
         out
     }
 
-    /// Flush a final event that was not followed by a blank line.
     pub fn finish(&mut self) -> Option<String> {
         if !self.buf.is_empty() {
             let rest = std::mem::take(&mut self.buf);

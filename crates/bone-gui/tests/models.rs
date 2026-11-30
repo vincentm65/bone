@@ -1,7 +1,3 @@
-//! Switching models in the desktop app, against a real core: alt+m, the
-//! wheel over the composer's model button, its picker (which adds a model
-//! typed into it), and /model.
-
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -18,13 +14,11 @@ fn settings(config: &Path) -> serde_json::Value {
         .unwrap_or_default()
 }
 
-/// Run the input queued for the next frame, then what it started.
 async fn run(g: &mut Headless) {
     g.frame();
     g.settle(Duration::from_millis(300)).await;
 }
 
-/// The middle of the composer's model button.
 fn button(g: &mut Headless) -> (f32, f32) {
     let at = g
         .gui
@@ -68,7 +62,6 @@ bone.config.provider = "alpha""#,
         g.settle(Duration::from_millis(50)).await;
     }
 
-    // alt+m: core.lua's next model.
     g.key(
         Key::Char('m'),
         Modifiers {
@@ -79,7 +72,6 @@ bone.config.provider = "alpha""#,
     run(&mut g).await;
     assert_eq!(alpha(config)["model"], "a2", "alt+m");
 
-    // The wheel over the button: down the next, up the one before.
     let (x, y) = button(&mut g);
     g.hover_at(x, y);
     g.wheel(0.0, -60.0);
@@ -90,7 +82,6 @@ bone.config.provider = "alpha""#,
     run(&mut g).await;
     assert_eq!(alpha(config)["model"], "a2", "wheel up");
 
-    // A press opens the picker; a name that is not listed is added.
     let (x, y) = button(&mut g);
     g.click_at(x, y);
     run(&mut g).await;
@@ -103,7 +94,6 @@ bone.config.provider = "alpha""#,
         serde_json::json!({ "model": "a9", "models": ["a1", "a2", "a3", "a9"] })
     );
 
-    // /model rm takes one off (not the one in use); /model NAME adds.
     g.gui.run_lua("t", "bone.cmd('/model rm a2')").unwrap();
     run(&mut g).await;
     g.gui.run_lua("t", "bone.cmd('/model rm a9')").unwrap();
@@ -119,7 +109,6 @@ bone.config.provider = "alpha""#,
         serde_json::json!({ "model": "a5", "models": ["a1", "a3", "a9", "a5"] })
     );
 
-    // Another provider's model, from the picker: that provider is chosen.
     let (x, y) = button(&mut g);
     g.click_at(x, y);
     run(&mut g).await;

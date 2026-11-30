@@ -1,6 +1,3 @@
-//! `bone` command line.
-// The npm package's desktop binary (`bone-gui.exe`, built with `windowed`)
-// opens no console window when started from a shortcut.
 #![cfg_attr(all(windows, feature = "windowed"), windows_subsystem = "windows")]
 
 use std::path::{Path, PathBuf};
@@ -126,14 +123,6 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Option<Mode>, St
     Ok(Some(Mode::Tui { connect, resume }))
 }
 
-/// Keep glibc's malloc from holding on to memory bone has freed. Every
-/// model call builds and drops copies of the whole transcript, each a
-/// little larger than the last; with an arena per thread and a mmap
-/// threshold that rises after each large free, those copies are carved
-/// from the heap and never returned, so a long session's RSS grows to
-/// several times what it uses. A fixed threshold sends large blocks to
-/// mmap, which gives them back when freed. `MALLOC_*` variables set by the
-/// user win.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 fn tune_malloc() {
     for (var, param, value) in [
@@ -142,7 +131,6 @@ fn tune_malloc() {
         ("MALLOC_TRIM_THRESHOLD_", libc::M_TRIM_THRESHOLD, 128 << 10),
     ] {
         if std::env::var_os(var).is_none() {
-            // SAFETY: called first thing in `main`, before other threads.
             unsafe { libc::mallopt(param, value) };
         }
     }
@@ -151,21 +139,15 @@ fn tune_malloc() {
 #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
 fn tune_malloc() {}
 
-/// Windows has no `HOME`, but plugins and the programs bone runs read it
-/// (`os.getenv("HOME")`, `~` paths): give it the user's profile folder.
 fn default_home() {
     if cfg!(windows)
         && std::env::var_os("HOME").is_none_or(|h| h.is_empty())
         && let Some(profile) = std::env::var_os("USERPROFILE").filter(|p| !p.is_empty())
     {
-        // SAFETY: called first in `main`, before any other thread exists.
         unsafe { std::env::set_var("HOME", profile) };
     }
 }
 
-/// Started from inside npm's packages (`bone-agent-*`), by the `bone`
-/// launcher or straight from a desktop shortcut: an npm install, which
-/// updates through npm (`BONE_INSTALL_KIND`, read by bone.update).
 fn npm_install_kind() {
     if std::env::var_os("BONE_INSTALL_KIND").is_some() {
         return;
@@ -175,7 +157,6 @@ fn npm_install_kind() {
         .and_then(|exe| exe.canonicalize().ok())
         .is_some_and(|exe| exe.components().any(|c| c.as_os_str() == "node_modules"));
     if in_npm {
-        // SAFETY: called first in `main`, before any other thread exists.
         unsafe { std::env::set_var("BONE_INSTALL_KIND", "npm") };
     }
 }
@@ -202,8 +183,6 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    // A GUI that is already up just shows its window. This is the whole
-    // launch: no runtime, no core, no GPU.
     #[cfg(feature = "gui")]
     if let Mode::Gui { connect: None } = &mode
         && !private_core(|k| std::env::var_os(k))
@@ -219,13 +198,8 @@ fn main() -> ExitCode {
         );
     }
     let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
-    // The TUI and a stdio core end on these signals rather than dying, so
-    // their shell jobs (in process groups of their own) end with them. Not
-    // the GUI: its thread is busy, so a handler would never run. Windows
-    // ends its console's processes itself.
     let stops = cfg!(unix) && matches!(mode, Mode::Stdio | Mode::Tui { .. });
     let code = match runtime.block_on(async {
-        // Only when used: a registered handler replaces the default action.
         match if stops { stop_signal().ok() } else { None } {
             Some(stop) => tokio::select! { r = run(mode, config_dir) => r, _ = stop => Ok(()) },
             None => run(mode, config_dir).await,
@@ -238,19 +212,14 @@ fn main() -> ExitCode {
         }
     };
     bone_core::tools::kill_all_jobs();
-    // Stdin's blocking reader thread may still be waiting for input; don't
-    // let runtime shutdown wait on it.
     runtime.shutdown_background();
     code
 }
 
-/// Resolves on SIGINT, SIGTERM or SIGHUP (Ctrl+C, or the terminal or
-/// console closing).
 fn stop_signal() -> std::io::Result<impl Future<Output = ()>> {
     #[cfg(unix)]
     let (mut int, mut term, mut hup) = {
         use tokio::signal::unix::{SignalKind, signal};
-        // One the parent ignores (nohup's SIGHUP) stays ignored.
         let watch = |kind: SignalKind| {
             (!bone_lua::sys::signal_ignored(kind.as_raw_value()))
                 .then(|| signal(kind))
@@ -288,7 +257,6 @@ async fn recv(signal: &mut Option<tokio::signal::unix::Signal>) {
     }
 }
 
-/// Private config, sessions or per-run core overrides must not use a shared core.
 fn private_core(env: impl Fn(&str) -> Option<std::ffi::OsString>) -> bool {
     [
         "BONE_CONFIG_DIR",
@@ -305,7 +273,6 @@ fn private_core(env: impl Fn(&str) -> Option<std::ffi::OsString>) -> bool {
     .any(|name| env(name).is_some_and(|value| !value.is_empty()))
 }
 
-/// The version, plus the git commit it was built from when known.
 fn version() -> String {
     match bone_lua::GIT_COMMIT {
         "" => env!("CARGO_PKG_VERSION").to_owned(),
@@ -318,7 +285,6 @@ const TEMPLATES: &[(&str, &str)] = &[
     ("tui.lua", include_str!("../templates/tui.lua")),
 ];
 
-/// Write starter config files that do not exist yet.
 fn init_config(dir: &Path) -> StartupResult<()> {
     std::fs::create_dir_all(dir)
         .map_err(|e| (1, format!("cannot create {}: {e}", dir.display())))?;
@@ -355,12 +321,6 @@ fn server(config_dir: &Path) -> StartupResult<Server> {
         })
 }
 
-/// Exit-idle: the first client, or nobody coming at all, then the last
-/// client leaving. The socket file goes the moment the count hits zero,
-/// so a launch landing in the teardown starts its own core instead of
-/// connecting to a dying one; the grace then covers a connection that
-/// was accepted before the file went but not counted yet, and such a
-/// straggler keeps this core serving until it leaves too.
 async fn wait_idle(mut count: tokio::sync::watch::Receiver<usize>, listener: &Listener) {
     let grace = std::time::Duration::from_millis(300);
     if tokio::time::timeout(std::time::Duration::from_secs(10), count.wait_for(|n| *n > 0))
@@ -381,17 +341,9 @@ async fn wait_idle(mut count: tokio::sync::watch::Receiver<usize>, listener: &Li
     }
 }
 
-/// Start the shared core as its own process serving `path`, and connect to
-/// it. The core exits with its last client. Two launches may race: the
-/// loser's core finds the socket taken and leaves, and both connect to the
-/// winner's.
 async fn spawn_core(path: &Path) -> StartupResult<Connection> {
     let exe = std::env::current_exe()
         .map_err(|e| (1, format!("cannot find this bone to start the core: {e}")))?;
-    // The core's stderr goes to a log beside the socket: read back if it
-    // dies at startup, and still writable after this launcher exits — a
-    // pipe would close with it, and a later eprintln! in the core would
-    // panic on the broken pipe.
     let log = path.with_file_name("core.log");
     if let Some(dir) = log.parent() {
         let _ = std::fs::create_dir_all(dir);
@@ -406,7 +358,6 @@ async fn spawn_core(path: &Path) -> StartupResult<Connection> {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(log_file);
-    // Its own group: the terminal's signals are for the UI, not the core.
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     #[cfg(windows)]
@@ -418,14 +369,12 @@ async fn spawn_core(path: &Path) -> StartupResult<Connection> {
     loop {
         match bone_proto::client::connect(path).await {
             Ok(conn) => {
-                // Reap it when it exits, instead of leaving a zombie.
                 std::thread::spawn(move || {
                     let _ = child.wait();
                 });
                 return Ok(conn);
             }
             Err(e) if matches!(child.try_wait(), Ok(Some(_))) => {
-                // It lost a race to another core: connect to that one.
                 if let Ok(conn) = bone_proto::client::connect(path).await {
                     return Ok(conn);
                 }
@@ -446,7 +395,6 @@ async fn spawn_core(path: &Path) -> StartupResult<Connection> {
 
 async fn run(mode: Mode, config_dir: PathBuf) -> StartupResult<()> {
     match mode {
-        // stdout belongs to the protocol from here on.
         Mode::Init => init_config(&config_dir)?,
         Mode::Stdio => server(&config_dir)?.serve_stdio().await,
         Mode::Listen { path, exit_idle } => {
@@ -463,7 +411,6 @@ async fn run(mode: Mode, config_dir: PathBuf) -> StartupResult<()> {
                 _ = wait_idle(idle, &listener), if exit_idle => {}
                 _ = stop => {}
             }
-            // Dropping the listener removes the socket file.
         }
         Mode::Tui { connect, resume } => {
             let Attached {
@@ -487,8 +434,6 @@ async fn run(mode: Mode, config_dir: PathBuf) -> StartupResult<()> {
             }
         }
         Mode::Gui { connect } => {
-            // Only a GUI on the default core serves the control socket
-            // another `bone --gui` opens its window through.
             let resident = connect.is_none();
             gui(attach(connect, &config_dir).await?, config_dir, resident).await?
         }
@@ -496,25 +441,17 @@ async fn run(mode: Mode, config_dir: PathBuf) -> StartupResult<()> {
     Ok(())
 }
 
-/// A frontend's connection to its core.
 struct Attached {
     conn: Connection,
-    /// The core runs in this process, so the frontend may reload it.
     reload_core: bool,
-    /// The default or `--connect` socket.
     path: Option<PathBuf>,
 }
 
-/// Connect a frontend to the core at `connect`, or the default socket.
 async fn attach(connect: Option<PathBuf>, config_dir: &Path) -> StartupResult<Attached> {
-    // Explicit connects never start a core. Plain bone attaches to the
-    // default socket, starting the core there if none is, except when this
-    // run has private core settings: that core stays in-process.
     let explicit = connect.is_some();
     let Some(path) =
         connect.or_else(|| (!private_core(|k| std::env::var_os(k))).then(default_socket_path))
     else {
-        // core.lua loads only here, where this run's core actually lives.
         return Ok(Attached {
             conn: server(config_dir)?.connect_in_process(),
             reload_core: true,
@@ -526,8 +463,6 @@ async fn attach(connect: Option<PathBuf>, config_dir: &Path) -> StartupResult<At
         Err(e) if explicit => {
             return Err((1, format!("cannot connect to {}: {e}", path.display())));
         }
-        // On Windows, another user's bone (or an older one run as
-        // administrator) owns the pipe; a core we start is doomed too.
         Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
             return Err((
                 1,
@@ -554,8 +489,6 @@ fn cwd() -> String {
         .unwrap_or_else(|_| ".".into())
 }
 
-/// The GUI's core, like the TUI's, runs in its own process and exits with
-/// its last client.
 #[cfg(feature = "gui")]
 async fn gui(a: Attached, config_dir: PathBuf, resident: bool) -> StartupResult<()> {
     let resident = resident && a.path.is_some();

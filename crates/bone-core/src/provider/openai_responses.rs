@@ -1,8 +1,3 @@
-//! OpenAI `/responses` streaming provider. Unlike `/chat/completions` it
-//! returns reasoning models' thinking as encrypted items, which are kept on
-//! the assistant message and sent back so the model keeps its reasoning
-//! between calls. Stateless: `store` is off and the whole history is sent.
-
 use bone_proto::types::{ChatMessage, ImageAttachment, ReasoningState, ToolCall, Usage};
 use serde_json::{Value, json};
 
@@ -10,7 +5,6 @@ use super::openai::{bearer, configured, post_events};
 use super::{Completion, CompletionRequest, Delta, DeltaSink, ProviderError};
 use crate::config::ProviderConfig;
 
-/// One completion over `/responses`.
 pub(super) async fn stream(
     http: &reqwest::Client,
     config: &ProviderConfig,
@@ -56,7 +50,6 @@ fn request_body(config: &ProviderConfig, req: &CompletionRequest<'_>) -> Value {
             .tools
             .iter()
             .map(|t| {
-                // Responses tools are strict by default; bone's schemas are not.
                 json!({
                     "type": "function",
                     "name": t.name,
@@ -75,7 +68,6 @@ fn wire_input(messages: &[ChatMessage], model: &str) -> Vec<Value> {
     let mut images = Vec::new();
     for (index, message) in messages.iter().enumerate() {
         match message {
-            // System prompts go in `instructions`.
             ChatMessage::System { .. } => {}
             ChatMessage::User {
                 content, images, ..
@@ -86,7 +78,6 @@ fn wire_input(messages: &[ChatMessage], model: &str) -> Vec<Value> {
                 reasoning_state,
                 ..
             } => {
-                // Reasoning only means something to the model that wrote it.
                 let state = reasoning_state.as_ref().filter(|s| s.model == model);
                 wire_assistant(&mut out, content, tool_calls, state);
             }
@@ -109,7 +100,6 @@ fn wire_input(messages: &[ChatMessage], model: &str) -> Vec<Value> {
                 }
             }
         }
-        // Complete all tool replies before adding their multimodal content.
         if !matches!(messages.get(index + 1), Some(ChatMessage::Tool { .. })) {
             out.append(&mut images);
         }
@@ -117,10 +107,6 @@ fn wire_input(messages: &[ChatMessage], model: &str) -> Vec<Value> {
     out
 }
 
-/// An assistant message as input items. With saved reasoning, the items go
-/// back in their original order and with their ids (a reasoning item must
-/// be followed by the item it led to), but carry the message's current text
-/// and calls, which hooks may have changed.
 fn wire_assistant(
     out: &mut Vec<Value>,
     content: &str,
@@ -140,7 +126,6 @@ fn wire_assistant(
     let mut sent_calls = vec![false; tool_calls.len()];
     for item in state.map(|s| s.items.as_slice()).unwrap_or_default() {
         match item["type"].as_str() {
-            // Unsealed reasoning cannot be sent back statelessly.
             Some("reasoning") if item["encrypted_content"].is_string() => out.push(item.clone()),
             Some("message") if !sent_text => {
                 sent_text = true;
@@ -167,7 +152,6 @@ fn wire_assistant(
             _ => {}
         }
     }
-    // Reasoning whose answer is gone would be rejected.
     while out.len() > start && out.last().is_some_and(|i| i["type"] == "reasoning") {
         out.pop();
     }
@@ -198,23 +182,17 @@ fn wire_user(content: &str, images: &[ImageAttachment]) -> Value {
     json!({ "role": "user", "content": parts })
 }
 
-// ---- stream events -------------------------------------------------------
-
 #[derive(Default)]
 struct Accumulator {
     content: String,
     reasoning: String,
-    /// Finished output items, by output index.
     items: Vec<(u64, Value)>,
-    /// The final output list from `response.completed`, when given.
     output: Option<Vec<Value>>,
     usage: Option<Usage>,
-    /// `response.completed` arrived: without it the answer is cut short.
     completed: bool,
 }
 
 impl Accumulator {
-    /// Apply one SSE data payload. Returns true once the response is done.
     fn apply(&mut self, data: &str, on_delta: DeltaSink<'_>) -> Result<bool, ProviderError> {
         if data.trim() == "[DONE]" {
             return Ok(true);
@@ -307,7 +285,6 @@ impl Accumulator {
                 arguments: i["arguments"].as_str().unwrap_or("{}").to_owned(),
             })
             .collect();
-        // A server that did not stream the text still sent it whole.
         if self.content.is_empty() {
             self.content = items
                 .iter()
@@ -316,7 +293,6 @@ impl Accumulator {
                 .filter_map(|part| part["text"].as_str().map(str::to_owned))
                 .collect();
         }
-        // Only sealed reasoning can go back (a gateway may drop the seal).
         let items: Vec<Value> = items
             .into_iter()
             .filter(|i| i["type"] != "reasoning" || i["encrypted_content"].is_string())
@@ -381,7 +357,6 @@ mod tests {
             wire_input(std::slice::from_ref(&msg), "gpt-x"),
             vec![reasoning, with_id]
         );
-        // Another model gets the calls without the reasoning.
         assert_eq!(wire_input(&[msg], "gpt-y"), vec![replay]);
     }
 }

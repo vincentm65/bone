@@ -1,13 +1,3 @@
-//! Chat buffers: a session transcript built from protocol events.
-//!
-//! This module only holds data and a render cache (of the frontend's line
-//! type, `L`). A transcript is a list of
-//! *items* (user, reasoning, assistant, tool, notice); how each one looks is
-//! decided elsewhere (Lua views, see `ui.rs`). Rendered lines are cached per
-//! item and redone only when the item, the width or the views change, when
-//! chat data the view read has changed (see [`Dep`]), or when the view asked
-//! to be drawn again later.
-
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
@@ -32,7 +22,6 @@ use crate::text::{clean, truncate};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Entry {
-    /// Text, images, and who sent it when not the user (`ChatMessage::User`).
     User(
         String,
         Vec<bone_proto::types::ImageAttachment>,
@@ -53,8 +42,6 @@ pub enum Entry {
     },
 }
 
-/// What kind of item: an assistant entry yields a reasoning item and/or an
-/// assistant (text) item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Part {
     User,
@@ -62,28 +49,18 @@ pub enum Part {
     Assistant,
     Tool,
     Notice,
-    /// A message waiting in the session's queue (after the transcript).
     Queued,
-    /// An item Lua added (`bone.chat.add`); its kind is its own.
     Lua,
 }
 
-/// `Item::entry` of Lua items starts here (their slot added), and of queued
-/// messages here (their position added): clear of the transcript's ids.
 const LUA_BASE: usize = 1 << 40;
 const QUEUE_BASE: usize = 1 << 41;
 
-/// An item Lua put in the chat. It sits after the transcript entries that
-/// existed when it was added and is drawn by `bone.ui.views[kind]`. It is
-/// the TUI's alone: the core never sees it, and reloading the chat drops it.
 #[derive(Debug, Clone)]
 pub struct LuaItem {
     pub id: String,
     pub kind: String,
-    /// Its fields, as given to `bone.chat.add`/`update`.
     pub data: serde_json::Map<String, Value>,
-    /// Shown after the transcript entry with this id (or the latest one
-    /// before it, if it is gone), or first (`None`).
     after: Option<usize>,
     rev: u64,
 }
@@ -102,7 +79,6 @@ impl Part {
     }
 }
 
-/// One renderable piece of the transcript.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Item {
     pub entry: usize,
@@ -115,96 +91,57 @@ pub struct RunningTurn {
     pub started: Instant,
 }
 
-/// Everything a cached render depends on besides the item's own data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RenderKey {
     pub width: usize,
     pub rev: u64,
-    /// Bumped when views, options or colors change.
     pub generation: (u64, u64),
     pub prev: Option<Part>,
 }
 
-/// A transcript and its rendered lines, of type `L`.
 pub struct ChatBuffer<L> {
-    /// `None` until the first message creates the session.
     pub session: Option<SessionInfo>,
-    /// A new chat whose session, once its first message creates it, is to
-    /// be incognito (see [`ChatBuffer::incognito`]).
     pub incognito: bool,
     pub entries: Vec<Entry>,
     pub turn: Option<RunningTurn>,
-    /// A prompt was sent and the turn has not started yet.
     pub starting: bool,
-    /// The session's queue, as the core last said (`queue/changed`).
     pub queue: Vec<QueuedMessage>,
-    /// The queue waits (after a cancel or a restart) until resumed.
     pub queue_paused: bool,
-    /// The session being loaded into this chat, until it arrives.
     pub loading: Option<String>,
-    /// User messages before the first entry that were not loaded (only a
-    /// session's latest messages, `session/messages` with `tail`). Entries
-    /// before the first user message belong to that turn.
     pub omitted_turns: usize,
-    /// Commands run here (not in the transcript), each after how many user
-    /// messages (omitted, loaded and queued) there were then.
     commands: Vec<(usize, String)>,
-    /// Bumped when the queue changes; the cache key of queued items.
     queue_rev: u64,
-    /// How finished turns ended, by the id of their user message's entry.
-    /// Only turns seen finishing here; loaded history has none.
     pub outcomes: HashMap<usize, TurnOutcome>,
-    /// When finished turns ran, by turn number (the core's, loaded too).
     pub turn_times: HashMap<usize, TurnTiming>,
-    /// Each entry's id: stable, never reused, increasing along `entries`
-    /// (entries are only pushed, popped or all cleared). Items, the render
-    /// cache and everything else about an entry go by its id.
     ids: Vec<usize>,
     next_id: usize,
-    /// Bumped on every change to an entry; part of each cache key.
     revs: Vec<u64>,
     next_rev: u64,
     cache: HashMap<Item, Cached<L>>,
-    /// The renderable items, rebuilt only when their order or membership changes.
     item_order: RefCell<Option<Rc<[Item]>>>,
-    /// Items Lua added, by slot (`None` once removed).
     lua_items: Vec<Option<LuaItem>>,
-    /// Timing and live output of tool calls, by call id.
     tool_meta: HashMap<String, ToolMeta>,
-    /// Token usage of a model message, by the id of its first entry.
     message_usage: HashMap<usize, Usage>,
-    /// Data generation `check_chat_deps` last walked. Unchanged data has
-    /// nothing new to check.
     pub(crate) deps_at: Option<u64>,
 }
 
-/// Live output keeps at most this many bytes, the latest.
 const LIVE_MAX: usize = 64 * 1024;
-/// Coalesce rapid streaming deltas so the bottom-following viewport does not
-/// jump for every token.
 const STREAM_EVERY: std::time::Duration = std::time::Duration::from_millis(50);
 
 #[derive(Debug, Default, Clone)]
 struct ToolMeta {
     started_at: Option<u64>,
     duration_ms: Option<u64>,
-    /// The model's writing before it ran (its reply's first call only).
     generation_ms: Option<u64>,
-    /// What `tool/output` sent while it ran.
     live: String,
 }
 
-/// One item's rendered lines and what they were made from.
 struct Cached<L> {
     key: RenderKey,
     lines: Vec<L>,
-    /// Chat data the view read while drawing them.
     deps: Vec<Dep>,
-    /// Drawn again from this moment (`bone.chat.refresh_in`).
     expires: Option<Instant>,
-    /// A changed streaming item is held until this time before it is rendered.
     stream_until: Option<Instant>,
-    /// The data generation `deps` were last found current at.
     checked: u64,
 }
 
@@ -276,7 +213,6 @@ impl<L> ChatBuffer<L> {
         }
     }
 
-    /// Where the entry with id `id` is in `entries`.
     fn position(&self, id: usize) -> Option<usize> {
         self.ids.binary_search(&id).ok()
     }
@@ -290,9 +226,6 @@ impl<L> ChatBuffer<L> {
         *self.item_order.borrow_mut() = None;
     }
 
-    // ---- building the transcript ---------------------------------------------
-
-    /// Replace everything with a loaded transcript.
     pub fn load(
         &mut self,
         info: SessionInfo,
@@ -335,9 +268,6 @@ impl<L> ChatBuffer<L> {
         });
     }
 
-    /// When the loaded transcript's tool calls and turns ran
-    /// (`session/messages`' `tool_times` and `turn_times`), as the live
-    /// events would have told. Right after `load`, before anything is drawn.
     pub fn set_times(
         &mut self,
         tools: &BTreeMap<String, ToolTiming>,
@@ -409,8 +339,6 @@ impl<L> ChatBuffer<L> {
         }
     }
 
-    /// The final message replaces whatever streamed (deltas may have been
-    /// missed, e.g. when attaching mid-turn).
     pub fn message_completed(&mut self, m: &MessageCompletedParams) {
         if let Some(Entry::Assistant {
             streaming: true, ..
@@ -471,7 +399,6 @@ impl<L> ChatBuffer<L> {
         }
     }
 
-    /// Output a running tool sent (`tool/output`).
     pub fn tool_output(&mut self, t: &ToolOutputParams) {
         let live = &mut self.tool_meta.entry(t.call_id.clone()).or_default().live;
         live.push_str(&t.text);
@@ -523,7 +450,6 @@ impl<L> ChatBuffer<L> {
             self.turn = None;
             self.starting = false;
         }
-        // A streaming entry left open (e.g. cancelled mid-stream) is final now.
         if let Some(i) = self.entries.iter().rposition(|e| {
             matches!(
                 e,
@@ -567,7 +493,6 @@ impl<L> ChatBuffer<L> {
         }
     }
 
-    /// A steered message joined the running turn.
     pub fn steered_with_images(
         &mut self,
         text: &str,
@@ -577,7 +502,6 @@ impl<L> ChatBuffer<L> {
         self.push(Entry::User(text.to_owned(), images, source));
     }
 
-    /// The core's queue for this session changed.
     pub fn set_queue(&mut self, queue: Vec<QueuedMessage>, paused: bool) {
         if queue != self.queue || paused != self.queue_paused {
             self.invalidate_items();
@@ -592,16 +516,12 @@ impl<L> ChatBuffer<L> {
         self.push(Entry::Notice { text, error });
     }
 
-    /// A command run here, recalled after the messages sent before it.
     pub fn remember_command(&mut self, text: &str) {
         let users = self.entries.iter().filter(|e| matches!(e, Entry::User(..)));
         let at = self.omitted_turns + users.count() + self.queue.len();
         self.commands.push((at, text.to_owned()));
     }
 
-    /// What up and down recall, oldest first: the messages the user sent
-    /// (loaded and queued; not a job's or an agent's) and the commands run
-    /// here, in the order they came. A repeat in a row is kept once.
     pub fn recall(&self) -> Vec<(&str, &[ImageAttachment])> {
         let sent = self.entries.iter().filter_map(|e| match e {
             Entry::User(text, images, source) => Some((text, images, source.is_none())),
@@ -625,10 +545,6 @@ impl<L> ChatBuffer<L> {
         out
     }
 
-    // ---- items ---------------------------------------------------------------
-
-    /// The transcript as renderable items, in order. The allocation is shared
-    /// by readers until the transcript's structure changes.
     pub fn items(&self) -> Rc<[Item]> {
         if let Some(items) = self.item_order.borrow().as_ref().cloned() {
             return items;
@@ -640,7 +556,6 @@ impl<L> ChatBuffer<L> {
 
     fn build_items(&self) -> Vec<Item> {
         let mut out = Vec::new();
-        // Lua items in the order they go: by anchor, then as added.
         let mut lua: Vec<(usize, usize)> = self
             .lua_items
             .iter()
@@ -649,7 +564,6 @@ impl<L> ChatBuffer<L> {
             .collect();
         lua.sort();
         let mut lua = lua.into_iter().peekable();
-        // Those anchored before `next` (an id; None: all that are left).
         let mut add_lua = |next: Option<usize>, out: &mut Vec<Item>| {
             while let Some(&(after, slot)) = lua.peek() {
                 if next.is_some_and(|n| after >= n) {
@@ -676,7 +590,6 @@ impl<L> ChatBuffer<L> {
                     if !reasoning.trim().is_empty() {
                         add(Part::Reasoning);
                     }
-                    // A streaming message with nothing yet still shows (as "…").
                     if !text.trim().is_empty() || (*streaming && reasoning.trim().is_empty()) {
                         add(Part::Assistant);
                     }
@@ -686,8 +599,6 @@ impl<L> ChatBuffer<L> {
             }
             add_lua(self.ids.get(i + 1).copied(), &mut out);
         }
-        // The user's queued messages come last; those from agents and jobs
-        // stay out of sight until they join the transcript.
         let mine = (0..self.queue.len()).filter(|&i| self.queue[i].source.is_none());
         out.extend(mine.map(|i| Item {
             entry: QUEUE_BASE + i,
@@ -723,10 +634,6 @@ impl<L> ChatBuffer<L> {
         parts
     }
 
-    /// What `bone.chat.items` filters on besides kind and position, read
-    /// without building the item's data: its tool name, whether it is
-    /// running (a tool without output, text still streaming) and whether it
-    /// failed (a failed tool, an error notice).
     pub fn item_status(&self, item: Item) -> (Option<std::borrow::Cow<'_, str>>, bool, bool) {
         let at = self.position(item.entry);
         match at.map(|at| &self.entries[at]) {
@@ -750,14 +657,8 @@ impl<L> ChatBuffer<L> {
         }
     }
 
-    /// An item as data for Lua. Text is cleaned of escape sequences, and
-    /// message text loses blank lines at its edges (models often send them).
-    /// Without `full`, a tool call leaves out its output, live output and
-    /// raw arguments, the costly part of a long chat.
     pub fn item_data(&self, item: Item, index: usize, full: bool) -> Value {
         let mut d = self.item_fields(item, index, full);
-        // A stable name for the item, for Lua to keep state by: it stays
-        // the same as items come and go before it.
         d["key"] = json!(match item.part {
             Part::Lua => d["id"].as_str().unwrap_or_default().to_owned(),
             Part::Queued => format!("q{}", d["id"].as_str().unwrap_or_default()),
@@ -844,14 +745,10 @@ impl<L> ChatBuffer<L> {
         }
     }
 
-    // ---- render cache --------------------------------------------------------
-
-    /// Bumped on every change to this chat's data.
     pub fn rev(&self) -> u64 {
         self.next_rev
     }
 
-    /// The rev of the data behind `item`.
     pub fn item_rev(&self, item: &Item) -> u64 {
         if item.part == Part::Lua {
             return self.lua_item(item).map_or(0, |l| l.rev);
@@ -868,7 +765,6 @@ impl<L> ChatBuffer<L> {
             .as_ref()
     }
 
-    /// The kind views know an item by: a Lua item's own kind, else its part.
     pub fn kind_name<'a>(&'a self, item: &Item) -> &'a str {
         match self.lua_item(item) {
             Some(l) if item.part == Part::Lua => &l.kind,
@@ -876,7 +772,6 @@ impl<L> ChatBuffer<L> {
         }
     }
 
-    /// Add a Lua item after the transcript as it is now.
     pub fn add_lua(&mut self, id: String, kind: String, data: serde_json::Map<String, Value>) {
         self.invalidate_items();
         self.next_rev += 1;
@@ -889,8 +784,6 @@ impl<L> ChatBuffer<L> {
         }));
     }
 
-    /// Merge `fields` into a Lua item (a null field removes it). False if
-    /// this chat has no item `id`.
     pub fn update_lua(&mut self, id: &str, fields: serde_json::Map<String, Value>) -> bool {
         if !self.lua_items.iter().flatten().any(|l| l.id == id) {
             return false;
@@ -921,7 +814,6 @@ impl<L> ChatBuffer<L> {
         };
         self.invalidate_items();
         self.lua_items[slot] = None;
-        // Reclaim trailing slots so add/remove churn (toasts, progress) doesn't grow it.
         while let Some(None) = self.lua_items.last() {
             self.lua_items.pop();
         }
@@ -933,7 +825,6 @@ impl<L> ChatBuffer<L> {
         true
     }
 
-    /// Cached items with dependencies not checked at data generation `data`.
     pub fn unchecked_deps(&self, data: u64) -> Vec<(Item, Vec<Dep>)> {
         self.cache
             .iter()
@@ -948,12 +839,10 @@ impl<L> ChatBuffer<L> {
         }
     }
 
-    /// Draw `item` again on the next frame.
     pub fn invalidate(&mut self, item: Item) {
         self.cache.remove(&item);
     }
 
-    /// Draw the item at 1-based `index` again, or every item.
     pub fn redraw(&mut self, index: Option<usize>) {
         match index {
             Some(i) => {
@@ -965,12 +854,10 @@ impl<L> ChatBuffer<L> {
         }
     }
 
-    /// When the earliest cached item asked to be drawn again.
     pub fn next_expiry(&self) -> Option<Instant> {
         self.cache.values().filter_map(|c| c.expires).min()
     }
 
-    /// The earliest pending streaming redraw after `now`.
     pub fn next_stream_expiry_after(&self, now: Instant) -> Option<Instant> {
         self.cache
             .iter()
@@ -983,8 +870,6 @@ impl<L> ChatBuffer<L> {
             .min()
     }
 
-    /// Whether a changed running item is already covered by the streaming
-    /// redraw cadence.
     pub fn streaming_redraw_deferred(&self, now: Instant) -> bool {
         let Some(item) = self
             .items()
@@ -1000,7 +885,6 @@ impl<L> ChatBuffer<L> {
         })
     }
 
-    /// The earliest time after `now` a cached item asked to be drawn again.
     pub fn next_expiry_after(&self, now: Instant) -> Option<Instant> {
         self.cache
             .values()
@@ -1009,10 +893,6 @@ impl<L> ChatBuffer<L> {
             .min()
     }
 
-    /// The key item `index` (0-based in `items`) would be cached under, when
-    /// its cached entry is missing or out of date. `None` when those lines
-    /// are still good. [`Self::stale`] walks every item through this, so
-    /// there is one definition of freshness.
     fn stale_key_with(
         &self,
         items: &[Item],
@@ -1033,10 +913,6 @@ impl<L> ChatBuffer<L> {
             if c.key == key {
                 c.expires.is_none_or(|e| e > now)
             } else {
-                // A streaming delta changes only the item's revision. Keep
-                // the old rows briefly; the next frame at the cadence still
-                // follows the end, but does not shuffle the whole transcript
-                // upward for every token.
                 defer_streaming
                     && self.item_status(*item).1
                     && c.key.width == key.width
@@ -1060,7 +936,6 @@ impl<L> ChatBuffer<L> {
         self.stale_key_with(items, index, width, generation, now, false)
     }
 
-    /// The same as [`Self::stale`], but coalesces rapid streaming changes.
     pub fn stale_streaming(
         &self,
         width: usize,
@@ -1078,7 +953,6 @@ impl<L> ChatBuffer<L> {
             .collect()
     }
 
-    /// Items whose cached lines are missing or out of date, with their key.
     pub fn stale(
         &self,
         width: usize,
@@ -1122,14 +996,10 @@ impl<L> ChatBuffer<L> {
         );
     }
 
-    /// How many rows item `item` had when it was last rendered.
     pub fn cached_rows(&self, item: &Item) -> Option<usize> {
         self.cache.get(item).map(|c| c.lines.len())
     }
 
-    /// All rendered rows, in order (after `stale` items have been stored).
-    /// Lazy, and `skip` steps over whole items, so drawing one screen of a
-    /// long chat doesn't walk every row.
     pub fn rows(&self) -> impl Iterator<Item = &L> {
         let items = self.items().to_vec();
         items
@@ -1138,7 +1008,6 @@ impl<L> ChatBuffer<L> {
             .flat_map(|c| c.lines.iter())
     }
 
-    /// Where each drawn item sits: (1-based index, first row, row count).
     pub fn item_rows(&self) -> Vec<(usize, usize, usize)> {
         let mut row = 0;
         let mut out = Vec::new();
@@ -1151,8 +1020,6 @@ impl<L> ChatBuffer<L> {
         out
     }
 
-    /// The item drawn on chat row `row` (0-based, from the top of the
-    /// transcript) and the 1-based line within it.
     pub fn item_at_row(&self, row: usize) -> Option<(usize, usize)> {
         self.item_rows()
             .into_iter()
@@ -1169,16 +1036,11 @@ impl<L> ChatBuffer<L> {
     }
 }
 
-/// The chat showing session `id`, or chat number `id`.
 pub fn find_chat<L>(chats: &[ChatBuffer<L>], id: &str) -> Option<usize> {
-    // A chat still loading `id` counts, or opening it twice makes two.
     (chats.iter().position(|c| c.session_id() == Some(id) || c.loading.as_deref() == Some(id)))
         .or_else(|| id.parse().ok().filter(|&b| b < chats.len()))
 }
 
-/// Apply `ev` if it is a server event that only changes one session's
-/// transcript; `chat` finds that session's open chat (if any). True when
-/// `ev` was such an event, whether or not the chat is open.
 pub fn apply_event<'a, L: 'a>(
     ev: &Event,
     chat: impl FnOnce(&str) -> Option<&'a mut ChatBuffer<L>>,
@@ -1225,9 +1087,6 @@ pub fn apply_event<'a, L: 'a>(
     false
 }
 
-/// What an item says when no Lua view draws it: plain text, empty for
-/// nothing (reasoning is left out; a Lua view can show it). Frontends wrap
-/// it and put a blank line between items.
 pub fn bare_text(data: &Value) -> String {
     let s = |k: &str| data[k].as_str().unwrap_or("").to_owned();
     match data["kind"].as_str().unwrap_or("") {
@@ -1247,7 +1106,6 @@ pub fn bare_text(data: &Value) -> String {
     }
 }
 
-/// `clean`, without blank lines at the start or whitespace at the end.
 fn edges(s: &str) -> String {
     let s = clean(s);
     let start = s
@@ -1278,7 +1136,6 @@ mod tests {
         let mut c = Chat::new(None);
         c.turn_started(1, "hi");
         let parts = |c: &Chat| c.items().iter().map(|i| i.part.name()).collect::<Vec<_>>();
-        // Streaming with nothing yet: an empty assistant item.
         c.delta(&MessageDeltaParams {
             session_id: "s".into(),
             turn_id: 1,
@@ -1355,8 +1212,6 @@ mod tests {
                 .collect()
         };
         assert_eq!(keys(&c), ["e1", "note-1", "e2"]);
-        // The streamed entry is replaced by the final message: a new id, the
-        // others unchanged and the Lua item still after the user message.
         c.message_completed(&MessageCompletedParams {
             session_id: "s".into(),
             turn_id: 1,

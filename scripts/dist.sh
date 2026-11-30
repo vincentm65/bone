@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# Build a release tarball: dist/bone-<version>-<target>.tar.gz containing the
-# binary (with its Lua runtime built in), docs. With --gui, the binary also has
-# the desktop GUI (`bone --gui`), as dist/bone-gui-<version>-<target>.tar.gz.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"

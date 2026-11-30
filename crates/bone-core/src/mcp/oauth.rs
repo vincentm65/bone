@@ -1,15 +1,3 @@
-//! OAuth 2.1 for remote (HTTP) MCP servers: discovery, dynamic client
-//! registration, authorization code + PKCE, and token refresh.
-//!
-//! Tokens live in `mcp-auth.json` next to settings.json, readable only by
-//! the owner, keyed by server name. A server whose config carries its own
-//! `Authorization` header never uses this.
-//!
-//! Signing in works over SSH too: the browser is usually on another machine,
-//! so the redirect to `http://127.0.0.1:<port>/callback` may land nowhere.
-//! [`Flow::code_from`] accepts the address the browser ended up on (or just
-//! the code), pasted back.
-
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -19,13 +7,10 @@ use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-/// What an error starts with when the server wants (new) credentials; the
-/// supervisor shows the server as needing authentication instead of retrying.
 pub const AUTH_REQUIRED: &str = "authentication required";
 
 static DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
 
-/// Where `mcp-auth.json` goes (the config dir).
 pub fn set_dir(dir: PathBuf) {
     *DIR.lock().unwrap() = Some(dir);
 }
@@ -43,7 +28,6 @@ fn now() -> u64 {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Entry {
-    /// The endpoint these tokens are for; a changed URL drops them.
     pub url: String,
     pub client_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -52,7 +36,6 @@ pub struct Entry {
     pub access_token: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refresh_token: Option<String>,
-    /// Unix seconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<u64>,
 }
@@ -61,13 +44,11 @@ fn load() -> BTreeMap<String, Entry> {
     let Some(p) = path() else { return BTreeMap::new() };
     let Ok(text) = std::fs::read_to_string(&p) else { return BTreeMap::new() };
     serde_json::from_str(&text).unwrap_or_else(|_| {
-        // Set aside, or the next save would erase every sign-in in it.
         let _ = std::fs::rename(&p, p.with_extension("json.bad"));
         BTreeMap::new()
     })
 }
 
-/// HTTP for signing in: no request may hang it.
 fn http() -> reqwest::Client {
     let b = reqwest::Client::builder().timeout(std::time::Duration::from_secs(30));
     b.build().unwrap_or_default()
@@ -95,7 +76,6 @@ fn save(all: &BTreeMap<String, Entry>) -> Result<(), String> {
     std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
 }
 
-/// The saved sign-in for `name`, if it is for `url`.
 pub fn entry(name: &str, url: &str) -> Option<Entry> {
     load().remove(name).filter(|e| e.url == url)
 }
@@ -104,7 +84,6 @@ pub fn signed_in(name: &str, url: &str) -> bool {
     entry(name, url).is_some()
 }
 
-/// Forget the sign-in of `name`.
 pub fn sign_out(name: &str) -> Result<(), String> {
     let mut all = load();
     if all.remove(name).is_some() {
@@ -119,14 +98,12 @@ fn store(name: &str, e: Entry) -> Result<(), String> {
     save(&all)
 }
 
-/// The bearer token to send, if signed in.
 pub fn access_token(name: &str, url: &str) -> Option<String> {
     entry(name, url)
         .map(|e| e.access_token)
         .filter(|t| !t.is_empty())
 }
 
-/// True when the token is gone or about to expire (and a refresh could help).
 pub fn needs_refresh(name: &str, url: &str) -> bool {
     entry(name, url)
         .is_some_and(|e| e.refresh_token.is_some() && e.expires_at.is_some_and(|t| t <= now() + 60))
@@ -150,7 +127,6 @@ fn random(n: usize) -> Vec<u8> {
         .and_then(|mut f| f.read_exact(&mut buf))
         .is_err()
     {
-        // No /dev/urandom (Windows): uuid's random bits will do.
         let mut bytes = Vec::new();
         while bytes.len() < n {
             bytes.extend_from_slice(uuid::Uuid::now_v7().as_bytes());
@@ -165,7 +141,6 @@ struct Meta {
     authorization_endpoint: String,
     token_endpoint: String,
     registration_endpoint: Option<String>,
-    /// The resource's scopes, and `offline_access` (refresh tokens) if offered.
     scope: Vec<String>,
 }
 
@@ -182,7 +157,6 @@ async fn get_json(http: &reqwest::Client, url: &str) -> Option<Value> {
     r.json().await.ok()
 }
 
-/// `resource_metadata="…"` out of a `WWW-Authenticate` header.
 fn resource_metadata(www: &str) -> Option<String> {
     let i = www.find("resource_metadata=")? + "resource_metadata=".len();
     let rest = &www[i..];
@@ -195,7 +169,6 @@ fn origin(u: &Url) -> String {
     u.origin().ascii_serialization()
 }
 
-/// RFC 9728 then RFC 8414 (falling back to the conventional paths).
 async fn discover(http: &reqwest::Client, url: &str, www: Option<&str>) -> Result<Meta, String> {
     let server = Url::parse(url).map_err(|e| format!("{url}: {e}"))?;
     let mut candidates = Vec::new();
@@ -249,7 +222,6 @@ async fn discover(http: &reqwest::Client, url: &str, www: Option<&str>) -> Resul
             });
         }
     }
-    // Servers without metadata use these paths (the MCP spec's fallback).
     Ok(Meta {
         authorization_endpoint: format!("{o}/authorize"),
         token_endpoint: format!("{o}/token"),
@@ -258,7 +230,6 @@ async fn discover(http: &reqwest::Client, url: &str, www: Option<&str>) -> Resul
     })
 }
 
-/// A sign-in in progress: the address to open, and what completes it.
 pub struct Flow {
     pub url: String,
     pub redirect_uri: String,
@@ -273,10 +244,8 @@ pub struct Flow {
 }
 
 impl Flow {
-    /// Discover, register a client and build the authorization address.
     pub async fn start(name: &str, url: &str, client_id: Option<String>) -> Result<Flow, String> {
         let http = http();
-        // An unauthenticated request shows where the server says to look.
         let www = http
             .post(url)
             .header("accept", "application/json, text/event-stream")
@@ -356,7 +325,6 @@ impl Flow {
         })
     }
 
-    /// Wait for the browser to be redirected here; the code.
     pub async fn wait_for_redirect(
         &self,
         listener: tokio::net::TcpListener,
@@ -365,8 +333,6 @@ impl Flow {
         loop {
             let (mut sock, _) = listener.accept().await.map_err(|e| e.to_string())?;
             let mut buf = vec![0u8; 8192];
-            // A connection that sends nothing (a browser's preconnect) must
-            // not hold up the one that brings the code.
             let read = tokio::time::timeout(std::time::Duration::from_secs(5), sock.read(&mut buf));
             let n = read.await.ok().and_then(Result::ok).unwrap_or(0);
             let req = String::from_utf8_lossy(&buf[..n]).into_owned();
@@ -382,7 +348,6 @@ impl Flow {
                     "Signed in. You can close this tab and return to bone.",
                 ),
                 Err(_) if !target.starts_with("/callback") => {
-                    // A favicon request or similar: keep waiting.
                     let _ = sock.write_all(b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").await;
                     continue;
                 }
@@ -403,12 +368,10 @@ impl Flow {
         }
     }
 
-    /// The socket the redirect arrives on (once).
     pub fn take_listener(&mut self) -> Option<tokio::net::TcpListener> {
         self.listener.take()
     }
 
-    /// The code out of a redirect address (or a bare code), checking `state`.
     pub fn code_from(&self, pasted: &str) -> Result<String, String> {
         let pasted = pasted.trim();
         let Ok(u) = Url::parse(pasted) else {
@@ -423,7 +386,6 @@ impl Flow {
             let d = q.get("error_description").map(|d| format!(" ({d})"));
             return Err(format!("the server refused: {e}{}", d.unwrap_or_default()));
         }
-        // A redirect without our state may be another site's doing.
         if q.get("state") != Some(&self.state) {
             return Err("the redirect belongs to a different sign-in".into());
         }
@@ -432,7 +394,6 @@ impl Flow {
             .ok_or_else(|| "the address has no code".into())
     }
 
-    /// Trade the code for tokens and save them.
     pub async fn exchange(&self, code: &str) -> Result<(), String> {
         let mut pairs = vec![
             ("grant_type", "authorization_code"),
@@ -457,7 +418,6 @@ impl Flow {
     }
 }
 
-/// `prev` with the tokens from `doc` (keeping its refresh token if none came).
 fn entry_from(doc: &Value, prev: Entry) -> Result<Entry, String> {
     let access = doc["access_token"]
         .as_str()
@@ -497,10 +457,6 @@ async fn token_request(endpoint: &str, pairs: &[(&str, &str)]) -> Result<Value, 
     serde_json::from_str(&text).map_err(|e| format!("token response: {e}"))
 }
 
-/// Use the refresh token for a new access token, unless a refresh this call
-/// waited for (one at a time: reusing a rotated refresh token can revoke it)
-/// already replaced `rejected`, or the token about to expire. On failure the
-/// saved sign-in is kept (the caller asks for a new one).
 pub async fn refresh(name: &str, url: &str, rejected: Option<&str>) -> Result<(), String> {
     static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _one = ONE.lock().await;

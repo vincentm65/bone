@@ -1,8 +1,3 @@
-//! Panels' ops and their per-frame work, shared by every frontend: opening
-//! and updating them from Lua, focus, measuring, docking beside the chat,
-//! and preparing what each shows (its title, its visible content). Frontends
-//! paint the result.
-
 use mlua::{Function, Lua, MultiValue, Table, Value};
 use serde_json::{Value as Json, json};
 
@@ -18,7 +13,6 @@ use crate::panel::{
     Dock, MIN_CHAT_COLS, MIN_CHAT_ROWS, Panel, PanelPlacement, Size, split, wanted,
 };
 
-/// The panels and which one has the keyboard.
 pub struct PanelStore<'a> {
     pub panels: &'a mut Vec<Panel>,
     pub focus: &'a mut Option<String>,
@@ -58,29 +52,23 @@ pub fn panel<'a>(panels: &'a [Panel], id: &str) -> Option<&'a Panel> {
     panels.iter().find(|p| p.id == id)
 }
 
-/// Panels in placement order: left, right, top, bottom; then `order`, then
-/// age.
 pub fn in_order(panels: &[Panel]) -> Vec<&Panel> {
     let mut v: Vec<&Panel> = panels.iter().collect();
     v.sort_by_key(|p| (p.dock.rank(), p.order, p.seq));
     v
 }
 
-/// The panel with the keyboard, if any (a focused window still comes first).
 pub fn focused<'a>(panels: &'a [Panel], focus: &Option<String>) -> Option<&'a Panel> {
     let id = focus.as_deref()?;
     panel(panels, id).filter(|p| !p.hidden && p.focusable)
 }
 
-/// The panel drawn at cell `(x, y)`.
 pub fn at(panels: &[Panel], x: u16, y: u16) -> Option<&Panel> {
     panels
         .iter()
         .find(|p| p.area.is_some_and(|a| a.contains(x, y)))
 }
 
-/// The panel at a cell and the line of its content there (from 1; 0 on its
-/// title row).
 pub fn hit(panels: &[Panel], x: u16, y: u16) -> Option<(String, usize)> {
     let p = at(panels, x, y)?;
     let area = p.area?;
@@ -94,14 +82,11 @@ pub fn hit(panels: &[Panel], x: u16, y: u16) -> Option<(String, usize)> {
     Some((p.id.clone(), line))
 }
 
-/// The panel as Lua sees it (`info`, and the `panel/*` events).
 pub fn panel_info<H: Host>(h: &mut H, p: &Panel) -> Json {
     let s = h.panel_store();
     p.info(s.focus.as_deref() == Some(p.id.as_str()))
 }
 
-/// The Lua handle of panel `id` (`bone.ui.panel._handle`), given to its
-/// callbacks.
 pub fn panel_handle(lua: &Lua, id: &str) -> mlua::Result<Value> {
     let panel: Table = lua
         .globals()
@@ -114,7 +99,6 @@ pub fn panel_handle(lua: &Lua, id: &str) -> mlua::Result<Value> {
     }
 }
 
-/// Give a panel the keyboard, or (`None`) give it back to the prompt.
 pub fn focus_panel<H: Host>(h: &mut H, id: Option<&str>) -> Result<(), String> {
     let s = h.panel_store();
     if let Some(id) = id {
@@ -138,7 +122,6 @@ pub fn focus_panel<H: Host>(h: &mut H, id: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
-/// Drop the focus if its panel is gone, hidden or no longer focusable.
 pub fn check_panel_focus<H: Host>(h: &mut H) {
     let s = h.panel_store();
     if s.focus.is_some() && focused(s.panels, s.focus).is_none() {
@@ -315,7 +298,6 @@ fn panel_open<H: Host>(h: &mut H, lua: &Lua, a: MultiValue) -> mlua::Result<Mult
         Ok(())
     });
     if let Err(e) = applied {
-        // Release whatever was stored before the bad field.
         for cb in [p.content]
             .into_iter()
             .chain(p.keys.iter().map(|(_, cb)| *cb))
@@ -332,7 +314,6 @@ fn panel_open<H: Host>(h: &mut H, lua: &Lua, a: MultiValue) -> mlua::Result<Mult
     h.panel_store().panels.push(p);
     fire(h, "panel/opened", event);
     if focus {
-        // An opened callback may have closed or hidden it again.
         let _ = focus_panel(h, Some(&id));
     }
     ret(lua, id)
@@ -377,7 +358,6 @@ fn panel_set_lines<H: Host>(h: &mut H, lua: &Lua, a: MultiValue) -> mlua::Result
     ret(lua, true)
 }
 
-/// Close panel `id`, releasing its callbacks after its `on_close` ran.
 pub fn close_panel<H: Host>(h: &mut H, lua: &Lua, id: &str) -> mlua::Result<bool> {
     let Some(i) = h.panel_store().panels.iter().position(|p| p.id == id) else {
         return Ok(false);
@@ -434,8 +414,6 @@ fn panel_scroll<H: Host>(h: &mut H, lua: &Lua, a: MultiValue) -> mlua::Result<Mu
     ret(lua, true)
 }
 
-// ---- each frame ------------------------------------------------------------
-
 fn panel_ctx<H: Host>(h: &mut H, p: &Panel, width: u16, height: u16) -> Json {
     let focused = h.focused_panel().as_deref() == Some(p.id.as_str());
     json!({ "id": p.id, "spinner": h.spinner().frame(), "dock": p.dock.name(),
@@ -443,7 +421,6 @@ fn panel_ctx<H: Host>(h: &mut H, p: &Panel, width: u16, height: u16) -> Json {
         "top": p.top, "title": p.title })
 }
 
-/// A panel's content: its function called with `ctx`, or its list.
 fn panel_content<H: Host>(h: &mut H, id: &str, content: u64, ctx: Json) -> Vec<Vec<Item>> {
     guarded(h, &format!("panel.{id}"), |lua| {
         let v: Value = lua.named_registry_value::<Table>(CALLBACKS)?.get(content)?;
@@ -457,9 +434,6 @@ fn panel_content<H: Host>(h: &mut H, id: &str, content: u64, ctx: Json) -> Vec<V
     .unwrap_or_default()
 }
 
-/// Measure a panel: rows of its content (in a stack) or its widest line (in
-/// a row), up to its max. Painting calls the content again with the final
-/// body size; measuring is one pass.
 pub fn measure_panel<H: Host>(h: &mut H, id: &str, width: u16, height: u16, rows: bool) -> u16 {
     let Some(p) = panel(h.panel_store().panels, id)
         .cloned()
@@ -484,9 +458,6 @@ pub fn measure_panel<H: Host>(h: &mut H, id: &str, width: u16, height: u16, rows
     }
 }
 
-/// Dock the panels the layout does not place itself into `room`: screen-high
-/// side panels when `full_height`, the rest beside or above and below the
-/// chat. Returns what is left of `room`.
 pub fn allocate_panels<H: Host>(
     h: &mut H,
     room: Rect,
@@ -546,7 +517,6 @@ pub fn allocate_panels<H: Host>(
     room
 }
 
-/// Record where every panel went this frame, before any content runs.
 pub fn publish_panels<H: Host>(h: &mut H, placements: &[PanelPlacement]) {
     let panels = &mut *h.panel_store().panels;
     for p in panels.iter_mut() {
@@ -564,22 +534,14 @@ pub fn publish_panels<H: Host>(h: &mut H, placements: &[PanelPlacement]) {
     }
 }
 
-/// What a placed panel shows this frame.
 pub struct PanelFrame {
     pub area: Rect,
-    /// Its title row (text, then a fill), in the focused or plain title
-    /// group.
     pub title: Option<Vec<Item>>,
-    /// Below the title.
     pub body: Rect,
-    /// The content rows in view.
     pub lines: Vec<Vec<Item>>,
-    /// The column of its separator bar, for a side panel that has one.
     pub separator: Option<u16>,
 }
 
-/// Fetch a placed panel's content at its final size and scroll it (clamped,
-/// or kept at the end while it follows); `None` if it is hidden or gone.
 pub fn panel_frame<H: Host>(h: &mut H, placement: &PanelPlacement) -> Option<PanelFrame> {
     let p = panel(h.panel_store().panels, &placement.id)
         .cloned()

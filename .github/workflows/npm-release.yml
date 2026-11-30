@@ -90,14 +90,11 @@ jobs:
         run: |
           mkdir -p artifacts/${{ matrix.target }}/release
           cp target/${{ matrix.target }}/release/${{ matrix.binary }} artifacts/${{ matrix.target }}/release/${{ matrix.binary }}
-      # The desktop GUI is a second binary: the TUI one stays free of the
-      # window system's libraries, so it still starts on a bare server.
       - name: window system headers
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev
       - name: build GUI binary
         shell: bash
-        # `windowed`: on Windows, bone-gui.exe opens no console window.
         run: cargo build --release --locked -p bone --features gui,windowed --target ${{ matrix.target }}
       - name: verify GUI binary identity
         shell: bash
@@ -187,8 +184,6 @@ jobs:
           done
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-      # The npm page's README: the repository's, with its links and images
-      # pointed at this commit on GitHub.
       - name: write the package README
         run: node npm/make-readme.js
       - name: publish main package

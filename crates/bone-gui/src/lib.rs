@@ -1,16 +1,3 @@
-//! Desktop bone client.
-//!
-//! A second frontend beside the TUI, built on the same `bone-ui` state: the
-//! transcript reducer, the event handling, and the bare item text are
-//! shared; this crate owns the window, drawing, and input. It talks to the
-//! core only through a [`bone_proto::client::Client`], so it runs the same against
-//! an in-process server or a socket, next to a TUI on the same core.
-//!
-//! [`Gui`] is the client state and logic; `view.rs` draws a frame of it,
-//! which is Lua's node tree (`node.rs`, laid out by `flex.rs`, painted by
-//! `nodeview`), `native.rs` opens the window, and [`Headless`] drives it
-//! without one.
-
 mod backend;
 mod canvas;
 mod chats;
@@ -58,23 +45,15 @@ pub use crate::backend::input::{Button, Event as InputEvent, Key, Modifiers};
 pub use crate::headless::Headless;
 pub use crate::native::{request_window, run, run_with};
 
-/// A chat. The line cache is `()`: the GUI draws items as nodes and uses
-/// the shared cache only to ask `stale_key` which of them changed.
 pub type ChatBuffer = bone_ui::chat::ChatBuffer<()>;
 
 #[derive(Clone)]
 pub struct GuiOptions {
-    /// Where new sessions start.
     pub cwd: String,
-    /// The socket to connect to again if the server goes away; `None` for
-    /// an in-process server, which cannot.
     pub reconnect: Option<PathBuf>,
-    /// Where the user's config, plugins and runtime overrides live; `None`
-    /// runs the built-in UI only.
     pub config_dir: Option<PathBuf>,
 }
 
-/// Work for the UI thread: a reply, a server event, or a new connection.
 enum Msg {
     Apply(Box<dyn FnOnce(&mut Gui) + Send>),
     Event(Event),
@@ -82,12 +61,10 @@ enum Msg {
     Reconnected(Box<bone_proto::client::Reconnected>),
 }
 
-/// Something to tell the user, in the status line.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Status {
     pub text: String,
     pub error: bool,
-    /// When it was shown, so a view can let it fade.
     pub at: Instant,
 }
 
@@ -106,81 +83,44 @@ pub struct Gui {
     rt: Handle,
     tx: mpsc::UnboundedSender<Msg>,
     rx: mpsc::UnboundedReceiver<Msg>,
-    /// Asks the window for a frame when a message arrives.
     repaint: Arc<OnceLock<Waker>>,
     opts: GuiOptions,
     pub chats: Vec<ChatBuffer>,
-    /// The chat on screen, and since when.
     pub current: usize,
     shown_at: Instant,
-    /// Chats whose earlier turns are being loaded.
     earlier: std::collections::HashSet<usize>,
-    /// Questions waiting for an answer, by id (oldest first).
     pub asks: BTreeMap<u64, AskRequestedParams>,
     pub settings: Value,
-    /// The prompt's text and images, the image reads under way, and the
-    /// draft's number (a new one when it is sent or cleared, so a late
-    /// image does not join the next).
     pub draft: String,
     pub images: Vec<ImageAttachment>,
     image_reads: usize,
     draft_epoch: u64,
-    /// The core's shell processes of the chat on screen.
     pub(crate) processes: bone_ui::lua::processes::Processes,
-    /// The prompt's cursor, selection and history.
     pub(crate) prompt: crate::prompt::PromptState,
-    /// `/tui use` switched libraries from this one: reload next frame.
     pub(crate) library_prev: Option<String>,
-    /// `/gui use` switched the GUI's library from this one (none chosen
-    /// before: `None` inside).
     pub(crate) gui_library_prev: Option<Option<String>>,
-    /// The drafts of the chats not on screen, with their long pastes.
     drafts: std::collections::HashMap<usize, (String, Vec<ImageAttachment>, Vec<(String, String)>)>,
     pub status: Option<Status>,
-    /// The server went away and it is not coming back.
     pub closed: bool,
-    /// What draws the window: the renderer and adapter (`None` headless).
     pub renderer: Option<String>,
-    /// The window was opened see-through (`opacity` below 1 then), so its
-    /// background can take the option's alpha.
     pub transparent: bool,
-    /// The window draws its own title bar (the system's is hidden): how
-    /// the system's part of it looks, `Some` on macOS and Windows.
     pub titlebar: Option<Titlebar>,
-    /// The window as Lua sees it (`bone.gui.window_info`), the title Lua
-    /// set, and window changes to send on the next frame.
     pub window_info: Value,
     pub window_title: Option<String>,
     viewport: Vec<crate::backend::WindowCmd>,
-    /// The Lua state and what the Lua API keeps.
     pub lua: crate::lua::LuaSide,
-    /// What the node view keeps between frames; it outlives Lua reloads.
     pub view: crate::nodeview::ViewState,
-    /// The draft last measured, shared with the frame's font metrics so an
-    /// idle frame does not copy it.
     draft_rc: Rc<str>,
-    /// The last id handed out for a stored Lua callback (or job). Not part
-    /// of a Lua state, so ids never repeat across reloads: a reply or timer
-    /// meant for a replaced state cannot reach a callback of the new one.
     pub(crate) next_callback: u64,
-    /// What a reload in progress hands from the old Lua state to the new.
     pub(crate) handover: bone_ui::lua::handover::Handover,
-    /// While a reload loads: the panels open before it, for `ready`.
     pub(crate) reload_panels: Option<Vec<String>>,
-    /// Hash of the Lua sources last seen, and whether a check is running.
-    /// `None` until the window is first focused.
     config_hash: Option<u64>,
     config_checking: bool,
-    /// The window had the focus last frame, so gaining it can be told apart.
     was_focused: bool,
-    /// Images read to be shown, and the one open in a window.
     previews: crate::preview::Previews,
 }
 
 impl Gui {
-    /// Handshake on `conn` and load what a client starts from: settings,
-    /// open questions, and the session list. Must run inside a Tokio
-    /// runtime, which requests are spawned on.
     pub async fn connect(conn: Connection, opts: GuiOptions) -> Result<Gui, String> {
         let (client, events) = Client::new(conn);
         client
@@ -242,7 +182,6 @@ impl Gui {
         Ok(gui)
     }
 
-    /// Forward the connection's events to the UI thread; `Lost` when it ends.
     fn forward(&self, mut events: EventStream) {
         let (tx, repaint) = (self.tx.clone(), self.repaint.clone());
         self.rt.spawn(async move {
@@ -257,7 +196,6 @@ impl Gui {
         });
     }
 
-    /// Send `M` and handle its reply on the UI thread.
     fn request<M: Method>(
         &self,
         params: M::Params,
@@ -274,7 +212,6 @@ impl Gui {
         });
     }
 
-    /// Handle every message that has arrived; true if anything changed.
     pub fn pump(&mut self) -> bool {
         let mut changed = false;
         while let Ok(msg) = self.rx.try_recv() {
@@ -284,12 +221,10 @@ impl Gui {
         changed
     }
 
-    /// How the window is asked for a frame when a message arrives.
     pub(crate) fn set_waker(&self, wake: Waker) {
         let _ = self.repaint.set(wake);
     }
 
-    /// Wait for the next message and handle it; false once none can come.
     pub async fn next(&mut self) -> bool {
         match self.rx.recv().await {
             Some(msg) => {
@@ -310,8 +245,6 @@ impl Gui {
         }
     }
 
-    /// A server event, as the TUI handles it: transcript events through the
-    /// shared reducer, the rest here; then Lua's handlers of it.
     pub fn handle_event(&mut self, ev: &Event) {
         self.apply_event(ev);
         let data = ev.params.clone().unwrap_or(Value::Null);
@@ -335,7 +268,6 @@ impl Gui {
             let previous = std::mem::replace(&mut self.settings, p.settings);
             self.apply_gui_settings(Some(&previous["gui"]));
         } else if let Some(Ok(p)) = ev.parse::<SessionUpdated>() {
-            // `lagged` (no session): events were missed, so reload them all.
             if p.session_id.is_empty() {
                 self.reload_all();
             } else {
@@ -352,8 +284,6 @@ impl Gui {
             .position(|c| c.session_id() == Some(session_id))
     }
 
-    /// A new, unsaved chat; the session is created by its first message.
-    /// `incognito`: its session is kept in memory only.
     pub fn new_chat(&mut self, incognito: bool) {
         let c = &self.chats[self.current];
         let mut buf = self.current;
@@ -368,7 +298,6 @@ impl Gui {
         }
     }
 
-    /// Load chat `buf` again: as much of it as it had.
     fn load(&self, buf: usize, session_id: String) {
         let partial = self.chats.get(buf).is_some_and(|c| c.omitted_turns > 0);
         let tail = partial.then_some(chats::TAIL);
@@ -399,8 +328,6 @@ impl Gui {
         }
     }
 
-    /// A session was deleted: its chat becomes a fresh one (chats keep
-    /// their places, which pending replies rely on).
     fn session_deleted(&mut self, id: &str) {
         if self.processes.session.as_deref() == Some(id) {
             bone_ui::lua::processes::clear(self);
@@ -414,15 +341,10 @@ impl Gui {
         }
     }
 
-    /// Send the prompt to the chat on screen (see [`Gui::submit_as`]).
     pub fn submit(&mut self) {
         self.submit_as(None);
     }
 
-    /// Send the prompt to the chat on screen: it starts a turn on an idle
-    /// session and queues otherwise, so it never conflicts with another
-    /// client. `mode` is how a queued message joins a running turn (default:
-    /// the `queue_mode` option). A new chat's session is created first.
     pub fn submit_as(&mut self, mode: Option<QueueMode>) {
         let text = self.expanded().trim().to_owned();
         if text.is_empty() && self.images.is_empty() {
@@ -486,8 +408,6 @@ impl Gui {
         };
         self.request::<QueueAdd>(params, move |gui, r| match r {
             Ok(r) => {
-                // Started (`turn_id`) or queued; running once accepted, unless
-                // it already finished.
                 if let Some(c) = gui.chats.get_mut(buf).filter(|c| c.starting) {
                     c.starting = false;
                     if let Some(turn_id) = r.turn_id {
@@ -502,7 +422,6 @@ impl Gui {
         });
     }
 
-    /// Empty the prompt, text and images.
     pub(crate) fn clear_draft(&mut self) {
         self.draft.clear();
         self.images.clear();
@@ -511,8 +430,6 @@ impl Gui {
         self.cursor_to_end();
     }
 
-    /// A prompt that did not go out comes back to the draft.
-    /// It goes back to the chat it was sent from, ahead of anything typed since.
     fn unsent(&mut self, buf: usize, mut text: String, images: Vec<ImageAttachment>, e: String) {
         if let Some(c) = self.chats.get_mut(buf) {
             c.starting = false;
@@ -535,8 +452,6 @@ impl Gui {
         self.error(format!("not sent: {e}"));
     }
 
-    /// Answer question `ask_id`. Another client may have answered first;
-    /// `ask/resolved` closes it either way.
     pub fn answer(&self, ask_id: u64, answer: Value) {
         self.request::<AskRespond>(AskRespondParams { ask_id, answer }, |gui, r| {
             if let Err(e) = r {
@@ -560,7 +475,6 @@ impl Gui {
         });
     }
 
-    /// A new connection: take its snapshots before its buffered events.
     fn reconnected(&mut self, r: bone_proto::client::Reconnected) {
         self.client = Arc::new(r.client);
         self.settings = r.settings;
@@ -582,13 +496,10 @@ impl Gui {
         self.status = Some(Status::new(text, true));
     }
 
-    /// The chat items in view, as text, a line to each piece of it (after a
-    /// frame).
     pub fn transcript(&self) -> String {
         self.view.transcript()
     }
 
-    /// The current chat's title, for the window.
     pub fn title(&self) -> String {
         self.chats[self.current].title()
     }
@@ -598,15 +509,10 @@ impl Gui {
         c.turn.is_some() || c.starting
     }
 
-    /// The last Lua errors in full (empty when the configuration loaded
-    /// cleanly).
     pub fn lua_errors(&self) -> &[String] {
         &self.lua.lua_errors
     }
 
-    /// The window gained the focus: look for a saved edit to the Lua
-    /// config at once (the window also watches it, `watch_config`). The
-    /// first focus only records the hash.
     pub(crate) fn note_focus(&mut self, focused: bool) {
         let gained = focused && !self.was_focused;
         self.was_focused = focused;
@@ -636,9 +542,6 @@ impl Gui {
         });
     }
 
-    /// The Lua sources hash `hash` now: reload if they changed since last
-    /// seen and `bone.o.autoreload` is on. With it off the change is only
-    /// noted, so turning it on again compares from then, as in the TUI.
     fn config_seen(&mut self, hash: u64) {
         match self.config_hash {
             Some(prev) if prev != hash => {
@@ -652,9 +555,6 @@ impl Gui {
         }
     }
 
-    /// Watch the Lua sources while the window is open, so a saved edit
-    /// reloads without coming back to the window (the window's own loop;
-    /// a headless GUI checks on focus only).
     pub(crate) fn watch_config(&self) {
         let Some(dir) = self.opts.config_dir.clone() else {
             return;
@@ -686,10 +586,8 @@ impl Gui {
     }
 }
 
-/// How often the window looks for saved edits to the Lua sources.
 const CONFIG_POLL: std::time::Duration = std::time::Duration::from_millis(250);
 
-/// Asks the window for a frame, from any thread.
 pub(crate) type Waker = Box<dyn Fn() + Send + Sync>;
 
 fn wake(repaint: &OnceLock<Waker>) {
@@ -698,17 +596,13 @@ fn wake(repaint: &OnceLock<Waker>) {
     }
 }
 
-/// The system's part of a title bar the window draws itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Titlebar {
-    /// The traffic lights stay, at the bar's left; the rest is Lua's.
     Mac,
-    /// Nothing stays: Lua draws minimize, maximize and close too.
     Windows,
 }
 
 impl Titlebar {
-    /// The title bar this platform can have drawn by the window.
     pub fn native() -> Option<Titlebar> {
         if cfg!(target_os = "macos") {
             Some(Titlebar::Mac)
@@ -719,7 +613,6 @@ impl Titlebar {
         }
     }
 
-    /// Its name for Lua.
     pub fn name(self) -> &'static str {
         match self {
             Titlebar::Mac => "mac",

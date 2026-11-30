@@ -1,6 +1,3 @@
-//! OpenAI-compatible `/chat/completions` streaming provider. Covers OpenAI,
-//! DeepSeek, OpenRouter, MiniMax, tabbyAPI, vLLM, llama.cpp and friends.
-
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -15,11 +12,8 @@ use crate::config::ProviderConfig;
 
 const MAX_ATTEMPTS: u32 = 3;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
-/// A response that sends nothing for this long has stalled (a server can be
-/// quiet a while reading a big prompt or thinking unstreamed).
 const STREAM_IDLE: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 300 });
 
-/// One completion over `/chat/completions`.
 pub(super) async fn stream(
     http: &reqwest::Client,
     config: &ProviderConfig,
@@ -37,8 +31,6 @@ pub(super) async fn stream(
     Ok(acc.finish(&config.model))
 }
 
-/// POST `body` and hand each server-sent event's data to `apply` until it
-/// says the response is complete. False if the stream ended first.
 pub(super) async fn post_events(
     http: &reqwest::Client,
     url: &str,
@@ -50,8 +42,6 @@ pub(super) async fn post_events(
     let resp = send(http, url, headers, body, &mut capture).await?;
     let mut bytes = resp.bytes_stream();
     let mut parser = SseParser::default();
-    // The start of the body, until an event comes: a 200 that is no stream
-    // (a JSON error from a proxy, say) is shown rather than lost.
     let (mut head, mut seen) = (Vec::new(), false);
     loop {
         let Ok(next) = tokio::time::timeout(STREAM_IDLE, bytes.next()).await else {
@@ -75,14 +65,12 @@ pub(super) async fn post_events(
         return apply(&data);
     }
     let head = String::from_utf8_lossy(&head);
-    // Only blank lines and `:` comments (keepalives) is still just a stream that ended.
     if !seen && head.lines().any(|l| !l.trim().is_empty() && !l.starts_with(':')) {
         return Err(ProviderError(format!("unexpected response: {}", head.trim())));
     }
     Ok(false)
 }
 
-/// `Authorization: Bearer <key>`, when there is a key.
 pub(super) fn bearer(config: &ProviderConfig) -> Vec<(String, String)> {
     let key = config.api_key.as_deref().filter(|k| !k.is_empty());
     key.map(|k| ("authorization".into(), format!("Bearer {k}")))
@@ -90,8 +78,6 @@ pub(super) fn bearer(config: &ProviderConfig) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The request as the provider entry adjusts it: its `body` merged in
-/// (`null` removes a field), its `headers` replacing any of the same name.
 pub(super) fn configured(
     mut body: Value,
     mut headers: Vec<(String, String)>,
@@ -120,9 +106,6 @@ fn merge(into: &mut Value, from: &Value) {
     }
 }
 
-/// An HTTP client for providers; one serves every request a provider makes.
-/// One client for every provider, so a model call reuses its connection (a
-/// clone shares the pool).
 pub(crate) fn http_client() -> reqwest::Client {
     static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
     CLIENT
@@ -159,9 +142,6 @@ pub(super) fn check_images(
     Ok(())
 }
 
-/// With `BONE_DEBUG_HTTP=<dir>`, each request body and raw response is saved
-/// there (`<stem>.request.json`, `<stem>.response`) to replay or report.
-/// Keys are sent as headers, so they are not saved.
 pub(super) struct Capture(Option<std::fs::File>);
 
 impl Capture {
@@ -193,8 +173,6 @@ impl Capture {
     }
 }
 
-/// Send the request, retrying connection failures, 429 and 5xx. Nothing has
-/// streamed yet at this point, so retrying is invisible to the caller.
 pub(super) async fn send(
     http: &reqwest::Client,
     url: &str,
@@ -216,7 +194,6 @@ pub(super) async fn send(
             Ok(resp) if resp.status().is_success() => return Ok(resp),
             Ok(resp) => {
                 let status = resp.status();
-                // The server's Retry-After (seconds) when longer, up to 30 s.
                 let after = resp.headers().get(reqwest::header::RETRY_AFTER);
                 if let Some(secs) = after.and_then(|v| v.to_str().ok()?.trim().parse::<u64>().ok()) {
                     wait = wait.max(Duration::from_secs(secs.min(30)));
@@ -242,9 +219,6 @@ pub(super) async fn send(
     }
 }
 
-/// `body` as JSON, in a buffer allocated once at its final size. It holds
-/// the whole transcript; grown by doubling, it would leave a trail of freed
-/// blocks on every call.
 fn encode(body: &Value) -> Vec<u8> {
     struct Count(usize);
     impl std::io::Write for Count {
@@ -257,7 +231,6 @@ fn encode(body: &Value) -> Vec<u8> {
         }
     }
     let mut n = Count(0);
-    // A `Value` always serializes: its keys are strings.
     let _ = serde_json::to_writer(&mut n, body);
     let mut out = Vec::with_capacity(n.0);
     let _ = serde_json::to_writer(&mut out, body);
@@ -269,7 +242,6 @@ fn request_body(config: &ProviderConfig, req: &CompletionRequest<'_>) -> Value {
         "model": config.model,
         "stream": true,
     });
-    // Moved in, not through json! (which would deep-copy the transcript).
     let messages = wire_messages(req.messages, replay_field(req.messages, config), &config.model);
     body["messages"] = Value::Array(messages);
     if config.stream_usage {
@@ -297,9 +269,6 @@ fn request_body(config: &ProviderConfig, req: &CompletionRequest<'_>) -> Value {
     body
 }
 
-/// The field assistant messages carry their reasoning back in, if any: the
-/// one this model streamed reasoning in, unless `replay_reasoning` forces it
-/// off (or on, with `reasoning_content` before the model has streamed any).
 fn replay_field<'a>(messages: &'a [ChatMessage], config: &ProviderConfig) -> Option<&'a str> {
     let streamed = messages.iter().find_map(|m| match m {
         ChatMessage::Assistant {
@@ -319,8 +288,6 @@ fn wire_messages(messages: &[ChatMessage], replay: Option<&str>, model: &str) ->
     let mut out = Vec::new();
     let mut images = Vec::new();
     for (index, message) in messages.iter().enumerate() {
-        // Servers reject assistant turns with neither content nor tool calls
-        // (an empty or reasoning-only reply, or a cancelled turn).
         if let ChatMessage::Assistant {
             content,
             tool_calls,
@@ -331,7 +298,6 @@ fn wire_messages(messages: &[ChatMessage], replay: Option<&str>, model: &str) ->
         {
             continue;
         }
-        // Reasoning another model wrote is not this one's to read back.
         let other = matches!(message, ChatMessage::Assistant { reasoning_state: Some(s), .. } if s.model != model);
         out.push(wire_message(message, replay.filter(|_| !other)));
         if let ChatMessage::Tool {
@@ -346,7 +312,6 @@ fn wire_messages(messages: &[ChatMessage], replay: Option<&str>, model: &str) ->
                 attached,
             ));
         }
-        // Complete all tool replies before adding their multimodal content.
         if !matches!(messages.get(index + 1), Some(ChatMessage::Tool { .. })) {
             out.append(&mut images);
         }
@@ -410,9 +375,6 @@ fn wire_user(content: &str, images: &[bone_proto::types::ImageAttachment]) -> Va
     }
     json!({ "role": "user", "content": parts })
 }
-
-// ---- stream chunks -------------------------------------------------------
-// Every field is optional and nullable: compatible servers differ a lot.
 
 #[derive(Deserialize)]
 struct Chunk {
@@ -484,7 +446,6 @@ struct PromptTokensDetails {
 struct Accumulator {
     content: String,
     reasoning: String,
-    /// The field reasoning streamed in.
     reasoning_field: Option<&'static str>,
     calls: BTreeMap<usize, ToolCall>,
     usage: Option<Usage>,
@@ -492,7 +453,6 @@ struct Accumulator {
 }
 
 impl Accumulator {
-    /// Apply one SSE data payload. Returns true at `[DONE]`.
     fn apply(&mut self, data: &str, on_delta: DeltaSink<'_>) -> Result<bool, ProviderError> {
         if data.trim() == "[DONE]" {
             return Ok(true);
@@ -535,9 +495,6 @@ impl Accumulator {
                 on_delta(Delta::Text(text));
             }
             for tc in d.tool_calls.unwrap_or_default() {
-                // Without `index`, a new id starts the next call, as does a
-                // name once the last call is whole (a server may repeat the
-                // name on every delta); anything else continues the last one.
                 let index = tc.index.unwrap_or_else(|| {
                     let Some((&k, last)) = self.calls.last_key_value() else { return 0 };
                     let id = tc.id.as_deref().filter(|id| !id.is_empty());
@@ -572,8 +529,6 @@ impl Accumulator {
         Ok(false)
     }
 
-    /// Whether a stream that stopped (`done`: at `[DONE]`) gave a whole
-    /// answer. Some servers end without `[DONE]` but after a finish reason.
     fn check_end(&self, done: bool) -> Result<(), ProviderError> {
         let why = match self.finish_reason.as_deref() {
             Some("length") => "response incomplete: the output token limit was reached",
@@ -592,7 +547,6 @@ impl Accumulator {
                 if call.id.is_empty() {
                     call.id = super::fallback_call_id(index);
                 }
-                // A call with no arguments streamed means none, as JSON.
                 if call.arguments.trim().is_empty() {
                     call.arguments = "{}".into();
                 }
@@ -642,7 +596,7 @@ mod tests {
             let head = "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n";
             let body = format!("{head}{:x}\r\n{data}\r\n", data.len());
             sock.write_all(body.as_bytes()).await.unwrap();
-            std::future::pending::<()>().await; // then silence, connection open
+            std::future::pending::<()>().await;
         });
         let mut text = String::new();
         let r = post_events(&http_client(), &url, &[], &json!({}), |d| {
@@ -664,7 +618,7 @@ mod tests {
         let (first, _) = run(&reply);
         let (second, _) = run(&reply);
         assert_ne!(first.tool_calls[0].id, second.tool_calls[0].id);
-        assert!(super::super::fallback_call_id(999).len() <= 40); // OpenAI's limit
+        assert!(super::super::fallback_call_id(999).len() <= 40);
     }
 
     #[test]
@@ -683,7 +637,7 @@ mod tests {
         assert_eq!(c.content, "Hi");
         assert_eq!(c.reasoning, "think");
         let mut c = c;
-        c.tool_calls[1].id.truncate(6); // "call_1" and a unique suffix
+        c.tool_calls[1].id.truncate(6);
         assert_eq!(
             c.tool_calls,
             vec![

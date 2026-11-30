@@ -1,5 +1,3 @@
--- bone.ui.layout laid out by the shared solver, read back with
--- bone.ui.geometry() (character units, any screen size).
 bone.ui.regions.conf_top = {
   size = 2,
   render = function(ctx)

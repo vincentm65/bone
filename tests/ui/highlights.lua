@@ -1,4 +1,3 @@
--- bone.hl and bone.colorscheme (shared ops in bone-ui).
 bone.hl.set("ConfGroup", { fg = "#102030", bold = true, link = "ErrorMsg" })
 local g = bone.hl.get("ConfGroup")
 eq(g.fg, "#102030", "its own fg wins over the link's")

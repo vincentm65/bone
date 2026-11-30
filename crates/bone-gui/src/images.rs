@@ -1,10 +1,3 @@
-//! Images in the prompt: read from a file (`/attach`, the "+" dialog, or dropped on the
-//! window) or the clipboard (`paste_clipboard`, through the helper process
-//! of `bone_ui::clipboard`), uploaded to the core, and sent with the next
-//! message. The window pastes the clipboard's text itself on ctrl+v, so an image
-//! is pasted with another key bound to `paste_clipboard` (alt+v), or
-//! `/paste`.
-
 use std::path::PathBuf;
 
 use base64::Engine;
@@ -16,7 +9,6 @@ use mlua::{Lua, MultiValue};
 
 use crate::Gui;
 
-/// The image ops. `Err(a)` hands the arguments to the next dispatcher.
 pub(crate) fn dispatch(
     gui: &mut Gui,
     lua: &Lua,
@@ -45,7 +37,6 @@ pub(crate) fn dispatch(
 }
 
 impl Gui {
-    /// Attach image file `path` (relative to the chat's directory).
     pub fn attach_file(&mut self, path: PathBuf) {
         let path = if path.is_absolute() {
             path
@@ -57,14 +48,10 @@ impl Gui {
         self.read_image(Input::File(path));
     }
 
-    /// The clipboard's image, or its text into the prompt.
     pub fn paste_clipboard(&mut self) {
         self.read_image(Input::Clipboard);
     }
 
-    /// Files dropped on the window this frame: the `drop` event to Lua, or
-    /// (with no handler) images are attached and any other file's path goes
-    /// into the message for the agent to read.
     pub(crate) fn dropped_files(&mut self, input: &crate::backend::FrameInput) {
         let dropped: Vec<std::path::PathBuf> = (input.events.iter())
             .filter_map(|e| match e {
@@ -75,8 +62,6 @@ impl Gui {
         if dropped.is_empty() {
             return;
         }
-        // Lua decides what a drop means (`bone.on("drop", fn)`): the desktop
-        // library attaches the files. With no handler, this does.
         if bone_ui::lua::has_autocmd(self, "drop") {
             let paths: Vec<String> = dropped
                 .iter()
@@ -147,8 +132,6 @@ impl Gui {
         });
     }
 
-    /// An uploaded image joins the draft it was read for, if that is still
-    /// the draft.
     fn deliver_image(&mut self, epoch: u64, image: ImageAttachment) {
         if epoch != self.draft_epoch {
             return;

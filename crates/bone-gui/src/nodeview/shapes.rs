@@ -1,5 +1,3 @@
-//! Borders and cursor icons for the painter.
-
 use crate::backend::{Cursor, Rect, Shape, vec2};
 use crate::node::{BorderStyle, Corners, Edges, Rgba};
 
@@ -37,8 +35,6 @@ pub(in crate::nodeview) fn cursor_icon(name: &str) -> Option<Cursor> {
     })
 }
 
-/// The four borders: one stroke when they are alike and solid, else a
-/// strip or a dashed line for each side.
 pub(in crate::nodeview) fn draw_border(
     fx: &mut Fx,
     clip: Rect,

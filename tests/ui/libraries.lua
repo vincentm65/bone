@@ -1,6 +1,3 @@
--- Libraries, the same in every frontend: listing, making and deleting one
--- of yours. (Choosing one loads a new Lua state, so each frontend's own
--- tests check that.)
 local info = bone.library.info()
 eq(info.active, "standard", "the standard library to begin with")
 eq(info.drawn, "standard", "and drawn with")

@@ -1,16 +1,11 @@
-//! Newline-delimited JSON framing: one [`Message`] per line.
-
 use crate::Message;
 
-/// Encode a message as a single line, including the trailing `\n`.
 pub fn encode(msg: &Message) -> String {
-    // serde_json never emits raw newlines, so one message is always one line.
     let mut line = serde_json::to_string(msg).expect("Message serialization is infallible");
     line.push('\n');
     line
 }
 
-/// Decode one line (trailing `\r`/`\n` allowed).
 pub fn decode(line: &str) -> Result<Message, serde_json::Error> {
     serde_json::from_str(line.trim_end_matches(['\r', '\n']))
 }
@@ -21,8 +16,6 @@ mod tests {
     use crate::{RequestId, RpcError};
     use serde_json::json;
 
-    /// Golden cases: (wire line, decoded message). Each must decode to the
-    /// message and the message must encode back to exactly the line.
     fn golden() -> Vec<(&'static str, Message)> {
         vec![
             (

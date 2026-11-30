@@ -7,9 +7,6 @@ use std::ptr;
 
 use libc::{ssize_t, ERANGE};
 
-// Need to use this one as libc only defines this on supported platforms. Given
-// that we want to at least compile on unsupported platforms, we define this in
-// our platform-specific modules.
 use sys::ENOATTR;
 
 #[allow(dead_code)]

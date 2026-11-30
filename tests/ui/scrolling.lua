@@ -1,5 +1,3 @@
--- Scrolling the chat from Lua, the same in every frontend: by rows, to an
--- item, to the top and back to the end, and what the view reports.
 for i = 1, 80 do
   bone.chat.add("conf_line", { text = "line " .. i })
 end
