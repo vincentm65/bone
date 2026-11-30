@@ -5292,29 +5292,32 @@ async fn setup_adds_a_provider_its_key_and_packages() {
         screen.contains("http://localhost:8080/v1") && screen.contains("› Model"),
         "{screen}"
     );
-    // Continue without a model is refused.
-    h.input("{down}{down}{down}{enter}").await;
-    assert!(h.screen(100, 30).contains("the model is needed"));
+    // A URL where nothing answers: setup says so before anything else.
+    h.input("{up}{enter}{ctrl+u}http://127.0.0.1:1/v1{enter}{down}").await;
+    screen_until(&mut h, "not reachable").await;
+    h.input("{down}{down}{down}{enter}").await; // Continue, no model
+    screen_until(&mut h, "nothing answered at 127.0.0.1:1").await;
     h.input("{up}{up}{up}{enter}").await; // Model
     h.app.paste("qwen");
     h.input("{enter}").await;
     h.input("{down}{enter}sk-1{enter}").await; // API key
     let screen = h.screen(100, 30);
     assert!(
-        screen.contains("••••") && !screen.contains("sk-1"),
+        screen.contains("•••• (4 characters)") && !screen.contains("sk-1"),
         "{screen}"
     );
-    h.input("{down}{down}{enter}").await; // Continue
-    let screen = h.screen(100, 30);
-    assert!(
-        screen.contains("3 Packages") && screen.contains("demo"),
-        "{screen}"
-    );
-    h.input("{space}{down}{enter}").await; // pick demo, Continue
+    // Continue asks the server; nothing answers, so a second one saves anyway.
+    h.input("{down}{down}{enter}").await;
+    screen_until(&mut h, "Continue again to save it anyway").await;
+    h.input("{enter}").await;
+    let screen = screen_until(&mut h, "3 Packages").await;
+    assert!(screen.contains("demo"), "{screen}");
+    // Finish is the first row: pick demo below it, then back up to finish.
+    h.input("{down}{space}{up}{enter}").await;
 
     assert_eq!(
         h.requests("settings/set")[0],
-        json!({ "path": "providers.local", "value": { "base_url": "http://localhost:8080/v1", "model": "qwen" } })
+        json!({ "path": "providers.local", "value": { "base_url": "http://127.0.0.1:1/v1", "model": "qwen" } })
     );
     assert_eq!(
         h.requests("secrets/set")[0],
@@ -5324,16 +5327,51 @@ async fn setup_adds_a_provider_its_key_and_packages() {
         h.requests("settings/set")[1],
         json!({ "path": "provider", "value": "local" })
     );
-    assert!(dir.path().join("plugins/demo/tui.lua").is_file());
-    let screen = h.screen(100, 30);
+    // Saved, setup sends one tiny request through the provider; it answers.
+    for _ in 0..100 {
+        if !h.requests("model/complete").is_empty() {
+            break;
+        }
+        h.settle().await;
+    }
+    let check = h.requests("model/complete");
+    assert_eq!(check.len(), 1, "{check:?}");
+    assert_eq!(check[0]["provider"], "local");
+    h.emit::<ModelCompleted>(ModelCompletedParams {
+        request_id: 41,
+        message: Some(ChatMessage::Assistant {
+            content: "ok".into(),
+            reasoning: String::new(),
+            tool_calls: vec![],
+            reasoning_state: None,
+        }),
+        usage: None,
+        error: None,
+    })
+    .await;
+    let screen = screen_until(&mut h, "Bone is ready.").await;
     assert!(
-        screen.contains("installed demo") && screen.contains("Bone is ready."),
+        screen.contains("local answered") && screen.contains("installed demo"),
         "{screen}"
     );
+    assert!(dir.path().join("plugins/demo/tui.lua").is_file());
     // Enter hands the chosen first prompt to the prompt box and closes setup.
     h.input("{enter}").await;
     assert!(!h.screen(100, 30).contains("Bone is ready."));
-    assert_eq!(h.app.prompt_text(), "Find the main entry point");
+    assert_eq!(h.app.prompt_text(), "Explain this project");
+}
+
+/// Handle events until the 100x30 screen shows `text`; the screen then.
+async fn screen_until(h: &mut Harness, text: &str) -> String {
+    for _ in 0..200 {
+        h.settle().await;
+        let screen = h.screen(100, 30);
+        if screen.contains(text) {
+            return screen;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("timed out waiting for {text:?}:\n{}", h.screen(100, 30));
 }
 
 #[path = "reload_tests.rs"]

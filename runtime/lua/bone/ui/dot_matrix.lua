@@ -41,10 +41,17 @@ local FRAME_MS = 50
 
 -- The hint in the middle, as { text, highlight } lines.
 local function hint()
-  if bone.settings.get("setup.skipped") then
+  local setup = require("bone.setup")
+  if setup.failing then
     return {
-      { "No model provider configured.", "NewChatTitle" },
-      { "Run /setup to connect one · /health to diagnose setup", "NewChatHint" },
+      { setup.failing .. " did not answer: type /setup to fix it", "NewChatTitle" },
+      { "/health diagnoses it", "NewChatHint" },
+    }
+  end
+  if bone.settings.get("setup.skipped") or setup.none then
+    return {
+      { "Connect a model first: type /setup", "NewChatTitle" },
+      { "/health diagnoses a provider that does not answer", "NewChatHint" },
     }
   end
   return {

@@ -222,31 +222,8 @@ end
 
 -- ---- a failed turn -----------------------------------------------------------
 
--- What a failed turn's error means, in a line: the provider bone could not
--- reach, or the HTTP status it answered with; nil when the message says it
--- plainly enough itself.
-local function explain(message, provider)
-  local named = type(provider) == "string" and provider ~= ""
-  local url = message:match("error sending request for url %((.-)%)")
-  if url then
-    local host = url:match("^%a[%w+.-]*://([^/]+)") or url
-    return "Couldn't reach " .. (named and provider or "the provider") .. " at " .. host
-  end
-  local status = tonumber(message:match("HTTP (%d%d%d)"))
-  if status then
-    local why = (status == 401 or status == 403) and "refused the API key"
-      or status == 404 and "has no such model or address"
-      or status == 429 and "hit its rate limit"
-      or status == 400 and "rejected the request"
-      or status >= 500 and "had an error of its own"
-      or "answered with an error"
-    return (named and provider or "The provider") .. " " .. why .. " (HTTP " .. status .. ")"
-  end
-  if message:lower():find("timed out", 1, true) then
-    return (named and provider or "The provider") .. " took too long to answer"
-  end
-  return nil
-end
+-- What a failed turn's error means, in a line (shared with the TUI).
+local explain = require("bone.errors").explain
 
 -- The longest error shown in full; a copy takes all of it.
 local DETAIL_MAX = 400

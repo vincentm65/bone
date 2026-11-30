@@ -110,8 +110,13 @@ function M.check()
     end
     behind(function(n)
       if n and n > 0 then
-        bone.notify(("bone is %d commit%s behind origin/main: git pull && scripts/install.sh in %s")
-          :format(n, n == 1 and "" or "s", bone.build.source))
+        local home = os.getenv("HOME") or ""
+        local dir = bone.build.source
+        if home ~= "" and (dir == home or dir:sub(1, #home + 1) == home .. "/") then
+          dir = "~" .. dir:sub(#home + 1)
+        end
+        bone.notify(("bone: %d new commit%s; git pull && scripts/install.sh in %s")
+          :format(n, n == 1 and "" or "s", dir))
       end
       if #plugins > 0 then
         ask(nil, plugins)

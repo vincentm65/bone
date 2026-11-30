@@ -82,10 +82,10 @@ function M.view(page)
 
     if st.step == "welcome" then
       add(heading("Welcome to bone", "Connect a model and start talking.", nil, style.size.display))
-      add(paragraph("Bone needs a model provider: a server on this machine, or a hosted service. "
-        .. "This sets one up and can add plugins from the catalog. It is saved in ~/.bone/settings.json; "
-        .. "your core.lua is not touched."))
-      add({ text = "Make this window yours with ~/.bone/gui.lua, or /gui create personal for a full copy.",
+      add(paragraph("Bone needs a model to talk to. Any of these works: a server on this machine "
+        .. "(Ollama, llama.cpp, LM Studio; free), a hosted service with an API key (OpenAI, Anthropic, "
+        .. "OpenRouter, DeepSeek), or a Claude or ChatGPT plan you already pay for, through its CLI."))
+      add({ text = "It takes a minute, and /setup brings this back any time.",
         hl = "Dim", size = style.size.small, padding = { 2, style.inset } })
       for _, p in ipairs(st.broken or {}) do
         add({ text = "Plugin " .. p.name .. " was not loaded: " .. setup.plain_error(p.error), hl = "ErrorMsg",
@@ -95,7 +95,9 @@ function M.view(page)
         button(page.opts.first_run and "Not now" or "Close", press("esc"))))
     elseif st.step == "applying" or st.step == "done" then
       local done = st.step == "done"
-      if done then
+      if done and st.failed then
+        add(heading("Not working yet", nil, "ErrorMsg"))
+      elseif done then
         add(heading("You're all set", nil, "ToolDone"))
       else
         add({ direction = "row", align = "center", gap = 10, padding = { 2, style.inset }, margin = { 0, 0, 6, 0 },
@@ -110,7 +112,15 @@ function M.view(page)
           { text = e.text, hl = active and "Normal" or failed and "ErrorMsg" or "Dim", size = style.size.body,
             grow = 1, width = 0 } })
       end
-      if done then
+      if done and st.failed then
+        local errors = require("bone.errors")
+        local next_step = st.form and st.form.login
+          and ("Is the CLI installed and logged in? Run `" .. st.form.login .. "` in a terminal.")
+          or errors.next_step(st.failed)
+        add(paragraph(errors.detail(st.failed, 240)))
+        if next_step then add(paragraph(next_step)) end
+        add(buttons(button("Go back and fix it", press("enter"), true), button("Close anyway", press("esc"))))
+      elseif done then
         add(widgets.divider({ margin = { 10, 8, 4, 8 } }))
         add(section("Try asking"))
         for i, prompt in ipairs(st.first_prompts) do
@@ -128,7 +138,7 @@ function M.view(page)
         local r = list[i]
         if not r then return { grow = 1, width = 0 } end
         local on = i == st.sel
-        local name, aside = setup.preset_parts(presets[r.preset])
+        local name, aside = setup.row_parts(r)
         return widgets.press(style.finish({
           grow = 1, width = 0, direction = "column", gap = 2, padding = { 10, 12 }, radius = style.radius.md,
           border = 1, border_color = on and "Muted" or "PromptBorder", bg = on and "Selection" or nil,
@@ -147,7 +157,7 @@ function M.view(page)
         i = i + (pair and 2 or 1)
       end
       add({ direction = "row", align = "center", gap = 8, padding = { 0, style.inset }, margin = { 8, 0, 0, 0 },
-        { text = "Saved to ~/.bone/settings.json", hl = "Dim", size = style.size.small, grow = 1 },
+        { text = "Change it any time with /setup", hl = "Dim", size = style.size.small, grow = 1 },
         button("Continue", press("enter"), true) })
       if st.note then
         add({ text = st.note[1], hl = st.note[2] and "ErrorMsg" or "Dim", size = style.size.caption, padding = { 2, 10 } })

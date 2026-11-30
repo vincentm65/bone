@@ -13,7 +13,14 @@ function M.setup(opts)
       return { { "› ", bone.ui.panel.focused() and "Dim" or "UserPrompt" } }
     end,
     continuation = { { "  ", "InputText" } },
-    placeholder = { { "Message bone… (enter sends, alt+enter for a new line, / for commands)", "Placeholder" } },
+    -- Shorter in a narrow window, so it is never cut to "…".
+    placeholder = function(ctx)
+      local w = ctx and ctx.width or 200
+      local text = w >= 80 and "Message bone… (enter sends, alt+enter for a new line, / for commands)"
+        or w >= 40 and "Message bone… (/ for commands)"
+        or "Message bone…"
+      return { { text, "Placeholder" } }
+    end,
     -- Three-row composer: the Git change count above, the text row, and a
     -- blank row below. The edge rows stand in for vertical padding, so the
     -- cursor stays put. Rust fills all three with this highlight group.
