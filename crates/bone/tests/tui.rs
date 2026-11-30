@@ -332,9 +332,11 @@ async fn settings_survive_a_restart() {
 /// secrets.json), and the next message goes to it.
 #[tokio::test(flavor = "multi_thread")]
 async fn first_run_setup_adds_a_provider() {
-    let url = fake_model(vec![sse(&[
-        json!({"choices":[{"delta":{"content":"hello from fake"}}]}),
-    ])])
+    // Setup's test request after saving, then the first message.
+    let url = fake_model(vec![
+        sse(&[json!({"choices":[{"delta":{"content":"ok"}}]})]),
+        sse(&[json!({"choices":[{"delta":{"content":"hello from fake"}}]})]),
+    ])
     .await;
     let config = tempfile::tempdir().unwrap();
     std::fs::write(config.path().join("core.lua"), "-- nothing yet\n").unwrap();
@@ -379,8 +381,8 @@ async fn first_run_setup_adds_a_provider() {
     tui.wait_for(WAIT, |s| s.contains("not reachable"))
         .await
         .unwrap();
-    tui.press("enter").unwrap(); // Continue (no packages)
-    tui.wait_for(WAIT, |s| s.contains("Bone is ready."))
+    tui.press("enter").unwrap(); // Finish (no packages)
+    tui.wait_for(WAIT, |s| s.contains("Bone is ready.") && s.contains("local answered"))
         .await
         .unwrap();
     tui.press("enter").unwrap(); // choose the first suggested prompt

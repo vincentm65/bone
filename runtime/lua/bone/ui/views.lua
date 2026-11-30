@@ -171,8 +171,40 @@ function views.assistant(item, ctx)
   return append(out, md)
 end
 
+-- A failed turn, when bone can say what it means: { head, detail, next } in
+-- plain words (couldn't reach X, the key was refused), else nil.
+local function failed_turn(item)
+  local errors = require("bone.errors")
+  local message = (item.text or ""):gsub("^error:%s*", "")
+  local ok, provider = pcall(function()
+    local s = bone.chat.session()
+    return s and require("bone.usage").of(s.session_id).provider
+  end)
+  local head = errors.explain(message, ok and provider or nil)
+  if not head then
+    return nil
+  end
+  return head, errors.detail(message), errors.next_step(message)
+end
+
 function views.notice(item, ctx)
+  -- A turn you stopped: its footer ("Stopped after 4s · 2:52 PM") says so.
+  if not item.error and item.text == "cancelled" and require("bone.timing").footer(item, ctx) then
+    return nil
+  end
   local hl = item.error and "ErrorMsg" or "Notice"
+  local head, detail, next_step
+  if item.error then
+    head, detail, next_step = failed_turn(item)
+  end
+  if head then
+    local out = append(starts("notice", ctx), wrap({ { head, hl } }, ctx.width, { first = { { "  ! ", hl } } }))
+    local pad = { first = { { "    " } }, rest = { { "    " } } }
+    append(out, wrap({ { detail, "Dim" } }, ctx.width, pad))
+    append(out, wrap({ { (next_step and (next_step .. " ") or "") .. "/setup changes the provider.", "Dim" } },
+      ctx.width, pad))
+    return out
+  end
   return append(starts("notice", ctx), wrap({ { item.text, hl } }, ctx.width, { first = { { "  ! ", hl } } }))
 end
 

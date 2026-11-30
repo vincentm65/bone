@@ -28,9 +28,21 @@ function M.finished(item, ctx)
 end
 
 --- The footer under `item` when it is the last of a finished turn, else nil.
+--- A turn that ended on an error or that you stopped says so, as the
+--- desktop app does ("Failed after 2s · 1:46 PM", "Stopped after 4s · …").
 function M.footer(item, ctx)
   local t = M.finished(item, ctx)
-  return t and ("Worked for " .. bone.util.duration(t.secs) .. " · Finished at " .. t.at)
+  if not t then return end
+  local took = bone.util.duration(t.secs)
+  local data = bone.chat.item(item.index) or {}
+  local err = item.error or data.error
+  if err then
+    return "Failed after " .. took .. " · " .. t.at
+  end
+  if (item.kind or data.kind) == "notice" and (item.text or data.text) == "cancelled" then
+    return "Stopped after " .. took .. " · " .. t.at
+  end
+  return "Worked for " .. took .. " · Finished at " .. t.at
 end
 
 return M
