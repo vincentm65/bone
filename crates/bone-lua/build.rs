@@ -64,7 +64,11 @@ fn embed_runtime() {
             }
         }
     }
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime");
+    // Read when the script runs, not baked in when it is compiled: worktrees
+    // share the target directory, and a script compiled in one (since
+    // deleted) would otherwise read that checkout's runtime.
+    let manifest = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
+    let root = Path::new(&manifest).join("../../runtime");
     let root = root.canonicalize().expect("runtime/");
     println!("cargo:rerun-if-changed={}", root.display());
     let mut files = Vec::new();
