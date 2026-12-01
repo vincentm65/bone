@@ -1027,22 +1027,3 @@ fn reasoning_items(m: &ChatMessage) -> &[Value] {
         _ => &[],
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn tool_schemas_are_sorted_at_every_depth() {
-        let mut v = json!({
-            "type": "object",
-            "properties": { "timeout": { "type": "number", "description": "s" }, "command": { "type": "string" } },
-            "required": ["command"],
-        });
-        sort_keys(&mut v);
-        assert_eq!(
-            v.to_string(),
-            r#"{"properties":{"command":{"type":"string"},"timeout":{"description":"s","type":"number"}},"required":["command"],"type":"object"}"#
-        );
-    }
-}

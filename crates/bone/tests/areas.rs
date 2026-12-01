@@ -27,4 +27,7 @@ async fn the_standard_ui_names_its_areas() {
     tui.click("prompt");
     tui.wait_lua("bone.ui.panel.focused() == nil").await;
     assert_eq!(tui.context(), "main");
+
+    tui.click("panel:sessions");
+    tui.wait_lua("bone.ui.panel.focused() == 'sessions'").await;
 }
