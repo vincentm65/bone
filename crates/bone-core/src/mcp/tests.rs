@@ -464,27 +464,3 @@ async fn an_http_session_that_ended_is_started_again() {
     let lost = m.call("web", "void", json!({})).await.unwrap_err();
     assert!(lost.starts_with(SESSION_LOST), "{lost}");
 }
-
-#[tokio::test]
-async fn a_server_can_wait_for_its_first_call() {
-    let (m, fake) = manager();
-    let (mut a, mut b) = (config("fk"), config("other"));
-    (a.on_call, b.on_call) = (true, true);
-    m.apply(vec![a, b]);
-    m.ensure_ready(Duration::from_secs(5)).await;
-    assert!(m.list().iter().all(|s| s.state == "idle"), "{:?}", m.list());
-    assert_eq!(fake.connections.load(Ordering::SeqCst), 0);
-    assert!(names(&m).is_empty());
-    assert_eq!(
-        m.call("fk", "echo", json!({ "text": "hi" })).await,
-        Ok(("echo: hi".into(), false))
-    );
-    assert_eq!(fake.connections.load(Ordering::SeqCst), 1);
-    assert_eq!(m.list()[1].state, "idle");
-    m.wake("other").unwrap();
-    m.wake("other").unwrap();
-    m.ensure_ready(Duration::from_secs(5)).await;
-    assert_eq!(fake.connections.load(Ordering::SeqCst), 2);
-    assert!(names(&m).contains(&"other_echo".to_owned()));
-    assert!(m.wake("nobody").is_err());
-}

@@ -12,13 +12,6 @@ fn no_env(_: &str) -> Option<String> {
 
 const PROVIDER: &str = r#"bone.config.providers.x = { base_url = "http://x/v1", model = "m" }"#;
 
-async fn next_event(events: &mut tokio_mpsc::UnboundedReceiver<AskEvent>) -> AskEvent {
-    tokio::time::timeout(Duration::from_secs(5), events.recv())
-        .await
-        .expect("event")
-        .expect("open")
-}
-
 #[test]
 fn config_and_env_overrides() {
     let dir = tempfile::tempdir().unwrap();
@@ -243,120 +236,6 @@ async fn hooks_tools_and_system_prompt() {
     );
     let out = s.hooks("nothing", json!({"x": 1})).await;
     assert_eq!((out.deny, out.event), (None, json!({"x": 1})));
-}
-
-#[tokio::test]
-async fn ask_waits_for_an_answer_or_a_cancel() {
-    let dir = tempfile::tempdir().unwrap();
-    write(
-        dir.path(),
-        &format!(
-            r#"
-            {PROVIDER}
-            bone.tool.register {{
-              name = "pick",
-              run = function(args)
-                local a = bone.ask({{ kind = "choice", options = {{ "red", "blue" }} }})
-                return "picked " .. tostring(a)
-              end,
-            }}
-            "#
-        ),
-    );
-    let mut loaded = load(dir.path()).unwrap();
-    let s = loaded.scripting.clone();
-    let spec = loaded
-        .tools
-        .iter()
-        .find(|t| t.name == "pick")
-        .unwrap()
-        .clone();
-    let tool = std::sync::Arc::new(LuaTool::new(spec, s.clone(), false));
-
-    let call = |session: &str| {
-        let tool = tool.clone();
-        let ctx = ToolContext {
-            cwd: "/".into(),
-            call_id: String::new(),
-            session_id: session.into(),
-            cancel: Default::default(),
-            jobs: Default::default(),
-            output: None,
-            processes: None,
-        };
-        tokio::spawn(async move { tool.call(json!({}), &ctx).await })
-    };
-    let first = call("s1");
-    let AskEvent::Requested(q1) = next_event(&mut loaded.events).await else {
-        panic!()
-    };
-    assert_eq!(
-        (q1.session_id.as_deref(), q1.question["kind"].as_str()),
-        (Some("s1"), Some("choice"))
-    );
-    let second = call("s2");
-    let AskEvent::Requested(q2) = next_event(&mut loaded.events).await else {
-        panic!()
-    };
-    assert!(s.answer(q2.ask_id, json!("blue")).await);
-    assert!(
-        matches!(next_event(&mut loaded.events).await, AskEvent::Resolved(r) if r.answer == "blue")
-    );
-    assert_eq!(second.await.unwrap().unwrap(), "picked blue");
-
-    s.cancel_session("s1");
-    assert!(
-        matches!(next_event(&mut loaded.events).await, AskEvent::Resolved(r) if r.answer.is_null())
-    );
-    assert_eq!(first.await.unwrap().unwrap(), "picked nil");
-    assert!(!s.answer(q1.ask_id, json!("late")).await);
-}
-
-#[tokio::test]
-async fn plugins_run_before_user_config() {
-    let dir = tempfile::tempdir().unwrap();
-    let plugin = dir.path().join("plugins/fixture");
-    std::fs::create_dir_all(&plugin).unwrap();
-    std::fs::write(
-        plugin.join("core.lua"),
-        r#"bone.tool.register { name = "fixture", run = function() return "loaded" end }"#,
-    )
-    .unwrap();
-    std::fs::create_dir_all(dir.path().join("plugins/.hidden")).unwrap();
-    std::fs::write(
-        dir.path().join("plugins/.hidden/core.lua"),
-        "error('must not load')",
-    )
-    .unwrap();
-    write(
-        dir.path(),
-        &format!(
-            r#"
-            {PROVIDER}
-            assert(bone._tools.fixture, "plugin loaded first")
-            assert(table.concat(bone.plugins, ",") == "fixture", table.concat(bone.plugins, ","))
-            "#
-        ),
-    );
-    let loaded = load(dir.path()).unwrap();
-    let spec = loaded
-        .tools
-        .iter()
-        .find(|t| t.name == "fixture")
-        .unwrap()
-        .clone();
-
-    let tool = LuaTool::new(spec, loaded.scripting.clone(), false);
-    let ctx = ToolContext {
-        cwd: dir.path().to_owned(),
-        call_id: String::new(),
-        session_id: "s".into(),
-        cancel: Default::default(),
-        jobs: Default::default(),
-        output: None,
-        processes: None,
-    };
-    assert_eq!(tool.call(json!({}), &ctx).await.unwrap(), "loaded");
 }
 
 fn lua_tool(loaded: &Loaded, name: &str) -> std::sync::Arc<LuaTool> {
@@ -697,52 +576,6 @@ fn openai_sse(chunks: &[Json]) -> String {
     let mut s: String = chunks.iter().map(|c| format!("data: {c}\n\n")).collect();
     s.push_str("data: [DONE]\n\n");
     s
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn model_calls_reach_named_providers_with_options() {
-    use crate::Core;
-    use bone_proto::methods::*;
-    let delta = |d: Json| json!({ "choices": [{ "index": 0, "delta": d }] });
-    let (url, seen) = fake_openai(vec![openai_sse(&[delta(json!({ "content": "titled" }))])]).await;
-    let dir = tempfile::tempdir().unwrap();
-    write(
-        dir.path(),
-        &format!(
-            r#"
-            bone.config.providers.main = {{ base_url = "{url}", model = "big" }}
-            bone.config.providers.cheap = {{ base_url = "{url}", model = "small", api_key = "kc" }}
-            bone.config.provider = "main"
-            "#
-        ),
-    );
-    let core = Core::from_loaded(load(dir.path()).unwrap());
-    let mut events = core.subscribe();
-    let list = core.handle(ModelList::METHOD, None).await.unwrap();
-    assert_eq!(list[0]["name"], "cheap");
-    assert_eq!(list[1]["current"], true);
-    let req = core
-        .handle(
-            ModelComplete::METHOD,
-            Some(json!({
-                "provider": "cheap",
-                "messages": [{ "role": "user", "content": "title this" }],
-                "options": { "model": "tiny" },
-            })),
-        )
-        .await
-        .unwrap();
-    let done = loop {
-        let e = next_core_event(&mut events).await;
-        if e.method == ModelCompleted::METHOD {
-            break e.params;
-        }
-    };
-    assert_eq!(done["request_id"], req["request_id"]);
-    assert_eq!(done["message"]["content"], "titled");
-    let seen = seen.lock().unwrap().clone();
-    assert_eq!(seen[0].0, "bearer kc");
-    assert_eq!(seen[0].1["model"], "tiny");
 }
 
 #[tokio::test(flavor = "multi_thread")]

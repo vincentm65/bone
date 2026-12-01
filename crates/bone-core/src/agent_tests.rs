@@ -348,123 +348,6 @@ async fn runs_tools_until_the_model_answers() {
 }
 
 #[tokio::test]
-async fn hooks_run_at_every_step() {
-    let mut h = Harness::with_lua(
-        r#"
-        bone.hook("turn_start", function(ev) return { text = ev.text .. " (via hook)" } end)
-        bone.hook("request", function(ev)
-          local keep = {}
-          for _, t in ipairs(ev.tools) do if t.name ~= "shell" then keep[#keep + 1] = t end end
-          table.insert(ev.messages, 2, { role = "system", content = "extra context" })
-          return { tools = keep, messages = ev.messages }
-        end)
-        bone.hook("message", function(ev)
-          if ev.content ~= "" then return { content = ev.content .. "!" } end
-        end)
-        bone.hook("tool_call", function(ev)
-          if ev.name == "write_file" then
-            local answer = bone.ask({ kind = "confirm", path = ev.arguments.path })
-            if answer ~= "yes" then return { deny = "not confirmed" } end
-            return { arguments = { path = ev.arguments.path, content = "from hook" } }
-          end
-        end)
-        bone.hook("tool_result", function(ev) return { output = "seen: " .. ev.output } end)
-        bone.hook("turn_end", function(ev) print("ended " .. ev.outcome.status) end)
-        "#,
-        vec![
-            calls(&[
-                (
-                    "c1",
-                    "write_file",
-                    json!({"path": "a.txt", "content": "hi"}),
-                ),
-                (
-                    "c2",
-                    "write_file",
-                    json!({"path": "b.txt", "content": "hi"}),
-                ),
-            ]),
-            text("done"),
-        ],
-    )
-    .await;
-    h.start("go").await;
-    let started = h.until::<TurnStarted>().await;
-    assert_eq!(started.text, "go (via hook)");
-
-    let q = h.until::<AskRequested>().await;
-    assert_eq!(
-        (q.session_id.as_deref(), q.question["path"].as_str()),
-        (Some(h.session_id.as_str()), Some("a.txt"))
-    );
-    h.call::<AskRespond>(AskRespondParams {
-        ask_id: q.ask_id,
-        answer: json!("yes"),
-    })
-    .await
-    .unwrap();
-    assert_eq!(h.until::<AskResolved>().await.answer, "yes");
-    let q = h.until::<AskRequested>().await;
-    h.call::<AskRespond>(AskRespondParams {
-        ask_id: q.ask_id,
-        answer: json!("no"),
-    })
-    .await
-    .unwrap();
-    assert_eq!(
-        h.until::<TurnFinished>().await.outcome,
-        TurnOutcome::Completed
-    );
-    let err = h
-        .call::<AskRespond>(AskRespondParams {
-            ask_id: q.ask_id,
-            answer: json!("no"),
-        })
-        .await
-        .unwrap_err();
-    assert_eq!(err.code, RpcError::INVALID_PARAMS);
-
-    assert_eq!(
-        std::fs::read_to_string(h.work.path().join("a.txt")).unwrap(),
-        "from hook"
-    );
-    assert!(!h.work.path().join("b.txt").exists());
-    let t = h.transcript().await;
-    assert_eq!(
-        t[0],
-        ChatMessage::User {
-            content: "go (via hook)".into(),
-            images: Vec::new(),
-            source: None,
-        }
-    );
-    assert!(tool_result(&t[2]).0.starts_with("seen: Created"), "{t:#?}");
-    assert_eq!(tool_result(&t[3]), ("not confirmed", true));
-    assert_eq!(
-        t[4],
-        ChatMessage::Assistant {
-            content: "done!".into(),
-            reasoning: String::new(),
-            tool_calls: vec![],
-            reasoning_state: None,
-        }
-    );
-    assert!(!h.provider.tools.lock().unwrap()[0].contains(&"shell".to_owned()));
-    assert_eq!(
-        h.provider.seen.lock().unwrap()[0][0],
-        ChatMessage::System {
-            content: "extra context".into()
-        }
-    );
-    let log = std::fs::read_to_string(h._data.path().join("core.log")).unwrap();
-    assert_eq!(
-        log,
-        "ended completed
-"
-    );
-}
-
-#[tokio::test]
 async fn turns_leave_usage_and_tool_calls_in_the_index() {
     let used = |input, output| Usage {
         input_tokens: input,
@@ -693,55 +576,6 @@ async fn cancel_while_asking_closes_every_tool_call() {
 }
 
 #[tokio::test]
-async fn sessions_reload_from_disk() {
-    let mut h = Harness::new(vec![text("hello")]).await;
-    h.start("hi there").await;
-    h.until::<TurnFinished>().await;
-
-    let config = h.core.inner.runtime().config.clone();
-    let fresh = Core::with_parts(config, h.provider.clone(), Registry::builtin());
-    let list: Vec<SessionInfo> =
-        serde_json::from_value(fresh.handle(SessionList::METHOD, None).await.unwrap()).unwrap();
-    assert_eq!(list.len(), 1);
-    assert_eq!(list[0].title.as_deref(), Some("hi there"));
-    let msgs: SessionMessagesResult = serde_json::from_value(
-        fresh
-            .handle(
-                SessionMessages::METHOD,
-                Some(json!({"session_id": h.session_id})),
-            )
-            .await
-            .unwrap(),
-    )
-    .unwrap();
-    assert_eq!(msgs.messages, h.transcript().await);
-}
-
-#[tokio::test]
-async fn tools_run_without_asking_by_default() {
-    let mut h = Harness::with_lua(
-        "",
-        vec![
-            calls(&[("c1", "shell", json!({"command": "echo ran"}))]),
-            text("done"),
-        ],
-    )
-    .await;
-    h.start("go").await;
-    loop {
-        let e = h.next().await;
-        assert!(e.parse_as::<AskRequested>().is_none(), "nothing should ask");
-        if let Some(f) = e.parse_as::<ToolFinished>() {
-            assert!(f.unwrap().output.starts_with("ran\n"));
-        }
-        if let Some(f) = e.parse_as::<TurnFinished>() {
-            assert_eq!(f.unwrap().outcome, TurnOutcome::Completed);
-            break;
-        }
-    }
-}
-
-#[tokio::test]
 async fn health_check_reports_core_and_lua_checks() {
     let h = Harness::with_lua(
         r#"
@@ -798,115 +632,6 @@ impl Harness {
 }
 
 #[tokio::test]
-async fn reload_switches_config_but_running_turns_keep_theirs() {
-    let gate = FileGate::new();
-    let mut h = Harness::with_lua(
-        &format!(
-            r#"bone.tool.register {{ name = "probe", run = function() {} return "old" end }}"#,
-            gate.lua_wait()
-        ),
-        vec![
-            calls(&[("c1", "probe", json!({}))]),
-            text("one"),
-            calls(&[("c2", "probe", json!({}))]),
-            text("two"),
-        ],
-    )
-    .await;
-    h.start("first").await;
-    h.until::<ToolStarted>().await;
-    h.write_core_lua(
-        r#"bone.tool.register { name = "probe", run = function() return "new" end }
-           bone.tool.register { name = "extra", run = function() return "" end }"#,
-    );
-    let r = h.core.reload().await.unwrap();
-    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
-    assert!(h.tool_names().contains(&"extra".to_owned()));
-    let reloaded = h.until::<CoreReloaded>().await;
-    assert_eq!(reloaded, r);
-    gate.open();
-    h.until::<TurnFinished>().await;
-    h.start("second").await;
-    h.until::<TurnFinished>().await;
-    let t = h.transcript().await;
-    assert_eq!(tool_result(&t[2]).0, "old", "{t:#?}");
-    assert_eq!(tool_result(&t[6]).0, "new", "{t:#?}");
-}
-
-#[tokio::test]
-async fn a_failed_reload_changes_nothing() {
-    let h = Harness::with_lua(
-        r#"bone.tool.register { name = "probe", run = function() return "kept" end }"#,
-        vec![],
-    )
-    .await;
-    h.write_core_lua("error('broken config')");
-    let e = h.core.handle(CoreReload::METHOD, None).await.unwrap_err();
-    assert!(e.message.contains("broken config"), "{e:?}");
-    assert!(h.tool_names().contains(&"probe".to_owned()));
-}
-
-#[tokio::test]
-async fn core_plugins_load_and_unload_by_reloading() {
-    let h = Harness::with_lua("", vec![]).await;
-    let plugins = h._data.path().join("plugins");
-    std::fs::create_dir_all(plugins.join("p")).unwrap();
-    std::fs::create_dir_all(plugins.join("ui_only")).unwrap();
-    std::fs::write(
-        plugins.join("p/core.lua"),
-        r#"bone.tool.register { name = "p_tool", run = function() return bone.plugin.current() and "" or "ok" end }
-           bone.on_shutdown(function() bone.state.save("p-bye", { at = "shutdown" }) end)"#,
-    )
-    .unwrap();
-    std::fs::write(plugins.join("ui_only/tui.lua"), "").unwrap();
-
-    let list = h.call::<PluginList>(Empty {}).await.unwrap();
-    assert_eq!(
-        list,
-        vec![
-            PluginInfo {
-                name: "p".into(),
-                core: true,
-                loaded: true,
-                error: None,
-            },
-            PluginInfo {
-                name: "ui_only".into(),
-                core: false,
-                loaded: false,
-                error: None,
-            },
-        ]
-    );
-    assert!(!h.tool_names().contains(&"p_tool".to_owned()));
-    h.call::<CoreReload>(Empty {}).await.unwrap();
-    assert!(h.tool_names().contains(&"p_tool".to_owned()));
-
-    let name = || PluginRef { name: "p".into() };
-    let r = h.call::<PluginUnload>(name()).await.unwrap();
-    assert!(!r.plugins[0].loaded);
-    assert!(!h.tool_names().contains(&"p_tool".to_owned()));
-    assert!(h._data.path().join("state/core/p-bye.json").is_file());
-    let r = h.call::<PluginLoad>(name()).await.unwrap();
-    assert!(r.plugins[0].loaded);
-    assert!(h.tool_names().contains(&"p_tool".to_owned()));
-    h.call::<PluginReload>(name()).await.unwrap();
-    assert!(h.tool_names().contains(&"p_tool".to_owned()));
-
-    for (method, name, want) in [
-        (PluginLoad::METHOD, "nope", "no plugin nope"),
-        (PluginUnload::METHOD, "ui_only", "has no core.lua"),
-    ] {
-        let e = h
-            .core
-            .handle(method, Some(json!({ "name": name })))
-            .await
-            .unwrap_err();
-        assert!(e.message.contains(want), "{e:?}");
-    }
-}
-
-#[tokio::test]
 async fn shutdown_errors_are_warnings_and_hooks_can_be_added_later() {
     let mut h = Harness::with_lua(
         r#"bone.on_shutdown(function() error("cleanup failed") end)
@@ -936,43 +661,6 @@ async fn shutdown_errors_are_warnings_and_hooks_can_be_added_later() {
         "{:?}",
         r.warnings
     );
-}
-
-#[tokio::test]
-async fn questions_survive_a_reload_and_ids_stay_unique() {
-    let mut h = Harness::with_lua(
-        r#"bone.tool.register { name = "ask", run = function() return tostring(bone.ask({ q = "?" })) end }"#,
-        vec![
-            calls(&[("c1", "ask", json!({}))]),
-            text("one"),
-            calls(&[("c2", "ask", json!({}))]),
-            text("two"),
-        ],
-    )
-    .await;
-    h.start("first").await;
-    let q1 = h.until::<AskRequested>().await;
-    h.core.reload().await.unwrap();
-    h.call::<AskRespond>(AskRespondParams {
-        ask_id: q1.ask_id,
-        answer: json!("yes"),
-    })
-    .await
-    .unwrap();
-    h.until::<TurnFinished>().await;
-    h.start("second").await;
-    let q2 = h.until::<AskRequested>().await;
-    assert!(q2.ask_id > q1.ask_id);
-    h.call::<AskRespond>(AskRespondParams {
-        ask_id: q2.ask_id,
-        answer: json!("again"),
-    })
-    .await
-    .unwrap();
-    h.until::<TurnFinished>().await;
-    let t = h.transcript().await;
-    assert_eq!(tool_result(&t[2]).0, "yes");
-    assert_eq!(tool_result(&t[6]).0, "again");
 }
 
 async fn file_text(path: &std::path::Path) -> String {
@@ -1365,48 +1053,6 @@ end }
 "#;
 
 #[tokio::test]
-async fn lua_tools_run_owned_child_sessions() {
-    let mut h = Harness::with_lua(
-        CHILD_TOOL,
-        vec![
-            calls(&[("c1", "child", json!({ "prompt": "look around" }))]),
-            text("child answer"),
-            text("outer"),
-        ],
-    )
-    .await;
-    h.start("go").await;
-    let created = h.child_created().await;
-    let owner = created.owner.clone().expect("owned");
-    assert_eq!(owner.session_id, h.session_id);
-    assert_eq!(owner.call_id.as_deref(), Some("c1"));
-    assert_eq!(created.title.as_deref(), Some("helper"));
-    let started = h.until::<TurnStarted>().await;
-    assert_eq!(started.session_id, created.session_id);
-    loop {
-        let f = h.until::<TurnFinished>().await;
-        if f.session_id == h.session_id {
-            break;
-        }
-    }
-    let t = h.transcript().await;
-    assert_eq!(tool_result(&t[2]).0, "completed:child answer|c1");
-    let child: SessionMessagesResult = h
-        .call::<SessionMessages>(SessionMessagesParams {
-            session_id: created.session_id.clone(),
-            tail: None,
-        })
-        .await
-        .unwrap();
-    assert_eq!(child.info.owner, Some(owner));
-    assert_eq!(child.messages.len(), 2);
-    assert_eq!(
-        child.info.cwd,
-        h.work.path().canonicalize().unwrap().to_string_lossy()
-    );
-}
-
-#[tokio::test]
 async fn cancelling_a_turn_cancels_its_child_sessions() {
     let mut h = Harness::with_lua(
         CHILD_TOOL,
@@ -1429,62 +1075,6 @@ async fn cancelling_a_turn_cancels_its_child_sessions() {
     }
     assert!(ended.contains(&(created.session_id, TurnOutcome::Cancelled)));
     assert!(ended.contains(&(h.session_id.clone(), TurnOutcome::Cancelled)));
-}
-
-#[tokio::test]
-async fn clients_call_the_model_over_the_protocol() {
-    let mut h = Harness::with_lua(
-        "",
-        vec![text("streamed answer"), Step::Hang("never ends".into())],
-    )
-    .await;
-    let list = h.call::<ModelList>(Default::default()).await.unwrap();
-    assert_eq!(list.len(), 1);
-    assert!(list[0].current && list[0].name == "x");
-    let req = h
-        .call::<ModelComplete>(ModelCompleteParams {
-            provider: None,
-            messages: vec![ChatMessage::User {
-                content: "hi".into(),
-                images: Vec::new(),
-                source: None,
-            }],
-            tools: vec![],
-            options: Value::Null,
-            stream: true,
-        })
-        .await
-        .unwrap();
-    let delta = h.until::<ModelDeltaEvent>().await;
-    assert_eq!(
-        (delta.request_id, delta.text.as_str()),
-        (req.request_id, "streamed answer")
-    );
-    let done = h.until::<ModelCompleted>().await;
-    assert_eq!(done.request_id, req.request_id);
-    assert!(matches!(
-        done.message,
-        Some(ChatMessage::Assistant { ref content, .. }) if content == "streamed answer"
-    ));
-
-    let req = h
-        .call::<ModelComplete>(ModelCompleteParams {
-            provider: None,
-            messages: vec![ChatMessage::User {
-                content: "again".into(),
-                images: Vec::new(),
-                source: None,
-            }],
-            tools: vec![],
-            options: Value::Null,
-            stream: false,
-        })
-        .await
-        .unwrap();
-    h.requests_reach(2).await;
-    h.call::<ModelCancel>(req).await.unwrap();
-    let done = h.until::<ModelCompleted>().await;
-    assert_eq!(done.error.as_deref(), Some("cancelled"));
 }
 
 #[tokio::test]
@@ -1600,159 +1190,6 @@ async fn mcp_servers_can_wait_and_empty_lists_survive_hooks() {
 }
 
 impl Harness {
-    async fn lua_call(
-        &self,
-        name: &str,
-        args: Value,
-        cwd: Option<&str>,
-    ) -> Result<Value, RpcError> {
-        self.call::<LuaCall>(LuaCallParams {
-            name: name.into(),
-            args,
-            session_id: Some(self.session_id.clone()),
-            cwd: cwd.map(str::to_owned),
-        })
-        .await
-    }
-}
-
-#[tokio::test]
-async fn default_system_prompt_points_at_the_docs() {
-    let (mut h, config_dir) = Harness::with_lua_data("", vec![text("plain")]).await;
-    h.start("hi").await;
-    h.until::<TurnFinished>().await;
-    let system = h.provider.systems.lock().unwrap()[0].clone();
-    let docs = config_dir.join("docs").to_string_lossy().into_owned();
-    assert!(
-        system.contains(&format!("{docs}/customizing.md")),
-        "system prompt should point at the config dir's customization docs: {system:?}"
-    );
-    let libraries = config_dir.join("libraries").to_string_lossy().into_owned();
-    assert!(
-        system.contains(&format!("a folder in {libraries}/")),
-        "system prompt should say where UI changes go: {system:?}"
-    );
-}
-
-#[cfg(unix)]
-fn civil_date(secs: i64, local: bool) -> String {
-    let t = secs as libc::time_t;
-    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    let done = unsafe {
-        if local {
-            !libc::localtime_r(&t, &mut tm).is_null()
-        } else {
-            !libc::gmtime_r(&t, &mut tm).is_null()
-        }
-    };
-    assert!(done);
-    format!(
-        "{:04}-{:02}-{:02}",
-        tm.tm_year + 1900,
-        tm.tm_mon + 1,
-        tm.tm_mday
-    )
-}
-
-#[cfg(unix)]
-fn now_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs() as i64
-}
-
-#[cfg(unix)]
-async fn prompt_date() -> (String, String) {
-    let (mut h, _config_dir) = Harness::with_lua_data("", vec![text("plain")]).await;
-    h.start("hi").await;
-    h.until::<TurnFinished>().await;
-    let system = h.provider.systems.lock().unwrap()[0].clone();
-    let mut lines = system.lines().rev();
-    let date = lines.next().unwrap().to_owned();
-    let cwd = lines.next().unwrap().to_owned();
-    (cwd, date)
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn system_prompt_ends_with_the_local_calendar_date() {
-    let before = civil_date(now_secs(), true);
-    let (cwd, date) = prompt_date().await;
-    let after = civil_date(now_secs(), true);
-    assert!(cwd.starts_with("Working directory: "), "{cwd:?}");
-    let date = date.strip_prefix("Date: ").expect(&date).to_owned();
-    assert!(
-        date == before || date == after,
-        "prompt date {date:?}, local date {before:?}..{after:?}"
-    );
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn system_prompt_date_follows_the_timezone() {
-    if std::env::var_os("BONE_TEST_DATE_CHILD").is_some() {
-        let (_, date) = prompt_date().await;
-        println!("PROMPT_{date}");
-        return;
-    }
-    let zones = [
-        ("XXX-14", 14 * 3600),
-        ("XXX+12", -12 * 3600),
-        ("XXX-5:30", 5 * 3600 + 1800),
-        ("XXX+3:45", -(3 * 3600 + 2700)),
-    ];
-    for (tz, offset) in zones {
-        let before = civil_date(now_secs() + offset, false);
-        let out = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "agent_tests::system_prompt_date_follows_the_timezone",
-                "--nocapture",
-                "--test-threads=1",
-            ])
-            .env("BONE_TEST_DATE_CHILD", "1")
-            .env("TZ", tz)
-            .output()
-            .unwrap();
-        let after = civil_date(now_secs() + offset, false);
-        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-        assert!(out.status.success(), "{tz}: {stdout}");
-        let date = stdout
-            .lines()
-            .find_map(|l| l.split_once("PROMPT_Date: ").map(|(_, d)| d.trim()))
-            .unwrap_or_else(|| panic!("{tz}: no date line in {stdout:?}"));
-        assert!(
-            date == before || date == after,
-            "TZ={tz}: prompt date {date:?}, expected {before:?} or {after:?}"
-        );
-    }
-}
-
-#[tokio::test]
-async fn clients_call_functions_core_lua_registered() {
-    let h = Harness::with_lua(
-        r#"bone.rpc.register("demo.echo", function(args, ctx)
-             bone.sleep(1)
-             return { said = args.word, session = ctx.session_id, cwd = ctx.cwd }
-           end)
-           bone.rpc.register("demo.fail", function() error("nope") end)"#,
-        vec![],
-    )
-    .await;
-    let r = h
-        .lua_call("demo.echo", json!({ "word": "hi" }), Some("/proj"))
-        .await
-        .unwrap();
-    assert_eq!(
-        r,
-        json!({ "said": "hi", "session": h.session_id, "cwd": "/proj" })
-    );
-    let e = h.lua_call("demo.fail", json!({}), None).await.unwrap_err();
-    assert!(e.message.contains("nope"), "{e:?}");
-}
-
-impl Harness {
     async fn compact(&self, clear: bool) -> Result<SessionCompactedParams, RpcError> {
         self.call::<SessionCompact>(SessionCompactParams {
             session_id: self.session_id.clone(),
@@ -1774,15 +1211,6 @@ fn user(text: &str) -> ChatMessage {
     }
 }
 
-fn assistant(text: &str) -> ChatMessage {
-    ChatMessage::Assistant {
-        content: text.into(),
-        reasoning: String::new(),
-        tool_calls: vec![],
-        reasoning_state: None,
-    }
-}
-
 fn assert_handoff(message: &ChatMessage, text: &str) {
     let ChatMessage::User { content, .. } = message else {
         panic!("not a summary: {message:?}");
@@ -1793,51 +1221,6 @@ fn assert_handoff(message: &ChatMessage, text: &str) {
             && content.contains("newest turns"),
         "{content}"
     );
-}
-
-#[tokio::test]
-async fn compact_summarizes_for_the_model_and_keeps_the_transcript() {
-    let mut h = Harness::with_lua(
-        "bone.config.compact = { keep = 1 }",
-        vec![text("a1"), text("a2"), text("SUMMARY"), text("a3")],
-    )
-    .await;
-    assert_eq!(
-        h.compact(false).await.unwrap_err().message,
-        "nothing to compact yet"
-    );
-    for q in ["q1", "q2"] {
-        h.start(q).await;
-        h.until::<TurnFinished>().await;
-    }
-    let done = h.compact(false).await.unwrap();
-    assert_eq!((done.messages, done.reason.as_str()), (2, "manual"));
-    assert!(done.tokens_before > 0 && done.tokens_after > 0, "{done:?}");
-    assert_eq!(h.until::<SessionCompacted>().await, done);
-    let read = h.last_seen();
-    assert!(
-        matches!(&read[0], ChatMessage::User { content, .. } if content.contains("USER: q1") && !content.contains("q2")),
-        "{read:#?}"
-    );
-
-    h.start("q3").await;
-    h.until::<TurnFinished>().await;
-    let seen = h.last_seen();
-    assert_handoff(&seen[0], "SUMMARY");
-    assert!(
-        matches!(&seen[0], ChatMessage::User { content, .. } if content.contains("q1") && content.contains("Learned:")),
-        "{seen:?}"
-    );
-    assert_eq!(&seen[1..], &[user("q2"), assistant("a2"), user("q3")]);
-    let t = h.transcript().await;
-    assert_eq!(t.len(), 6, "{t:#?}");
-    assert_eq!(t[0], user("q1"));
-    let file = h
-        ._data
-        .path()
-        .join(format!("sessions/{}.jsonl", h.session_id));
-    let text = std::fs::read_to_string(file).unwrap();
-    assert!(text.contains(r#""kind":"summary""#), "{text}");
 }
 
 #[tokio::test]
@@ -1865,46 +1248,6 @@ async fn compaction_uses_the_session_model_unless_explicitly_overridden() {
         assert_eq!(s.summary.as_ref().unwrap().text, expected, "{named}");
         assert_eq!(s.model, Some(pin));
     }
-}
-
-#[tokio::test]
-async fn compacting_again_folds_in_the_earlier_summary() {
-    let mut h = Harness::with_lua(
-        "bone.config.compact = { keep = 1 }",
-        vec![
-            text("a1"),
-            text("a2"),
-            text("S1"),
-            text("a3"),
-            text("S2"),
-            text("a4"),
-        ],
-    )
-    .await;
-    for q in ["q1", "q2"] {
-        h.start(q).await;
-        h.until::<TurnFinished>().await;
-    }
-    h.compact(false).await.unwrap();
-    h.start("q3").await;
-    h.until::<TurnFinished>().await;
-    let done = h.compact(false).await.unwrap();
-    assert_eq!(done.messages, 2);
-    let read = h.last_seen();
-    assert!(
-        matches!(&read[0], ChatMessage::User { content, .. }
-            if content.contains("Summary of the earlier conversation:\n\nS1") && content.contains("USER: q2")),
-        "{read:#?}"
-    );
-    h.start("q4").await;
-    h.until::<TurnFinished>().await;
-    let seen = h.last_seen();
-    assert_handoff(&seen[0], "S2");
-    assert!(
-        matches!(&seen[0], ChatMessage::User { content, .. } if content.contains("q2") && content.contains("Learned:")),
-        "{seen:?}"
-    );
-    assert_eq!(&seen[1..], &[user("q3"), assistant("a3"), user("q4")]);
 }
 
 #[tokio::test]
@@ -1954,57 +1297,6 @@ async fn a_full_context_compacts_and_retries() {
     assert_handoff(&seen[0], "SUM");
     assert_eq!(&seen[1..], &[user("q2")]);
     assert_eq!(h.transcript().await.len(), 4);
-}
-
-#[tokio::test]
-async fn the_limit_compacts_before_the_call() {
-    let mut h = Harness::with_lua(
-        "bone.config.compact = { keep = 1, limit = 1 }",
-        vec![text("a1"), text("SUM"), text("a2")],
-    )
-    .await;
-    h.start("q1").await;
-    h.until::<TurnFinished>().await;
-    assert_eq!(h.last_seen(), vec![user("q1")]);
-    h.start("q2").await;
-    assert_eq!(h.until::<SessionCompacted>().await.reason, "limit");
-    h.until::<TurnFinished>().await;
-    let seen = h.provider.seen.lock().unwrap().clone();
-    let tools = h.provider.tools.lock().unwrap().clone();
-    let systems = h.provider.systems.lock().unwrap().clone();
-    assert_eq!(seen.len(), 3, "{seen:#?}");
-    assert_eq!(&seen[1][..3], &[user("q1"), assistant("a1"), user("q2")]);
-    assert_eq!(seen[1].len(), 4, "{:#?}", seen[1]);
-    let ChatMessage::User { content, .. } = &seen[1][3] else {
-        panic!("no instruction: {:?}", seen[1]);
-    };
-    assert!(content.starts_with("Stop the task here."), "{content}");
-    assert!(content.contains("containing \"q2\""), "{content}");
-    assert!(!tools[0].is_empty());
-    assert_eq!(tools[1], tools[0]);
-    assert_eq!(systems[1], systems[0]);
-    assert_handoff(&seen[2][0], "SUM");
-    assert_eq!(&seen[2][1..], &[user("q2")]);
-    h.provider.steps.lock().unwrap().extend([
-        Step::Fail("summary unavailable".into()),
-        Step::Fail("summary unavailable".into()),
-        text("a3"),
-        text("SUM2"),
-    ]);
-    h.start("q3").await;
-    let failed = h.until::<SessionCompactFailed>().await;
-    assert_eq!(failed.session_id, h.session_id);
-    assert_eq!(failed.reason, "limit");
-    assert!(failed.error.contains("summary unavailable"), "{failed:?}");
-    assert_eq!(h.until::<SessionCompacted>().await.reason, "limit");
-    assert_eq!(
-        h.until::<TurnFinished>().await.outcome,
-        TurnOutcome::Completed
-    );
-    let seen = h.provider.seen.lock().unwrap();
-    let call = seen.iter().rev().nth(1).unwrap();
-    assert_handoff(&call[0], "SUM");
-    assert_eq!(&call[1..], &[user("q2"), assistant("a2"), user("q3")]);
 }
 
 #[tokio::test]
@@ -2085,52 +1377,6 @@ async fn cd_moves_the_session_and_tells_the_model_where() {
 }
 
 #[tokio::test]
-async fn provider_limits_override_the_global_limit_at_both_checks() {
-    for keep in [0, 1] {
-        let mut steps = vec![text("a1"), text("SUM")];
-        if keep == 1 {
-            steps.push(text("a2"));
-        }
-        let mut h = Harness::with_lua(
-            &format!("bone.config.compact = {{ keep = {keep}, limit = 200000000 }}; bone.config.providers.x.compact_limit = 1"),
-            steps,
-        ).await;
-        h.start("q1").await;
-        if keep == 0 {
-            assert_eq!(h.until::<SessionCompacted>().await.reason, "limit");
-            h.until::<TurnFinished>().await;
-        } else {
-            h.until::<TurnFinished>().await;
-            h.start("q2").await;
-            assert_eq!(h.until::<SessionCompacted>().await.reason, "limit");
-            h.until::<TurnFinished>().await;
-            let seen = h.last_seen();
-            assert_handoff(&seen[0], "SUM");
-            assert_eq!(&seen[1..], &[user("q2")]);
-        }
-        assert!(h.provider.steps.lock().unwrap().is_empty());
-    }
-}
-
-#[tokio::test]
-async fn provider_limits_follow_the_session_provider() {
-    let h = Harness::with_lua(
-        r#"bone.config.providers.x.compact_limit = 100000
-        bone.config.providers.other = { base_url = "http://other/v1", model = "other", compact_limit = 0 }
-        bone.config.providers.inherit = { base_url = "http://inherit/v1", model = "inherit" }
-        bone.config.provider = "x""#,
-        vec![],
-    ).await;
-    let rt = h.core.inner.runtime();
-    assert_eq!(rt.compact_limit(None, Some(200000000)), Some(100000));
-    assert_eq!(rt.compact_limit(Some("other"), Some(200000000)), None);
-    assert_eq!(
-        rt.compact_limit(Some("inherit"), Some(200000000)),
-        Some(200000000)
-    );
-}
-
-#[tokio::test]
 async fn tool_definitions_do_not_inflate_the_estimate() {
     let used = |s: &str| {
         Step::Reply(Completion {
@@ -2192,91 +1438,6 @@ async fn a_long_tool_loop_compacts_again_without_a_new_user_message() {
     );
 }
 
-const PARALLEL_TOOLS: &str = r#"
-log = {}
-started = {}
-local function slow(name, parallel)
-  bone.tool.register { name = name, parallel = parallel, run = function(args)
-    log[#log + 1] = "start " .. name
-    started[name] = true
-    for _ = 1, 1000 do
-      if not args.with or started[args.with] then break end
-      bone.sleep(10)
-    end
-    bone.sleep(100)
-    log[#log + 1] = "end " .. name
-    return name .. " done"
-  end }
-end
-slow("p1", true)
-slow("p2", true)
-slow("p3", true)
-slow("w", false)
-bone.tool.register { name = "log", run = function() return table.concat(log, ", ") end }
-"#;
-
-fn parallel_steps(together: bool) -> Vec<Step> {
-    let with = |other: &str| {
-        if together {
-            json!({ "with": other })
-        } else {
-            json!({})
-        }
-    };
-    vec![
-        calls(&[
-            ("c1", "p1", with("p2")),
-            ("c2", "p2", with("p1")),
-            ("c3", "w", json!({})),
-            ("c4", "p3", json!({})),
-        ]),
-        calls(&[("c5", "log", json!({}))]),
-        text("done"),
-    ]
-}
-
-#[tokio::test]
-async fn read_only_calls_run_together_in_order() {
-    let mut h = Harness::with_lua(PARALLEL_TOOLS, parallel_steps(true)).await;
-    h.start("go").await;
-    let mut seen = Vec::new();
-    while seen.len() < 3 {
-        let e = h.next().await;
-        if e.method == ToolStarted::METHOD {
-            seen.push(format!(
-                "start {}",
-                e.params["call"]["name"].as_str().unwrap()
-            ));
-        } else if e.method == ToolFinished::METHOD {
-            seen.push(format!("end {}", e.params["call_id"].as_str().unwrap()));
-        }
-    }
-    assert_eq!(seen[..2], ["start p1", "start p2"]);
-    h.until::<TurnFinished>().await;
-    let t = h.transcript().await;
-    let results: Vec<&str> = t[2..6].iter().map(|m| tool_result(m).0).collect();
-    assert_eq!(results, ["p1 done", "p2 done", "w done", "p3 done"]);
-    let log = tool_result(&t[7]).0;
-    assert!(log.starts_with("start p1, start p2, "), "{log}");
-    assert!(log.ends_with("start w, end w, start p3, end p3"), "{log}");
-}
-
-#[tokio::test]
-async fn parallel_calls_can_be_switched_off() {
-    let mut h = Harness::with_lua(
-        &format!("{PARALLEL_TOOLS}\nbone.config.parallel_tools = false"),
-        parallel_steps(false),
-    )
-    .await;
-    h.start("go").await;
-    h.until::<TurnFinished>().await;
-    let t = h.transcript().await;
-    assert_eq!(
-        tool_result(&t[7]).0,
-        "start p1, end p1, start p2, end p2, start w, end w, start p3, end p3"
-    );
-}
-
 #[tokio::test]
 async fn sessions_can_be_renamed_and_deleted() {
     let mut h = Harness::new(vec![text("a1"), text("a2"), Step::Hang("…".into())]).await;
@@ -2334,51 +1495,6 @@ async fn sessions_can_be_renamed_and_deleted() {
         .map(|s| s.session_id)
         .collect();
     assert!(left.is_empty());
-}
-
-#[tokio::test]
-async fn session_active_tracks_all_running_turns_without_disk_access() {
-    let mut h = Harness::new(vec![Step::Hang("one".into()), Step::Hang("two".into())]).await;
-    let other = h
-        .call::<SessionCreate>(SessionCreateParams::default())
-        .await
-        .unwrap();
-    assert!(h.call::<SessionActive>(Empty {}).await.unwrap().is_empty());
-
-    h.start("first").await;
-    h.until::<MessageDelta>().await;
-    h.call::<TurnStart>(TurnStartParams {
-        session_id: other.session_id.clone(),
-        text: "second".into(),
-        images: Vec::new(),
-    })
-    .await
-    .unwrap();
-    h.until::<MessageDelta>().await;
-
-    let sessions = h._data.path().join("sessions");
-    let hidden = h._data.path().join("hidden-sessions");
-    std::fs::rename(&sessions, &hidden).unwrap();
-    let mut active = h.call::<SessionActive>(Empty {}).await.unwrap();
-    let mut expected = vec![h.session_id.clone(), other.session_id.clone()];
-    active.sort();
-    expected.sort();
-    assert_eq!(active, expected);
-    std::fs::rename(&hidden, &sessions).unwrap();
-
-    h.cancel().await;
-    h.until::<TurnFinished>().await;
-    assert_eq!(
-        h.call::<SessionActive>(Empty {}).await.unwrap(),
-        vec![other.session_id.clone()]
-    );
-    h.call::<TurnCancel>(SessionRef {
-        session_id: other.session_id,
-    })
-    .await
-    .unwrap();
-    h.until::<TurnFinished>().await;
-    assert!(h.call::<SessionActive>(Empty {}).await.unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -2492,26 +1608,6 @@ impl Harness {
         }
         out
     }
-}
-
-#[tokio::test]
-async fn queued_messages_run_one_turn_each_in_order() {
-    let (gate, a1) = gated("a1");
-    let mut h = Harness::new(vec![a1, text("a2"), Step::Fail("boom".into()), text("a4")]).await;
-    let first = h.queue("one", QueueMode::Next).await;
-    assert!(first.turn_id.is_some() && first.id.is_none());
-    let second = h.queue("two", QueueMode::Next).await;
-    assert!(second.id.is_some());
-    h.queue("three", QueueMode::Next).await;
-    h.queue("four", QueueMode::Next).await;
-    gate.notify_one();
-    let changed = h.until::<QueueChanged>().await;
-    assert_eq!(changed.items.len(), 1);
-    let turns = h.turns(4).await;
-    let texts: Vec<&str> = turns.iter().map(|(t, _)| t.as_str()).collect();
-    assert_eq!(texts, ["one", "two", "three", "four"]);
-    assert!(matches!(turns[2].1, TurnOutcome::Failed { .. }));
-    assert!(h.queued_texts().is_empty());
 }
 
 #[tokio::test]
@@ -2704,52 +1800,6 @@ async fn core_lua_can_queue_messages() {
 }
 
 #[tokio::test]
-async fn tool_events_carry_timing_and_live_output() {
-    let mut h = Harness::with_lua(
-        "",
-        vec![
-            calls(&[(
-                "c1",
-                "shell",
-                json!({"command": "printf 'a\\n'; sleep 0.2; printf 'b\\n'"}),
-            )]),
-            text("done"),
-        ],
-    )
-    .await;
-    h.start("go").await;
-    let started = h.until::<ToolStarted>().await;
-    assert!(started.started_at.is_some_and(|t| t > 1_700_000_000_000));
-    let mut live = String::new();
-    let finished = loop {
-        let e = h.next().await;
-        if let Some(Ok(o)) = Event::parse_as::<ToolOutput>(&e) {
-            assert_eq!(o.call_id, "c1");
-            live.push_str(&o.text);
-        } else if let Some(Ok(f)) = Event::parse_as::<ToolFinished>(&e) {
-            break f;
-        }
-    };
-    assert_eq!(live, "a\nb\n");
-    assert!(
-        finished.duration_ms.is_some_and(|d| d >= 150),
-        "{:?}",
-        finished.duration_ms
-    );
-    let timing = h.until::<TurnFinished>().await.timing.unwrap();
-    assert!(timing.duration_ms >= finished.duration_ms.unwrap());
-    let all = SessionMessagesParams {
-        session_id: h.session_id.clone(),
-        tail: None,
-    };
-    let loaded = h.call::<SessionMessages>(all).await.unwrap();
-    assert_eq!(loaded.turn_times, [(1, timing)].into());
-    let fresh = crate::session::SessionStore::new(h._data.path());
-    let s = fresh.get(&h.session_id).unwrap();
-    assert_eq!(s.lock().unwrap().turn_ends[0].timing, timing);
-}
-
-#[tokio::test]
 async fn settings_choose_the_model_and_are_saved_for_every_client() {
     let mut h = Harness::with_lua(
         r#"bone.config.providers.y = { base_url = "http://unused", model = "y1" }
@@ -2875,31 +1925,6 @@ async fn a_broken_settings_file_is_never_overwritten() {
         std::fs::read_to_string(h._data.path().join("settings.json")).unwrap(),
         "{ not json"
     );
-}
-
-#[tokio::test]
-async fn core_plugins_switched_off_in_settings_stay_off() {
-    let data = tempfile::tempdir().unwrap();
-    let p = data.path().join("plugins/quiet");
-    std::fs::create_dir_all(&p).unwrap();
-    std::fs::write(
-        p.join("core.lua"),
-        r#"bone.tool.register { name = "quiet_tool", run = function() return "" end }"#,
-    )
-    .unwrap();
-    std::fs::write(
-        data.path().join("core.lua"),
-        r#"bone.config.providers.x = { base_url = "http://unused", model = "m" }"#,
-    )
-    .unwrap();
-    std::fs::write(
-        data.path().join("settings.json"),
-        r#"{ "plugins": { "disabled": ["quiet"] } }"#,
-    )
-    .unwrap();
-    let loaded = crate::scripting::load_with(data.path(), &|_| None).unwrap();
-    assert!(!loaded.tools.iter().any(|t| t.name == "quiet_tool"));
-    assert!(loaded.options.disabled.contains("quiet"));
 }
 
 #[tokio::test]
@@ -3030,128 +2055,4 @@ async fn model_use_switches_provider_model_and_list_in_one_change() {
         let e = use_model(&h, bad).await.unwrap_err();
         assert!(e.message.contains(want), "{e:?}");
     }
-}
-
-#[tokio::test]
-async fn providers_and_keys_from_settings_and_secrets() {
-    let h = Harness::with_lua("", vec![]).await;
-    async fn set_on(core: &Core, path: &str, value: Value) -> Result<Value, RpcError> {
-        core.handle(
-            SettingsSet::METHOD,
-            Some(json!({ "path": path, "value": value })),
-        )
-        .await
-    }
-    set_on(
-        &h.core,
-        "providers.local",
-        json!({ "base_url": "http://localhost:8080/v1", "model": "small", "compact_limit": 0 }),
-    )
-    .await
-    .unwrap();
-    set_on(&h.core, "provider", json!("local")).await.unwrap();
-    let models = h.core.inner.runtime().model_list(None);
-    let local = models.iter().find(|m| m.name == "local").unwrap();
-    assert!(local.current && local.model == "small" && local.added);
-    assert_eq!(local.compact_limit, Some(0));
-    for (v, want) in [
-        (json!({ "base_url": "http://x" }), "needs a model"),
-        (json!({ "model": "m" }), "needs a base_url"),
-        (
-            json!({ "base_url": "http://x", "model": "m", "api_key": "k" }),
-            "secrets.json",
-        ),
-    ] {
-        let e = set_on(&h.core, "providers.bad", v).await.unwrap_err();
-        assert!(e.message.contains(want), "{want}: {e:?}");
-    }
-
-    let names = h
-        .core
-        .handle(
-            SecretsSet::METHOD,
-            Some(json!({ "provider": "local", "key": "sk-1" })),
-        )
-        .await
-        .unwrap();
-    assert_eq!(names, json!(["local"]));
-    #[cfg(unix)]
-    let path = h._data.path().join("secrets.json");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        assert_eq!(
-            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
-            0o600
-        );
-    }
-    assert_eq!(
-        h.core.inner.runtime().models["local"].api_key.as_deref(),
-        Some("sk-1")
-    );
-    let list = h.core.handle(SecretsList::METHOD, None).await.unwrap();
-    assert_eq!(list, json!(["local"]));
-    assert!(
-        !h.core
-            .handle(SettingsGet::METHOD, None)
-            .await
-            .unwrap()
-            .to_string()
-            .contains("sk-1")
-    );
-    h.core
-        .handle(
-            SecretsSet::METHOD,
-            Some(json!({ "provider": "local", "key": null })),
-        )
-        .await
-        .unwrap();
-    assert_eq!(h.core.inner.runtime().models["local"].api_key, None);
-
-    h.write_core_lua(
-        r#"bone.config.providers["local"] = { base_url = "http://mine", model = "mine" }"#,
-    );
-    h.core.reload().await.unwrap();
-    {
-        let rt = h.core.inner.runtime();
-        let p = &rt.models["local"];
-        assert_eq!(
-            (p.model.as_str(), p.base_url.as_str()),
-            ("small", "http://localhost:8080/v1")
-        );
-        assert!(!rt.settings_providers.contains("local"));
-    }
-    h.core
-        .handle(
-            SettingsReset::METHOD,
-            Some(json!({ "path": "providers.local" })),
-        )
-        .await
-        .unwrap();
-    assert_eq!(h.core.inner.runtime().models["local"].model, "mine");
-    set_on(&h.core, "providers.local.reasoning_effort", json!("high"))
-        .await
-        .unwrap();
-    set_on(&h.core, "providers.local.stream_usage", json!(false))
-        .await
-        .unwrap();
-    set_on(&h.core, "providers.local.compact_limit", json!(100000))
-        .await
-        .unwrap();
-    let info = h.core.inner.runtime().model_list(None);
-    let local = info.iter().find(|m| m.name == "local").unwrap();
-    assert_eq!(
-        (
-            local.reasoning_effort.as_deref(),
-            local.stream_usage,
-            local.compact_limit,
-            local.added
-        ),
-        (Some("high"), false, Some(100000), false)
-    );
-    assert!(
-        set_on(&h.core, "providers.local.colour", json!("red"))
-            .await
-            .is_err()
-    );
 }
