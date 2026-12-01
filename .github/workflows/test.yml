@@ -21,6 +21,8 @@ jobs:
         run: cargo fmt --check
       - name: lint
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: no new fixed sleeps in tests
+        run: scripts/check-test-sleeps.sh
       - name: TUI-only build has no window-system dependencies
         shell: bash
         run: |
