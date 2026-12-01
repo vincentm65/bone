@@ -1634,6 +1634,101 @@ async fn default_system_prompt_points_at_the_docs() {
     );
 }
 
+#[cfg(unix)]
+fn civil_date(secs: i64, local: bool) -> String {
+    let t = secs as libc::time_t;
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    let done = unsafe {
+        if local {
+            !libc::localtime_r(&t, &mut tm).is_null()
+        } else {
+            !libc::gmtime_r(&t, &mut tm).is_null()
+        }
+    };
+    assert!(done);
+    format!(
+        "{:04}-{:02}-{:02}",
+        tm.tm_year + 1900,
+        tm.tm_mon + 1,
+        tm.tm_mday
+    )
+}
+
+#[cfg(unix)]
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64
+}
+
+#[cfg(unix)]
+async fn prompt_date() -> (String, String) {
+    let (mut h, _config_dir) = Harness::with_lua_data("", vec![text("plain")]).await;
+    h.start("hi").await;
+    h.until::<TurnFinished>().await;
+    let system = h.provider.systems.lock().unwrap()[0].clone();
+    let mut lines = system.lines().rev();
+    let date = lines.next().unwrap().to_owned();
+    let cwd = lines.next().unwrap().to_owned();
+    (cwd, date)
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn system_prompt_ends_with_the_local_calendar_date() {
+    let before = civil_date(now_secs(), true);
+    let (cwd, date) = prompt_date().await;
+    let after = civil_date(now_secs(), true);
+    assert!(cwd.starts_with("Working directory: "), "{cwd:?}");
+    let date = date.strip_prefix("Date: ").expect(&date).to_owned();
+    assert!(
+        date == before || date == after,
+        "prompt date {date:?}, local date {before:?}..{after:?}"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn system_prompt_date_follows_the_timezone() {
+    if std::env::var_os("BONE_TEST_DATE_CHILD").is_some() {
+        let (_, date) = prompt_date().await;
+        println!("PROMPT_{date}");
+        return;
+    }
+    let zones = [
+        ("XXX-14", 14 * 3600),
+        ("XXX+12", -12 * 3600),
+        ("XXX-5:30", 5 * 3600 + 1800),
+        ("XXX+3:45", -(3 * 3600 + 2700)),
+    ];
+    for (tz, offset) in zones {
+        let before = civil_date(now_secs() + offset, false);
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "agent_tests::system_prompt_date_follows_the_timezone",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env("BONE_TEST_DATE_CHILD", "1")
+            .env("TZ", tz)
+            .output()
+            .unwrap();
+        let after = civil_date(now_secs() + offset, false);
+        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(out.status.success(), "{tz}: {stdout}");
+        let date = stdout
+            .lines()
+            .find_map(|l| l.split_once("PROMPT_Date: ").map(|(_, d)| d.trim()))
+            .unwrap_or_else(|| panic!("{tz}: no date line in {stdout:?}"));
+        assert!(
+            date == before || date == after,
+            "TZ={tz}: prompt date {date:?}, expected {before:?} or {after:?}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn clients_call_functions_core_lua_registered() {
     let h = Harness::with_lua(

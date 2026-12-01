@@ -727,6 +727,188 @@ mod tests {
         assert_eq!(clip("short", 8), "short");
     }
 
+    #[test]
+    fn clip_output_at_every_boundary() {
+        let twenty = "abcdefghijklmnopqrst";
+        let emoji_mid = format!("ab😀{}😀", "x".repeat(10));
+        let wide_head = format!("a😀{}", "x".repeat(10));
+        let cases = [
+            (twenty.to_owned(), 8, "abcdef […] st"),
+            (twenty.to_owned(), 4, "abc […] t"),
+            (twenty.to_owned(), 3, "ab […] "),
+            (twenty.to_owned(), 0, " […] "),
+            (twenty.to_owned(), 19, "abcdefghijklmn […] qrst"),
+            (twenty.to_owned(), 20, twenty),
+            (twenty.to_owned(), 25, twenty),
+            ("abcde".to_owned(), 5, "abcde"),
+            ("abcde".to_owned(), 4, "abc […] e"),
+            (format!("aaaaaé{}éb", "x".repeat(10)), 8, "aaaaa […] b"),
+            (emoji_mid, 4, "ab […] "),
+            (wide_head, 6, "a […] x"),
+        ];
+        for (text, max, want) in cases {
+            assert_eq!(clip(&text, max), want, "clip({text:?}, {max})");
+        }
+    }
+
+    #[test]
+    fn clip_tail_output_at_every_boundary() {
+        let twenty = "abcdefghijklmnopqrst";
+        let cases = [
+            (twenty.to_owned(), 8, "ab […] opqrst".to_owned()),
+            (twenty.to_owned(), 7, "a […] pqrst".to_owned()),
+            (twenty.to_owned(), 3, " […] st".to_owned()),
+            (twenty.to_owned(), 1, " […] ".to_owned()),
+            (twenty.to_owned(), 0, String::new()),
+            (twenty.to_owned(), 20, twenty.to_owned()),
+            (twenty.to_owned(), 99, twenty.to_owned()),
+            ("abcde".to_owned(), 4, "a […] cde".to_owned()),
+            (
+                format!("ab😀{}😀cd", "x".repeat(10)),
+                12,
+                "ab […] xxx😀cd".to_owned(),
+            ),
+            (
+                format!("a😀{}", "x".repeat(30)),
+                16,
+                format!("a […] {}", "x".repeat(12)),
+            ),
+            (format!("{}😀bc", "a".repeat(10)), 4, "a […] bc".to_owned()),
+        ];
+        for (text, max, want) in cases {
+            assert_eq!(clip_tail(&text, max), want, "clip_tail({text:?}, {max})");
+        }
+    }
+
+    fn image(width: u32, height: u32) -> bone_proto::types::ImageAttachment {
+        bone_proto::types::ImageAttachment {
+            id: "i".into(),
+            name: "i.png".into(),
+            mime_type: "image/png".into(),
+            width,
+            height,
+            bytes: 0,
+            data: None,
+        }
+    }
+
+    #[test]
+    fn chars_counts_text_calls_and_image_tiles() {
+        let call = |name: &str, arguments: &str| ToolCall {
+            id: "c".into(),
+            name: name.into(),
+            arguments: arguments.into(),
+        };
+        let with_images = |content: &str, images| ChatMessage::User {
+            content: content.into(),
+            images,
+            source: None,
+        };
+        let tool_with = |content: &str, images| ChatMessage::Tool {
+            call_id: "c".into(),
+            content: content.into(),
+            images,
+            is_error: false,
+        };
+        let reply = |calls| ChatMessage::Assistant {
+            content: "ab".into(),
+            reasoning: "cde".into(),
+            tool_calls: calls,
+            reasoning_state: None,
+        };
+        let system = ChatMessage::System {
+            content: "abc".into(),
+        };
+        let cases: Vec<(&str, Vec<ChatMessage>, bool, usize)> = vec![
+            ("system", vec![system.clone()], false, 3),
+            ("user text", vec![with_images("abcd", vec![])], false, 4),
+            (
+                "one tile",
+                vec![with_images("ab", vec![image(512, 512)])],
+                false,
+                2 + 1020,
+            ),
+            (
+                "tool result image, four tiles",
+                vec![tool_with("ab", vec![image(1024, 513)])],
+                false,
+                2 + 3060,
+            ),
+            (
+                "two images add up",
+                vec![with_images("a", vec![image(512, 512), image(1024, 512)])],
+                false,
+                1 + 1020 + 1700,
+            ),
+            (
+                "no tiles still costs the base",
+                vec![with_images("", vec![image(0, 0)])],
+                false,
+                340,
+            ),
+            (
+                "tiles are capped at 256",
+                vec![with_images("", vec![image(100_000, 100_000)])],
+                false,
+                (85 + 170 * 256) * 4,
+            ),
+            (
+                "wide image on a wide edge",
+                vec![with_images("", vec![image(5000, 100)])],
+                false,
+                (85 + 170 * 10) * 4,
+            ),
+            (
+                "assistant, reasoning not replayed",
+                vec![reply(vec![])],
+                false,
+                2,
+            ),
+            (
+                "assistant, reasoning replayed",
+                vec![reply(vec![])],
+                true,
+                5,
+            ),
+            (
+                "assistant tool calls",
+                vec![reply(vec![call("xy", "12345"), call("z", "6")])],
+                false,
+                2 + 7 + 2,
+            ),
+            (
+                "assistant replayed with calls",
+                vec![reply(vec![call("xy", "12345")])],
+                true,
+                2 + 3 + 7,
+            ),
+            (
+                "messages add up",
+                vec![system, with_images("abcd", vec![]), reply(vec![])],
+                false,
+                3 + 4 + 2,
+            ),
+            ("nothing", vec![], true, 0),
+        ];
+        for (name, messages, replay, want) in cases {
+            assert_eq!(chars(&messages, replay), want, "{name}");
+        }
+    }
+
+    #[test]
+    fn tool_chars_sums_name_description_and_schema() {
+        let spec = |name: &str, description: &str, parameters: Value| ToolSpec {
+            name: name.into(),
+            description: description.into(),
+            parameters,
+        };
+        assert_eq!(tool_chars(&[]), 0);
+        let one = spec("ab", "cde", serde_json::json!({"a": 1}));
+        assert_eq!(tool_chars(std::slice::from_ref(&one)), 2 + 3 + 7);
+        let two = spec("f", "", serde_json::json!({}));
+        assert_eq!(tool_chars(&[one, two]), 12 + 1 + 2);
+    }
+
     fn user(text: &str) -> ChatMessage {
         ChatMessage::User {
             content: text.into(),
