@@ -11,7 +11,7 @@ use std::time::Duration;
 use bone_core::{Core, scripting};
 use bone_server::Server;
 
-pub use model::{Model, Reply};
+pub use model::{Gate, Model, Reply};
 pub use serde_json::{Value, json};
 pub use tui::{Area, Tui};
 
@@ -25,6 +25,14 @@ pub struct Bone {
     pub server: Server,
     config: tempfile::TempDir,
     work: tempfile::TempDir,
+    env: Vec<(String, String)>,
+}
+
+fn load_server(config: &Path, env: &[(String, String)]) -> Server {
+    let lookup = |k: &str| env.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone());
+    let loaded = scripting::load_with(config, &lookup)
+        .unwrap_or_else(|e| panic!("core config did not load: {e}"));
+    Server::new(Arc::new(Core::from_loaded(loaded)))
 }
 
 #[derive(Default)]
@@ -99,16 +107,13 @@ impl Setup {
         for (name, content) in &self.work_files {
             write(&work.path().join(name), content);
         }
-        let env = self.env;
-        let lookup = move |k: &str| env.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone());
-        let loaded = scripting::load_with(config.path(), &lookup)
-            .unwrap_or_else(|e| panic!("core config did not load: {e}"));
-        let server = Server::new(Arc::new(Core::from_loaded(loaded)));
+        let server = load_server(config.path(), &self.env);
         Bone {
             model,
             server,
             config,
             work,
+            env: self.env,
         }
     }
 }
@@ -127,6 +132,26 @@ impl Bone {
 
     pub async fn start() -> Bone {
         Setup::default().start().await
+    }
+
+    pub fn restart(&mut self) {
+        self.server = load_server(self.config.path(), &self.env);
+    }
+
+    #[cfg(unix)]
+    pub async fn listen(&self, sock: &Path) -> tokio::task::JoinHandle<std::io::Result<()>> {
+        let listener = bone_server::Listener::bind(sock).await.unwrap();
+        let server = self.server.clone();
+        tokio::spawn(async move { listener.run(&server).await })
+    }
+
+    #[cfg(feature = "gui")]
+    pub fn gui_options(&self, reconnect: Option<PathBuf>) -> bone_gui::GuiOptions {
+        bone_gui::GuiOptions {
+            cwd: self.work_dir().to_string_lossy().into_owned(),
+            reconnect,
+            config_dir: Some(self.config_dir().to_owned()),
+        }
     }
 
     pub fn config_dir(&self) -> &Path {

@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use bone_gui::{GuiOptions, Headless, Key, Modifiers};
+use bone_gui::{Headless, Key, Modifiers};
 
 use crate::{Bone, WAIT};
 
@@ -10,14 +10,14 @@ pub struct Gui {
 
 impl Gui {
     pub(crate) async fn start(bone: &Bone, width: f32, height: f32) -> Gui {
-        let opts = GuiOptions {
-            cwd: bone.work_dir().to_string_lossy().into_owned(),
-            reconnect: None,
-            config_dir: Some(bone.config_dir().to_owned()),
-        };
-        let mut ui = Headless::start(bone.server.connect_in_process(), opts, width, height)
+        let opts = bone.gui_options(None);
+        let ui = Headless::start(bone.server.connect_in_process(), opts, width, height)
             .await
             .unwrap();
+        Gui::adopt(ui)
+    }
+
+    pub fn adopt(mut ui: Headless) -> Gui {
         ui.frame();
         let errors = ui.gui.lua_errors();
         assert!(errors.is_empty(), "the GUI's Lua failed: {errors:?}");
@@ -26,6 +26,10 @@ impl Gui {
 
     pub fn inner(&mut self) -> &mut Headless {
         &mut self.ui
+    }
+
+    pub fn state(&self) -> &bone_gui::Gui {
+        &self.ui.gui
     }
 
     pub fn send(&mut self, text: &str) {
@@ -96,6 +100,12 @@ impl Gui {
                 panic!("timed out waiting for {what}; the screen was:\n{screen}");
             }
             self.settle().await;
+        }
+    }
+
+    pub async fn wait_state(&mut self, what: &str, pred: impl Fn(&bone_gui::Gui) -> bool) {
+        if let Err(transcript) = self.ui.wait_for(WAIT, pred).await {
+            panic!("timed out waiting for {what}; the transcript was:\n{transcript}");
         }
     }
 

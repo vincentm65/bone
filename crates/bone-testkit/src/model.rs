@@ -6,8 +6,28 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
+#[derive(Debug, Clone)]
+pub struct Gate(Arc<tokio::sync::Semaphore>);
+
+impl Gate {
+    pub fn new() -> Self {
+        Gate(Arc::new(tokio::sync::Semaphore::new(0)))
+    }
+
+    pub fn open(&self) {
+        self.0.add_permits(1);
+    }
+}
+
+impl Default for Gate {
+    fn default() -> Self {
+        Gate::new()
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Reply {
+    gate: Option<Gate>,
     thinking: String,
     text: String,
     calls: Vec<(String, Value)>,
@@ -46,6 +66,11 @@ impl Reply {
 
     pub fn usage(mut self, prompt: u64, completion: u64) -> Self {
         self.usage = Some((prompt, completion));
+        self
+    }
+
+    pub fn held_by(mut self, gate: &Gate) -> Self {
+        self.gate = Some(gate.clone());
         self
     }
 
@@ -126,6 +151,14 @@ impl Model {
     pub fn left(&self) -> usize {
         self.state.replies.lock().unwrap().len()
     }
+
+    pub async fn wait_requests(&self, count: usize) -> Vec<Value> {
+        crate::eventually(&format!("{count} model requests"), || {
+            self.requests().len() >= count
+        })
+        .await;
+        self.requests()
+    }
 }
 
 async fn serve(mut sock: TcpStream, state: Arc<State>) {
@@ -141,6 +174,11 @@ async fn serve(mut sock: TcpStream, state: Arc<State>) {
             .unwrap()
             .push(serde_json::from_slice(&body).unwrap_or(Value::Null));
         let next = state.replies.lock().unwrap().pop_front();
+        if let Some(gate) = next.as_ref().and_then(|r| r.gate.clone())
+            && let Ok(permit) = gate.0.acquire().await
+        {
+            permit.forget();
+        }
         match next {
             Some(Reply {
                 status: Some((status, message)),

@@ -8,8 +8,9 @@ use bone_proto::client::{Client, connect, spawn};
 use bone_proto::methods::{
     Echo, EchoParams, Echoed, SessionCreate, SessionCreateParams, SessionList,
 };
+use bone_testkit::eventually;
 use tokio::process::Command;
-use tokio::time::{sleep, timeout};
+use tokio::time::timeout;
 
 fn bone(data: &Path) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_bone"));
@@ -23,13 +24,21 @@ fn bone(data: &Path) -> Command {
 
 #[cfg(unix)]
 async fn wait_for(path: &Path) {
-    for _ in 0..100 {
-        if path.exists() {
-            return;
+    eventually(&format!("{} to appear", path.display()), || path.exists()).await;
+}
+
+#[cfg(target_os = "linux")]
+struct Reaper<'a>(&'a [String; 2]);
+
+#[cfg(target_os = "linux")]
+impl Drop for Reaper<'_> {
+    fn drop(&mut self) {
+        for p in self.0 {
+            if let Ok(pid) = p.parse::<i32>() {
+                unsafe { libc::kill(-pid, libc::SIGKILL) };
+            }
         }
-        sleep(Duration::from_millis(50)).await;
     }
-    panic!("{} never appeared", path.display());
 }
 
 #[tokio::test]
@@ -140,16 +149,14 @@ async fn stale_socket_is_replaced() {
         .arg(&sock)
         .spawn()
         .unwrap();
-    let conn = timeout(Duration::from_secs(5), async {
-        loop {
-            if let Ok(c) = connect(&sock).await {
-                return c;
-            }
-            sleep(Duration::from_millis(50)).await;
-        }
+    eventually("the stale socket to be replaced", || {
+        std::os::unix::net::UnixStream::connect(&sock).is_ok()
     })
-    .await
-    .unwrap();
+    .await;
+    let conn = timeout(Duration::from_secs(5), connect(&sock))
+        .await
+        .unwrap()
+        .unwrap();
     let (client, _events) = Client::new(conn);
     client.initialize("test").await.unwrap();
 }
@@ -294,29 +301,22 @@ async fn signals_end_the_shell_jobs_too() {
                 .trim()
                 .to_owned()
         };
-        let mut pids = [String::new(), String::new()];
-        for _ in 0..100 {
-            pids = [pid("bg"), pid("fg")];
-            if pids.iter().all(|p| running(p)) {
-                break;
-            }
-            sleep(Duration::from_millis(50)).await;
-        }
-        assert!(pids.iter().all(|p| running(p)), "jobs never started");
+        eventually("both shell jobs to start", || {
+            [pid("bg"), pid("fg")].iter().all(|p| running(p))
+        })
+        .await;
+        let pids = [pid("bg"), pid("fg")];
         unsafe { libc::kill(child.id().unwrap() as i32, signal) };
         timeout(Duration::from_secs(5), child.wait())
             .await
             .unwrap()
             .unwrap();
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        while pids.iter().any(|p| running(p)) && std::time::Instant::now() < deadline {
-            sleep(Duration::from_millis(50)).await;
-        }
-        let left: Vec<_> = pids.iter().filter(|p| running(p)).collect();
-        for p in &left {
-            unsafe { libc::kill(-p.parse::<i32>().unwrap(), libc::SIGKILL) };
-        }
-        assert!(left.is_empty(), "signal {signal}: {left:?} outlived bone");
+        let reaper = Reaper(&pids);
+        eventually(&format!("signal {signal}: shell jobs to end"), || {
+            !pids.iter().any(|p| running(p))
+        })
+        .await;
+        drop(reaper);
     }
 }
 
@@ -337,7 +337,16 @@ async fn nohup_still_keeps_a_core_running() {
     let (client, _events) = Client::new(conn);
     client.initialize("test").await.unwrap();
     unsafe { libc::kill(child.id().unwrap() as i32, libc::SIGHUP) };
-    sleep(Duration::from_millis(500)).await;
+    let echoed = timeout(
+        Duration::from_secs(5),
+        client.request::<Echo>(EchoParams {
+            text: "after hup".into(),
+        }),
+    )
+    .await
+    .expect("core stopped answering after an ignored SIGHUP")
+    .unwrap();
+    assert_eq!(echoed.text, "after hup");
     assert!(
         child.try_wait().unwrap().is_none(),
         "bone exited on an ignored SIGHUP"

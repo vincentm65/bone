@@ -1,436 +1,332 @@
+use std::sync::Arc;
+
 use base64::{Engine, engine::general_purpose::STANDARD};
 use bone_core::{Core, scripting};
 use bone_proto::client::Client;
 use bone_proto::methods::*;
+use bone_proto::types::ChatMessage;
 use bone_server::Server;
+use bone_testkit::{Bone, Gate, Reply, Setup, Tui, Value, WAIT, json};
 use bone_tui::{Headless, RunOptions};
-use serde_json::{Value, json};
-use std::sync::Arc;
-use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::sync::{mpsc, oneshot};
 
-const WAIT: Duration = Duration::from_secs(10);
-struct Request {
-    body: Value,
-    reply: oneshot::Sender<String>,
-}
-impl Request {
-    fn tools(self, calls: &[(&str, &str, Value)]) {
-        let calls: Vec<_> = calls
-            .iter()
-            .enumerate()
-            .map(|(index, (id, name, args))| {
-                json!({"index": index, "id": id, "type": "function", "function": {
-                    "name": name, "arguments": args.to_string()
-                }})
-            })
-            .collect();
-        self.reply.send(format!("data: {}\n\ndata: [DONE]\n\n",
-            json!({"choices": [{"delta": {"tool_calls": calls}, "finish_reason": "tool_calls"}]})))
-            .unwrap();
-    }
+const SHOT: &str = "screen capture.png";
 
-    fn answer(self, text: &str) {
-        self.reply
-            .send(format!(
-                "data: {}\n\ndata: [DONE]\n\n",
-                json!({ "choices": [{ "delta": { "content": text } }] })
-            ))
-            .unwrap();
-    }
-}
-struct Env {
-    config: tempfile::TempDir,
-    work: tempfile::TempDir,
-    server: Server,
-    client: Arc<Client>,
-    requests: mpsc::UnboundedReceiver<Request>,
-    png: Vec<u8>,
-}
-impl Env {
-    async fn new(supports_images: bool) -> Self {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}/v1", listener.local_addr().unwrap());
-        let (tx, requests) = mpsc::unbounded_channel();
-        tokio::spawn(async move {
-            while let Ok((mut socket, _)) = listener.accept().await {
-                let tx = tx.clone();
-                tokio::spawn(async move {
-                    let mut buf = Vec::new();
-                    let mut chunk = [0; 4096];
-                    let body = loop {
-                        let n = socket.read(&mut chunk).await.unwrap();
-                        if n == 0 {
-                            return;
-                        }
-                        buf.extend_from_slice(&chunk[..n]);
-                        if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                            let header = String::from_utf8_lossy(&buf[..i]).to_lowercase();
-                            let len: usize = header
-                                .lines()
-                                .find_map(|l| l.strip_prefix("content-length:"))
-                                .unwrap()
-                                .trim()
-                                .parse()
-                                .unwrap();
-                            if buf.len() >= i + 4 + len {
-                                break serde_json::from_slice(&buf[i + 4..i + 4 + len]).unwrap();
-                            }
-                        }
-                    };
-                    let (reply, response) = oneshot::channel();
-                    if tx.send(Request { body, reply }).is_err() {
-                        return;
-                    }
-                    let Ok(body) = response.await else {
-                        return;
-                    };
-                    let response = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n{body}"
-                    );
-                    let _ = socket.write_all(response.as_bytes()).await;
-                });
-            }
-        });
-        let config = tempfile::tempdir().unwrap();
-        let work = tempfile::tempdir().unwrap();
-        std::fs::write(config.path().join("core.lua"), format!(
-            "bone.config.providers.fake = {{ base_url = '{url}', model = 'vision-test', supports_images = {supports_images} }}\nbone.config.compact = {{ keep = 1, auto = false }}"
-        )).unwrap();
-        let server = Server::new(Arc::new(Core::from_loaded(
-            scripting::load_with(config.path(), &|_| None).unwrap(),
-        )));
-        let (client, _events) = Client::new(server.connect_in_process());
-        client.initialize("image-tests").await.unwrap();
-        let png = bone_media::from_rgba(
-            3,
-            2,
-            &[
-                255, 0, 10, 255, 0, 255, 20, 255, 3, 4, 5, 0, 6, 7, 8, 255, 9, 10, 11, 255, 12, 13,
-                14, 255,
-            ],
-        )
-        .unwrap()
-        .bytes;
-        std::fs::write(work.path().join("screen capture.png"), &png).unwrap();
-        Self {
-            config,
-            work,
-            server,
-            client: Arc::new(client),
-            requests,
-            png,
-        }
-    }
-    async fn tui(&self) -> Headless {
-        Headless::start(
-            self.server.connect_in_process(),
-            RunOptions {
-                clipboard_executable: None,
-                cwd: self.work.path().to_string_lossy().into_owned(),
-                config_dir: Some(self.config.path().to_owned()),
-                resume: None,
-                reload_core: false,
-                reconnect: None,
-            },
-            100,
-            24,
-        )
-        .await
-        .unwrap()
-    }
-    async fn begin(&mut self, tui: &mut Headless) -> (String, Request) {
-        tui.type_text("first message");
-        tui.press("enter").unwrap();
-        let request = self.request(tui).await;
-        (self.id().await, request)
-    }
-    async fn enqueue(
-        &self,
-        id: &str,
-        text: &str,
-        images: Vec<bone_proto::types::ImageAttachment>,
-    ) -> u64 {
-        self.client
-            .request::<QueueAdd>(QueueAddParams {
-                session_id: id.into(),
-                text: text.into(),
-                images,
-                mode: QueueMode::Next,
-            })
-            .await
-            .unwrap()
-            .id
-            .unwrap()
-    }
-    async fn request(&mut self, tui: &mut Headless) -> Request {
-        let deadline = tokio::time::Instant::now() + WAIT;
-        loop {
-            tui.settle(Duration::from_millis(10)).await;
-            if let Ok(request) = self.requests.try_recv() {
-                return request;
-            }
-            assert!(tokio::time::Instant::now() < deadline, "{}", tui.screen());
-        }
-    }
-    async fn attach(&self, tui: &mut Headless) {
-        let before = tui.images().len();
-        tui.attach_file(self.work.path().join("screen capture.png"));
-        self.wait_images(tui, before + 1).await;
-    }
-    async fn wait_images(&self, tui: &mut Headless, count: usize) {
-        let deadline = tokio::time::Instant::now() + WAIT;
-        while tui.images().len() != count {
-            tui.settle(Duration::from_millis(10)).await;
-            assert!(tokio::time::Instant::now() < deadline, "{}", tui.screen());
-        }
-        assert!(!tui.screen().contains("Lua error"), "{}", tui.screen());
-    }
-    async fn queue_until(
-        &self,
-        tui: &mut Headless,
-        id: &str,
-        ready: impl Fn(&[QueuedMessage]) -> bool,
-    ) -> Vec<QueuedMessage> {
-        let deadline = tokio::time::Instant::now() + WAIT;
-        loop {
-            let queue = self
-                .client
-                .request::<SessionMessages>(SessionMessagesParams {
-                    session_id: id.into(),
-                    tail: None,
-                })
-                .await
-                .unwrap()
-                .queue;
-            let shown = tui.eval("#bone.chat.items({ kind = 'queued' })");
-            if ready(&queue) && shown == Ok(queue.len().to_string()) {
-                return queue;
-            }
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "{queue:?}\n{}",
-                tui.screen()
-            );
-            tui.settle(Duration::from_millis(10)).await;
-        }
-    }
-    async fn id(&self) -> String {
-        self.client.request::<SessionList>(Empty {}).await.unwrap()[0]
-            .session_id
-            .clone()
-    }
-    fn assert_image(&self, message: &Value, expected_text: Option<&str>) {
-        assert_eq!(message["role"], "user");
-        let parts = message["content"].as_array().expect("multimodal content");
-        let image = parts.iter().find(|p| p["type"] == "image_url").unwrap();
-        let data = image["image_url"]["url"]
-            .as_str()
-            .unwrap()
-            .strip_prefix("data:image/png;base64,")
-            .unwrap();
-        assert_eq!(STANDARD.decode(data).unwrap(), self.png);
-        if let Some(text) = expected_text {
-            assert_eq!(
-                parts.iter().find(|p| p["type"] == "text").unwrap()["text"],
-                text
-            );
-        }
-    }
-    async fn restart(
-        &self,
-        client_name: &str,
-        image_id: String,
-        session_id: String,
-    ) -> (Arc<Client>, bone_proto::methods::SessionMessagesResult) {
-        let restarted = Server::new(Arc::new(Core::from_loaded(
-            scripting::load_with(self.config.path(), &|_| None).unwrap(),
-        )));
-        let (client, _) = Client::new(restarted.connect_in_process());
-        client.initialize(client_name).await.unwrap();
-        let data = client
-            .request::<AttachmentRead>(AttachmentReadParams { id: image_id })
-            .await
-            .unwrap();
-        assert_eq!(STANDARD.decode(data.data).unwrap(), self.png);
-        let messages = client
-            .request::<SessionMessages>(SessionMessagesParams {
-                session_id,
-                tail: None,
-            })
-            .await
-            .unwrap();
-        (Arc::new(client), messages)
-    }
+fn png() -> Vec<u8> {
+    bone_media::from_rgba(
+        3,
+        2,
+        &[
+            255, 0, 10, 255, 0, 255, 20, 255, 3, 4, 5, 0, 6, 7, 8, 255, 9, 10, 11, 255, 12, 13, 14,
+            255,
+        ],
+    )
+    .unwrap()
+    .bytes
 }
 
-#[tokio::test]
-async fn image_only_send_persists_and_survives_restart() {
-    let mut env = Env::new(true).await;
-    let mut tui = env.tui().await;
-    env.attach(&mut tui).await;
-    let image = tui.images()[0].clone();
-    assert!(tui.screen().contains("screen capture.png"));
-    tui.press("enter").unwrap();
-    let request = env.request(&mut tui).await;
-    env.assert_image(
-        request.body["messages"].as_array().unwrap().last().unwrap(),
-        None,
-    );
-    request.answer("I see the screenshot.");
-    tui.wait_for(WAIT, |s| s.contains("I see the screenshot."))
-        .await
-        .unwrap();
-    assert!(tui.images().is_empty());
-    let id = env.id().await;
-    let stored = env
-        .client
+fn vision(supported: bool) -> Setup {
+    Bone::setup().core_lua(&format!(
+        "bone.config.providers.fake.supports_images = {supported}\nbone.config.compact = {{ keep = 1, auto = false }}"
+    ))
+}
+
+async fn launch(setup: Setup) -> Bone {
+    let bone = setup.start().await;
+    std::fs::write(bone.work_path(SHOT), png()).unwrap();
+    bone
+}
+
+async fn rpc(server: &Server) -> Client {
+    let (client, _events) = Client::new(server.connect_in_process());
+    client.initialize("image-tests").await.unwrap();
+    client
+}
+
+async fn session(client: &Client, id: &str) -> SessionMessagesResult {
+    client
         .request::<SessionMessages>(SessionMessagesParams {
-            session_id: id.clone(),
+            session_id: id.into(),
             tail: None,
         })
         .await
+        .unwrap()
+}
+
+async fn session_id(client: &Client) -> String {
+    client.request::<SessionList>(Empty {}).await.unwrap()[0]
+        .session_id
+        .clone()
+}
+
+fn reopened(bone: &Bone) -> Core {
+    Core::from_loaded(scripting::load_with(bone.config_dir(), &|_| None).unwrap())
+}
+
+fn restarted(bone: &Bone) -> Server {
+    Server::new(Arc::new(reopened(bone)))
+}
+
+fn last(request: &Value) -> &Value {
+    request["messages"].as_array().unwrap().last().unwrap()
+}
+
+fn call_ids(request: &Value) -> Vec<String> {
+    let messages = request["messages"].as_array().unwrap();
+    let assistant = messages
+        .iter()
+        .rev()
+        .find(|m| m["tool_calls"].is_array())
         .unwrap();
-    let bone_proto::types::ChatMessage::User {
+    assistant["tool_calls"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["id"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+fn assert_image(message: &Value, expected: &[u8], expected_text: Option<&str>) {
+    assert_eq!(message["role"], "user");
+    let parts = message["content"].as_array().expect("multimodal content");
+    let image = parts.iter().find(|p| p["type"] == "image_url").unwrap();
+    let data = image["image_url"]["url"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("data:image/png;base64,")
+        .unwrap();
+    assert_eq!(STANDARD.decode(data).unwrap(), expected);
+    if let Some(text) = expected_text {
+        assert_eq!(
+            parts.iter().find(|p| p["type"] == "text").unwrap()["text"],
+            text
+        );
+    }
+}
+
+fn no_lua_error(tui: &mut Tui) {
+    let screen = tui.screen();
+    assert!(!screen.contains("Lua error"), "{screen}");
+}
+
+async fn attach(tui: &mut Tui) {
+    tui.attach(SHOT).await;
+    no_lua_error(tui);
+}
+
+async fn wait_images(tui: &mut Tui, count: usize) {
+    tui.wait_images(count).await;
+    no_lua_error(tui);
+}
+
+async fn queue_until(
+    tui: &mut Tui,
+    client: &Client,
+    id: &str,
+    ready: impl Fn(&[QueuedMessage]) -> bool,
+) -> Vec<QueuedMessage> {
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let queue = session(client, id).await.queue;
+        let shown = tui.eval("#bone.chat.items({ kind = 'queued' })");
+        if ready(&queue) && shown == queue.len().to_string() {
+            return queue;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "{queue:?}\n{}",
+            tui.screen()
+        );
+        tui.settle().await;
+    }
+}
+
+async fn requested(tui: &mut Tui, bone: &Bone, count: usize) {
+    let deadline = tokio::time::Instant::now() + WAIT;
+    while bone.model.requests().len() < count {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for {count} model requests; the screen was:\n{}",
+            tui.screen()
+        );
+        tui.settle().await;
+    }
+}
+
+async fn idle(tui: &mut Tui, client: &Client, id: &str) {
+    let deadline = tokio::time::Instant::now() + WAIT;
+    while session(client, id).await.active_turn.is_some() {
+        assert!(tokio::time::Instant::now() < deadline, "{}", tui.screen());
+        tui.settle().await;
+    }
+}
+
+async fn stdio_tui(bone: &Bone, clipboard: bool) -> (Tui, impl Sized) {
+    let binary =
+        std::env::var_os("BONE_TEST_BINARY").unwrap_or_else(|| env!("CARGO_BIN_EXE_bone").into());
+    let mut cmd = tokio::process::Command::new(&binary);
+    cmd.arg("--headless")
+        .env("BONE_CONFIG_DIR", bone.config_dir())
+        .env_remove("BONE_BASE_URL")
+        .env_remove("BONE_MODEL");
+    let (conn, child) = bone_proto::client::spawn(cmd).unwrap();
+    let ui = Headless::start(
+        conn,
+        RunOptions {
+            clipboard_executable: clipboard.then(|| binary.into()),
+            cwd: bone.work_dir().to_string_lossy().into_owned(),
+            config_dir: Some(bone.config_dir().to_owned()),
+            resume: None,
+            reload_core: false,
+            reconnect: None,
+        },
+        100,
+        24,
+    )
+    .await
+    .unwrap();
+    (Tui::wrap(ui), child)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn image_only_send_persists_and_survives_restart() {
+    let bone = launch(vision(true).reply(Reply::text("I see the screenshot."))).await;
+    let png = png();
+    let mut tui = bone.tui_sized(100, 24).await;
+    attach(&mut tui).await;
+    let image = tui.inner().images()[0].clone();
+    assert!(tui.screen().contains(SHOT));
+    tui.press("enter");
+    tui.wait_text("I see the screenshot.").await;
+    assert_eq!(tui.image_count(), 0);
+    let requests = bone.model.requests();
+    assert_eq!(requests.len(), 1);
+    assert_image(last(&requests[0]), &png, None);
+
+    let client = rpc(&bone.server).await;
+    let id = session_id(&client).await;
+    let stored = session(&client, &id).await;
+    let ChatMessage::User {
         content, images, ..
     } = &stored.messages[0]
     else {
-        panic!()
+        panic!(
+            "the first message is not the user's: {:?}",
+            stored.messages[0]
+        )
     };
     assert!(content.is_empty());
     assert_eq!(images, std::slice::from_ref(&image));
     assert!(images[0].data.is_none());
-    let saved = std::fs::read_to_string(
-        env.config
-            .path()
-            .join("sessions")
-            .join(format!("{id}.jsonl")),
-    )
-    .unwrap();
+    let saved = std::fs::read_to_string(bone.config_path(&format!("sessions/{id}.jsonl"))).unwrap();
     assert!(
-        !saved.contains(&STANDARD.encode(&env.png)),
+        !saved.contains(&STANDARD.encode(&png)),
         "pixels leaked into session JSONL"
     );
-    let (_client, messages) = env.restart("restart-test", image.id, id).await;
-    assert_eq!(messages.messages, stored.messages);
-}
 
-#[tokio::test]
-async fn slash_attach_multiple_detach_and_failed_send_preserve_draft() {
-    let mut env = Env::new(false).await;
-    let mut tui = env.tui().await;
-    tui.type_text("/attach screen capture.png");
-    tui.press("enter").unwrap();
-    env.wait_images(&mut tui, 1).await;
-    tui.type_text("/attach \"screen capture.png\"");
-    tui.press("enter").unwrap();
-    env.wait_images(&mut tui, 2).await;
-    assert_eq!(tui.images()[0].id, tui.images()[1].id);
-    tui.type_text("/detach 1");
-    tui.press("enter").unwrap();
-    assert_eq!(tui.images().len(), 1);
-    tui.type_text("explain this error");
-    tui.press("enter").unwrap();
-    tui.wait_for(WAIT, |s| s.contains("does not support images"))
+    let restarted = rpc(&restarted(&bone)).await;
+    let data = restarted
+        .request::<AttachmentRead>(AttachmentReadParams { id: image.id })
         .await
         .unwrap();
-    assert_eq!(tui.prompt_text(), "explain this error");
-    assert_eq!(tui.images().len(), 1);
-    assert!(env.requests.try_recv().is_err());
-    tui.press("esc").unwrap();
-    assert!(tui.images().is_empty());
-    env.attach(&mut tui).await;
-    tui.type_text("/detach all");
-    tui.press("enter").unwrap();
-    assert!(tui.images().is_empty());
+    assert_eq!(STANDARD.decode(data.data).unwrap(), png);
+    assert_eq!(session(&restarted, &id).await.messages, stored.messages);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
+async fn slash_attach_multiple_detach_and_failed_send_preserve_draft() {
+    let bone = launch(vision(false)).await;
+    let mut tui = bone.tui_sized(100, 24).await;
+    tui.send("/attach screen capture.png");
+    wait_images(&mut tui, 1).await;
+    tui.send("/attach \"screen capture.png\"");
+    wait_images(&mut tui, 2).await;
+    let ids: Vec<_> = tui.inner().images().iter().map(|i| i.id.clone()).collect();
+    assert_eq!(ids[0], ids[1]);
+    tui.send("/detach 1");
+    assert_eq!(tui.image_count(), 1);
+    tui.send("explain this error");
+    tui.wait_text("does not support images").await;
+    assert_eq!(tui.prompt_text(), "explain this error");
+    assert_eq!(tui.image_count(), 1);
+    assert!(bone.model.requests().is_empty());
+    tui.press("esc");
+    assert_eq!(tui.image_count(), 0);
+    attach(&mut tui).await;
+    tui.send("/detach all");
+    assert_eq!(tui.image_count(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn queued_image_edit_reaches_next_model_call() {
-    let mut env = Env::new(true).await;
-    let mut tui = env.tui().await;
-    tui.type_text("first");
-    tui.press("enter").unwrap();
-    let first = env.request(&mut tui).await;
-    env.attach(&mut tui).await;
-    tui.type_text("check screenshot");
-    tui.press("enter").unwrap();
-    let id = env.id().await;
-    let queued = env.queue_until(&mut tui, &id, |q| !q.is_empty()).await;
+    let gate = Gate::new();
+    let bone = launch(
+        vision(true)
+            .reply(Reply::text("First response.").held_by(&gate))
+            .reply(Reply::text("Screenshot checked.")),
+    )
+    .await;
+    let mut tui = bone.tui_sized(100, 24).await;
+    tui.send("first");
+    requested(&mut tui, &bone, 1).await;
+    attach(&mut tui).await;
+    tui.send("check screenshot");
+    let client = rpc(&bone.server).await;
+    let id = session_id(&client).await;
+    let queued = queue_until(&mut tui, &client, &id, |q| !q.is_empty()).await;
     assert_eq!(queued[0].images.len(), 1);
-    tui.press("up").unwrap();
-    assert_eq!(tui.images().len(), 1);
+    tui.press("up");
+    assert_eq!(tui.image_count(), 1);
     tui.type_text(" changed");
-    tui.press("enter").unwrap();
-    let queued = env
-        .queue_until(&mut tui, &id, |q| {
-            q.first().is_some_and(|m| m.text != "check screenshot")
-        })
-        .await;
+    tui.press("enter");
+    let queued = queue_until(&mut tui, &client, &id, |q| {
+        q.first().is_some_and(|m| m.text != "check screenshot")
+    })
+    .await;
     assert_eq!(queued[0].text, "check screenshot changed");
     assert_eq!(queued[0].images.len(), 1);
-    first.answer("First response.");
-    let second = env.request(&mut tui).await;
-    env.assert_image(
-        second.body["messages"].as_array().unwrap().last().unwrap(),
-        Some("check screenshot changed"),
-    );
-    second.answer("Screenshot checked.");
-    tui.wait_for(WAIT, |s| s.contains("Screenshot checked."))
-        .await
-        .unwrap();
+    gate.open();
+    tui.wait_text("Screenshot checked.").await;
+    let requests = bone.model.requests();
+    assert_eq!(requests.len(), 2);
+    assert_image(last(&requests[1]), &png(), Some("check screenshot changed"));
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn compaction_summarizer_receives_images_and_retains_original_transcript() {
-    let mut env = Env::new(true).await;
-    let mut tui = env.tui().await;
-    env.attach(&mut tui).await;
-    tui.type_text("look at screenshot");
-    tui.press("enter").unwrap();
-    env.request(&mut tui)
-        .await
-        .answer("A red and green screenshot.");
-    tui.wait_for(WAIT, |s| s.contains("A red and green screenshot."))
+    let bone = launch(
+        vision(true)
+            .reply(Reply::text("A red and green screenshot."))
+            .reply(Reply::text("next answer"))
+            .reply(Reply::text("The screenshot showed red and green pixels.")),
+    )
+    .await;
+    let mut tui = bone.tui_sized(100, 24).await;
+    attach(&mut tui).await;
+    tui.send("look at screenshot");
+    tui.wait_text("A red and green screenshot.").await;
+    tui.send("next question");
+    tui.wait_text("next answer").await;
+    let client = rpc(&bone.server).await;
+    let id = session_id(&client).await;
+    client
+        .request::<SessionCompact>(SessionCompactParams {
+            session_id: id.clone(),
+            clear: false,
+        })
         .await
         .unwrap();
-    tui.type_text("next question");
-    tui.press("enter").unwrap();
-    env.request(&mut tui).await.answer("next answer");
-    tui.wait_for(WAIT, |s| s.contains("next answer"))
-        .await
-        .unwrap();
-    let id = env.id().await;
-    let client = env.client.clone();
-    let result = tokio::spawn(async move {
-        client
-            .request::<SessionCompact>(SessionCompactParams {
-                session_id: id,
-                clear: false,
-            })
-            .await
-    });
-    let summary = env.request(&mut tui).await;
-    let image_message = summary.body["messages"]
+    let requests = bone.model.requests();
+    assert_eq!(requests.len(), 3);
+    let image_message = requests[2]["messages"]
         .as_array()
         .unwrap()
         .iter()
         .find(|m| m["content"].is_array())
         .unwrap();
-    env.assert_image(image_message, None);
-    summary.answer("The screenshot showed red and green pixels.");
-    assert!(result.await.unwrap().is_ok());
-    let stored = env
-        .client
-        .request::<SessionMessages>(SessionMessagesParams {
-            session_id: env.id().await,
-            tail: None,
-        })
-        .await
-        .unwrap();
+    assert_image(image_message, &png(), None);
+    let stored = session(&client, &id).await;
     assert!(
-        matches!(&stored.messages[0], bone_proto::types::ChatMessage::User { images, .. } if images.len() == 1 && images[0].data.is_none())
+        matches!(&stored.messages[0], ChatMessage::User { images, .. } if images.len() == 1 && images[0].data.is_none())
     );
 }
 
@@ -512,10 +408,10 @@ impl Owner {
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires a graphical clipboard; run on an isolated display"]
 async fn native_screenshot_paste_reaches_provider_over_stdio() {
-    let mut env = Env::new(true).await;
+    let bone = launch(vision(true).reply(Reply::text("Clipboard screenshot received."))).await;
     let pixels = if let Some(path) = std::env::var_os("BONE_TEST_SCREENSHOT") {
         image::load_from_memory(&std::fs::read(path).unwrap())
             .unwrap()
@@ -525,7 +421,7 @@ async fn native_screenshot_paste_reaches_provider_over_stdio() {
             image::Rgba([(x % 256) as u8, (y % 256) as u8, ((x + y) % 256) as u8, 255])
         })
     };
-    env.png = bone_media::from_rgba(
+    let png = bone_media::from_rgba(
         pixels.width() as usize,
         pixels.height() as usize,
         pixels.as_raw(),
@@ -533,65 +429,37 @@ async fn native_screenshot_paste_reaches_provider_over_stdio() {
     .unwrap()
     .bytes;
     let mut owner = Owner::new();
-    owner.set_image(&env.png, &pixels);
-    let binary =
-        std::env::var_os("BONE_TEST_BINARY").unwrap_or_else(|| env!("CARGO_BIN_EXE_bone").into());
-    let mut cmd = tokio::process::Command::new(&binary);
-    cmd.arg("--headless")
-        .env("BONE_CONFIG_DIR", env.config.path())
-        .env_remove("BONE_BASE_URL")
-        .env_remove("BONE_MODEL");
-    let (conn, _child) = bone_proto::client::spawn(cmd).unwrap();
-    let mut tui = Headless::start(
-        conn,
-        RunOptions {
-            clipboard_executable: Some(binary.into()),
-            cwd: env.work.path().to_string_lossy().into_owned(),
-            config_dir: Some(env.config.path().to_owned()),
-            resume: None,
-            reload_core: false,
-            reconnect: None,
-        },
-        100,
-        24,
-    )
-    .await
-    .unwrap();
-    tui.press("ctrl+v").unwrap();
-    env.wait_images(&mut tui, 1).await;
-    assert_eq!(tui.images()[0].name, "Screenshot");
-    tui.press("enter").unwrap();
-    let request = env.request(&mut tui).await;
-    env.assert_image(
-        request.body["messages"].as_array().unwrap().last().unwrap(),
-        None,
-    );
-    request.answer("Clipboard screenshot received.");
-    tui.wait_for(WAIT, |s| s.contains("Clipboard screenshot received."))
-        .await
-        .unwrap();
+    owner.set_image(&png, &pixels);
+    let (mut tui, _child) = stdio_tui(&bone, true).await;
+    tui.press("ctrl+v");
+    wait_images(&mut tui, 1).await;
+    assert_eq!(tui.inner().images()[0].name, "Screenshot");
+    tui.press("enter");
+    tui.wait_text("Clipboard screenshot received.").await;
+    let requests = bone.model.requests();
+    assert_eq!(requests.len(), 1);
+    assert_image(last(&requests[0]), &png, None);
     for _ in 0..bone_media::MAX_IMAGES {
-        env.attach(&mut tui).await;
+        attach(&mut tui).await;
     }
     owner.set_text("clipboard text\nsecond line");
-    tui.press("ctrl+v").unwrap();
-    tui.wait_for(WAIT, |s| {
+    tui.press("ctrl+v");
+    tui.wait_until("the pasted text", |s| {
         s.contains("clipboard text") && s.contains("second line")
     })
-    .await
-    .unwrap();
+    .await;
     assert_eq!(tui.prompt_text(), "clipboard text\nsecond line");
-    assert_eq!(tui.images().len(), bone_media::MAX_IMAGES);
+    assert_eq!(tui.image_count(), bone_media::MAX_IMAGES);
     owner.clear();
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn lua_can_upload_read_and_queue_an_image_only_message() {
-    let mut env = Env::new(true).await;
-    let core_path = env.config.path().join("core.lua");
-    let mut config = std::fs::read_to_string(&core_path).unwrap();
-    config.push_str(
-        r#"
+    let gate = Gate::new();
+    let bone = launch(
+        vision(true)
+            .core_lua(
+                r#"
 bone.rpc.register("queue_screenshot", function(args, ctx)
     local image = bone.attachments.upload(args.data, "Lua screenshot")
     local saved = bone.attachments.read(image.id)
@@ -600,247 +468,203 @@ bone.rpc.register("queue_screenshot", function(args, ctx)
     return bone.queue.add(ctx.session_id, "", "next", { image })
 end)
 "#,
-    );
-    std::fs::write(core_path, config).unwrap();
-    env.client.request::<CoreReload>(Empty {}).await.unwrap();
-    let mut tui = env.tui().await;
-    tui.type_text("first message");
-    tui.press("enter").unwrap();
-    let first = env.request(&mut tui).await;
-    let session_id = env.id().await;
-    let queued = env
-        .client
+            )
+            .reply(Reply::text("first answer").held_by(&gate))
+            .reply(Reply::text("Lua screenshot received.")),
+    )
+    .await;
+    let mut tui = bone.tui_sized(100, 24).await;
+    tui.send("first message");
+    requested(&mut tui, &bone, 1).await;
+    let client = rpc(&bone.server).await;
+    let id = session_id(&client).await;
+    let queued = client
         .request::<LuaCall>(LuaCallParams {
             name: "queue_screenshot".into(),
-            args: json!({ "data": STANDARD.encode(&env.png) }),
-            session_id: Some(session_id.clone()),
+            args: json!({ "data": STANDARD.encode(png()) }),
+            session_id: Some(id.clone()),
             cwd: None,
         })
         .await
         .unwrap();
     assert!(queued["id"].is_number());
-    let stored = env
-        .client
-        .request::<SessionMessages>(SessionMessagesParams {
-            session_id,
-            tail: None,
-        })
-        .await
-        .unwrap();
+    let stored = session(&client, &id).await;
     assert!(stored.queue[0].text.is_empty());
     assert_eq!(stored.queue[0].images[0].name, "Lua screenshot");
     assert!(stored.queue[0].images[0].data.is_none());
-    first.answer("first answer");
-    let second = env.request(&mut tui).await;
-    env.assert_image(
-        second.body["messages"].as_array().unwrap().last().unwrap(),
-        None,
-    );
-    second.answer("Lua screenshot received.");
-    tui.wait_for(WAIT, |s| s.contains("Lua screenshot received."))
-        .await
-        .unwrap();
+    gate.open();
+    tui.wait_text("Lua screenshot received.").await;
+    let requests = bone.model.requests();
+    assert_eq!(requests.len(), 2);
+    assert_image(last(&requests[1]), &png(), None);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn queued_image_capability_failure_is_visible_paused_and_recoverable() {
-    let mut env = Env::new(true).await;
-    let mut tui = env.tui().await;
-    let (id, first) = env.begin(&mut tui).await;
-    env.attach(&mut tui).await;
-    let images = tui.images().to_vec();
-    env.enqueue(&id, "queued image", images.clone()).await;
+    let gate = Gate::new();
+    let bone = launch(
+        vision(true)
+            .reply(Reply::text("first complete").held_by(&gate))
+            .reply(Reply::text("queue recovered")),
+    )
+    .await;
+    let mut tui = bone.tui_sized(100, 24).await;
+    tui.send("first message");
+    requested(&mut tui, &bone, 1).await;
+    attach(&mut tui).await;
+    let images = tui.inner().images().to_vec();
+    let client = rpc(&bone.server).await;
+    let id = session_id(&client).await;
+    client
+        .request::<QueueAdd>(QueueAddParams {
+            session_id: id.clone(),
+            text: "queued image".into(),
+            images: images.clone(),
+            mode: QueueMode::Next,
+        })
+        .await
+        .unwrap();
     let setting = |value| SettingSet {
         path: "providers.fake.supports_images".into(),
         value,
         session_id: None,
     };
-    env.client
+    client
         .request::<SettingsSet>(setting(json!(false)))
         .await
         .unwrap();
-    first.answer("first complete");
-    tui.wait_for(WAIT, |s| {
+    gate.open();
+    tui.wait_until("the paused queue", |s| {
         s.contains("Queue paused:") && s.contains("does not support images")
     })
-    .await
-    .unwrap();
-    let state = env
-        .client
-        .request::<SessionMessages>(SessionMessagesParams {
-            session_id: id.clone(),
-            tail: None,
-        })
-        .await
-        .unwrap();
+    .await;
+    let state = session(&client, &id).await;
     assert!(state.active_turn.is_none());
     assert!(state.queue_paused);
     assert_eq!(state.queue[0].images, images);
-    assert!(env.requests.try_recv().is_err());
-    let reopened = Core::from_loaded(scripting::load_with(env.config.path(), &|_| None).unwrap());
-    let state = reopened
-        .handle("session/messages", Some(json!({"session_id":id})))
+    assert_eq!(bone.model.requests().len(), 1);
+    let state = reopened(&bone)
+        .handle("session/messages", Some(json!({"session_id": id})))
         .await
         .unwrap();
     assert_eq!(state["queue_paused"], true);
-    env.client
+    client
         .request::<SettingsSet>(setting(json!(true)))
         .await
         .unwrap();
-    env.client
+    client
         .request::<QueueResume>(SessionRef { session_id: id })
         .await
         .unwrap();
-    let second = env.request(&mut tui).await;
-    env.assert_image(
-        second.body["messages"].as_array().unwrap().last().unwrap(),
-        Some("queued image"),
-    );
-    second.answer("queue recovered");
-    tui.wait_for(WAIT, |s| s.contains("queue recovered"))
-        .await
-        .unwrap();
+    tui.wait_text("queue recovered").await;
+    let requests = bone.model.requests();
+    assert_eq!(requests.len(), 2);
+    assert_image(last(&requests[1]), &png(), Some("queued image"));
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn read_file_images_reach_provider_and_survive_restart_without_source_files() {
-    {
-        let format = image::ImageFormat::Jpeg;
-        let mut env = Env::new(true).await;
-        let pixels = image::load_from_memory(&env.png).unwrap();
-        let mut bytes = std::io::Cursor::new(Vec::new());
-        pixels.write_to(&mut bytes, format).unwrap();
-        let filename = "image pixels.dat";
-        std::fs::write(env.work.path().join(filename), bytes.get_ref()).unwrap();
-        env.png = bone_media::normalize(bytes.get_ref()).unwrap().bytes;
-        let mut tui = env.tui().await;
-        let (id, first) = env.begin(&mut tui).await;
-        first.tools(&[(
-            "image-read",
-            "read_file",
-            json!({"path": filename, "offset": 999}),
-        )]);
-        let next = env.request(&mut tui).await;
-        let messages = next.body["messages"].as_array().unwrap();
-        assert_eq!(messages[messages.len() - 2]["role"], "tool");
-        assert_eq!(messages[messages.len() - 2]["tool_call_id"], "image-read");
-        assert!(
-            messages.last().unwrap()["content"][0]["text"]
-                .as_str()
-                .unwrap()
-                .contains("image-read")
-        );
-        env.assert_image(messages.last().unwrap(), None);
-        next.answer("File pixels received.");
-        tui.wait_for(WAIT, |s| s.contains("File pixels received."))
-            .await
-            .unwrap();
-        std::fs::remove_file(env.work.path().join(filename)).unwrap();
-        let stored = env
-            .client
-            .request::<SessionMessages>(SessionMessagesParams {
-                session_id: id.clone(),
-                tail: None,
-            })
-            .await
-            .unwrap();
-        let tool = stored
-            .messages
-            .iter()
-            .find(|m| {
-                matches!(m,
-            bone_proto::types::ChatMessage::Tool {call_id, ..} if call_id == "image-read")
-            })
-            .unwrap();
-        assert_eq!(tool.images().len(), 1);
-        assert!(tool.images()[0].data.is_none());
-        assert_eq!(tool.images()[0].name, filename);
-        let (client, restarted) = env
-            .restart("read-file-restart", tool.images()[0].id.clone(), id.clone())
-            .await;
-        assert_eq!(restarted.messages, stored.messages);
-        client
-            .request::<TurnStart>(TurnStartParams {
-                session_id: id.clone(),
-                text: "What did the image show?".into(),
-                images: Vec::new(),
-            })
-            .await
-            .unwrap();
-        let followup = env.request(&mut tui).await;
-        let image_message = followup.body["messages"]
-            .as_array()
+    let filename = "image pixels.dat";
+    let bone = launch(
+        vision(true)
+            .reply(Reply::call(
+                "read_file",
+                json!({"path": filename, "offset": 999}),
+            ))
+            .reply(Reply::text("File pixels received."))
+            .reply(Reply::text("The stored pixels survived restart.")),
+    )
+    .await;
+    let pixels = image::load_from_memory(&png()).unwrap();
+    let mut jpeg = std::io::Cursor::new(Vec::new());
+    pixels
+        .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+        .unwrap();
+    std::fs::write(bone.work_path(filename), jpeg.get_ref()).unwrap();
+    let normalized = bone_media::normalize(jpeg.get_ref()).unwrap().bytes;
+
+    let mut tui = bone.tui_sized(100, 24).await;
+    tui.send("first message");
+    tui.wait_text("File pixels received.").await;
+    let requests = bone.model.requests();
+    assert_eq!(requests.len(), 2);
+    let ids = call_ids(&requests[1]);
+    let messages = requests[1]["messages"].as_array().unwrap();
+    assert_eq!(messages[messages.len() - 2]["role"], "tool");
+    assert_eq!(messages[messages.len() - 2]["tool_call_id"], ids[0]);
+    assert!(
+        messages.last().unwrap()["content"][0]["text"]
+            .as_str()
             .unwrap()
-            .iter()
-            .find(|m| m["content"].is_array())
-            .unwrap();
-        env.assert_image(image_message, None);
-        followup.answer("The stored pixels survived restart.");
-        tokio::time::timeout(WAIT, async {
-            loop {
-                let state = client
-                    .request::<SessionMessages>(SessionMessagesParams {
-                        session_id: id.clone(),
-                        tail: None,
-                    })
-                    .await
-                    .unwrap();
-                if state.active_turn.is_none() {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
+            .contains(&ids[0])
+    );
+    assert_image(messages.last().unwrap(), &normalized, None);
+
+    std::fs::remove_file(bone.work_path(filename)).unwrap();
+    let client = rpc(&bone.server).await;
+    let id = session_id(&client).await;
+    let stored = session(&client, &id).await;
+    let tool = stored
+        .messages
+        .iter()
+        .find(|m| matches!(m, ChatMessage::Tool { call_id, .. } if call_id == &ids[0]))
+        .unwrap();
+    assert_eq!(tool.images().len(), 1);
+    assert!(tool.images()[0].data.is_none());
+    assert_eq!(tool.images()[0].name, filename);
+
+    let restarted = rpc(&restarted(&bone)).await;
+    let data = restarted
+        .request::<AttachmentRead>(AttachmentReadParams {
+            id: tool.images()[0].id.clone(),
         })
         .await
         .unwrap();
-    }
+    assert_eq!(STANDARD.decode(data.data).unwrap(), normalized);
+    assert_eq!(session(&restarted, &id).await.messages, stored.messages);
+    restarted
+        .request::<TurnStart>(TurnStartParams {
+            session_id: id.clone(),
+            text: "What did the image show?".into(),
+            images: Vec::new(),
+        })
+        .await
+        .unwrap();
+    let requests = bone.model.wait_requests(3).await;
+    let image_message = requests[2]["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["content"].is_array())
+        .unwrap();
+    assert_image(image_message, &normalized, None);
+    idle(&mut tui, &restarted, &id).await;
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn read_file_parallel_images_keep_tool_replies_ordered_over_stdio() {
-    let mut env = Env::new(true).await;
-    std::fs::write(env.work.path().join("notes.txt"), "plain text\n").unwrap();
-    let mut cmd = tokio::process::Command::new(
-        std::env::var_os("BONE_TEST_BINARY").unwrap_or_else(|| env!("CARGO_BIN_EXE_bone").into()),
+    let bone = launch(vision(true).work_file("notes.txt", "plain text\n")).await;
+    bone.model.push(
+        Reply::call("read_file", json!({"path": SHOT}))
+            .and_call("read_file", json!({"path": "notes.txt"}))
+            .and_call("read_file", json!({"path": bone.work_path(SHOT)})),
     );
-    cmd.arg("--headless")
-        .env("BONE_CONFIG_DIR", env.config.path())
-        .env_remove("BONE_BASE_URL")
-        .env_remove("BONE_MODEL");
-    let (conn, _child) = bone_proto::client::spawn(cmd).unwrap();
-    let mut tui = Headless::start(
-        conn,
-        RunOptions {
-            clipboard_executable: None,
-            cwd: env.work.path().to_string_lossy().into_owned(),
-            config_dir: Some(env.config.path().to_owned()),
-            resume: None,
-            reload_core: false,
-            reconnect: None,
-        },
-        100,
-        24,
-    )
-    .await
-    .unwrap();
-    tui.type_text("Read both images and the text file.");
-    tui.press("enter").unwrap();
-    env.request(&mut tui).await.tools(&[
-        ("image-a", "read_file", json!({"path":"screen capture.png"})),
-        ("text", "read_file", json!({"path":"notes.txt"})),
-        (
-            "image-b",
-            "read_file",
-            json!({"path":env.work.path().join("screen capture.png")}),
-        ),
-    ]);
-    let next = env.request(&mut tui).await;
-    let messages = next.body["messages"].as_array().unwrap();
+    bone.model
+        .push(Reply::text("Both images and the text arrived in order."));
+    let (mut tui, _child) = stdio_tui(&bone, false).await;
+    tui.send("Read both images and the text file.");
+    tui.wait_text("Both images and the text arrived in order.")
+        .await;
+    let requests = bone.model.requests();
+    assert_eq!(requests.len(), 2);
+    let ids = call_ids(&requests[1]);
+    assert_eq!(ids.len(), 3);
+    let messages = requests[1]["messages"].as_array().unwrap();
     let start = messages
         .iter()
-        .position(|m| m["tool_call_id"] == "image-a")
+        .position(|m| m["tool_call_id"] == ids[0])
         .unwrap();
-    for (index, id) in ["image-a", "text", "image-b"].iter().enumerate() {
+    for (index, id) in ids.iter().enumerate() {
         assert_eq!(messages[start + index]["role"], "tool");
         assert_eq!(messages[start + index]["tool_call_id"], *id);
         assert!(messages[start + index]["content"].is_string());
@@ -852,78 +676,70 @@ async fn read_file_parallel_images_keep_tool_replies_ordered_over_stdio() {
             .contains("plain text")
     );
     assert_eq!(messages.len(), start + 5);
-    for (index, id) in ["image-a", "image-b"].iter().enumerate() {
+    for (index, id) in [&ids[0], &ids[2]].into_iter().enumerate() {
         let msg = &messages[start + 3 + index];
         assert!(msg["content"][0]["text"].as_str().unwrap().contains(id));
-        env.assert_image(msg, None);
+        assert_image(msg, &png(), None);
     }
-    next.answer("Both images and the text arrived in order.");
-    tui.wait_for(WAIT, |s| {
-        s.contains("Both images and the text arrived in order.")
-    })
-    .await
-    .unwrap();
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn read_file_image_errors_are_tool_errors_and_text_only_models_keep_running() {
-    for vision in [true, false] {
-        let mut env = Env::new(vision).await;
-        std::fs::write(
-            env.work.path().join("corrupt.png"),
-            b"\x89PNG\r\n\x1a\ncorrupt",
-        )
-        .unwrap();
-        let oversized = env.work.path().join("oversized.png");
-        std::fs::write(&oversized, &env.png).unwrap();
-        std::fs::OpenOptions::new()
-            .write(true)
-            .open(&oversized)
-            .unwrap()
-            .set_len(bone_media::MAX_IMAGE_BYTES as u64 + 1)
-            .unwrap();
-        let mut tui = env.tui().await;
-        let (_, first) = env.begin(&mut tui).await;
-        let cases = if vision {
+    for supported in [true, false] {
+        let cases: Vec<(&str, &str)> = if supported {
             vec![
                 ("corrupt.png", "cannot read image dimensions"),
                 ("oversized.png", "20 MiB"),
                 ("missing.png", "cannot read"),
             ]
         } else {
-            vec![("screen capture.png", "does not support images")]
+            vec![(SHOT, "does not support images")]
         };
-        let calls: Vec<_> = cases
-            .iter()
-            .map(|(path, _)| (*path, "read_file", json!({"path":path})))
-            .collect();
-        first.tools(&calls);
-        let next = env.request(&mut tui).await;
-        let messages = next.body["messages"].as_array().unwrap();
+        let calls = cases.iter().fold(Reply::default(), |reply, (path, _)| {
+            reply.and_call("read_file", json!({"path": path}))
+        });
+        let bone = launch(
+            vision(supported)
+                .reply(calls)
+                .reply(Reply::text("Tool errors handled; turn still works.")),
+        )
+        .await;
+        std::fs::write(bone.work_path("corrupt.png"), b"\x89PNG\r\n\x1a\ncorrupt").unwrap();
+        let oversized = bone.work_path("oversized.png");
+        std::fs::write(&oversized, png()).unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&oversized)
+            .unwrap()
+            .set_len(bone_media::MAX_IMAGE_BYTES as u64 + 1)
+            .unwrap();
+        let mut tui = bone.tui_sized(100, 24).await;
+        tui.send("first message");
+        tui.wait_text("Tool errors handled; turn still works.")
+            .await;
+        let requests = bone.model.requests();
+        assert_eq!(requests.len(), 2);
+        let ids = call_ids(&requests[1]);
+        assert_eq!(ids.len(), cases.len());
+        let messages = requests[1]["messages"].as_array().unwrap();
         assert!(!messages.iter().any(|m| m["content"].is_array()));
-        for (id, error) in &cases {
+        for (id, (_, error)) in ids.iter().zip(&cases) {
             let result = messages.iter().find(|m| m["tool_call_id"] == *id).unwrap();
             assert!(
                 result["content"].as_str().unwrap().contains(error),
                 "{result}"
             );
         }
-        next.answer("Tool errors handled; turn still works.");
-        tui.wait_for(WAIT, |s| {
-            s.contains("Tool errors handled; turn still works.")
-        })
-        .await
-        .unwrap();
-        let stored = env
-            .client
-            .request::<SessionMessages>(SessionMessagesParams {
-                session_id: env.id().await,
-                tail: None,
-            })
-            .await
-            .unwrap();
-        for message in &stored.messages {
-            if let bone_proto::types::ChatMessage::Tool {
+        let client = rpc(&bone.server).await;
+        let stored = session(&client, &session_id(&client).await).await;
+        let tools: Vec<_> = stored
+            .messages
+            .iter()
+            .filter(|m| matches!(m, ChatMessage::Tool { .. }))
+            .collect();
+        assert_eq!(tools.len(), cases.len());
+        for message in tools {
+            if let ChatMessage::Tool {
                 is_error, images, ..
             } = message
             {
@@ -934,13 +750,12 @@ async fn read_file_image_errors_are_tool_errors_and_text_only_models_keep_runnin
     }
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn read_file_result_hook_rejection_does_not_deliver_images() {
-    let mut env = Env::new(true).await;
-    let path = env.config.path().join("core.lua");
-    let mut config = std::fs::read_to_string(&path).unwrap();
-    config.push_str(
-        r#"
+    let bone = launch(
+        vision(true)
+            .core_lua(
+                r#"
 bone.hook("tool_result", function(ev)
     if ev.name == "read_file" then
         assert(#ev.images == 1 and ev.images[1].data == nil)
@@ -948,27 +763,21 @@ bone.hook("tool_result", function(ev)
     end
 end)
 "#,
-    );
-    std::fs::write(path, config).unwrap();
-    env.client.request::<CoreReload>(Empty {}).await.unwrap();
-    let mut tui = env.tui().await;
-    let (_, first) = env.begin(&mut tui).await;
-    first.tools(&[(
-        "refused-image",
-        "read_file",
-        json!({"path":"screen capture.png"}),
-    )]);
-    let next = env.request(&mut tui).await;
-    let messages = next.body["messages"].as_array().unwrap();
+            )
+            .reply(Reply::call("read_file", json!({"path": SHOT})))
+            .reply(Reply::text("Rejected image stayed out of the request.")),
+    )
+    .await;
+    let mut tui = bone.tui_sized(100, 24).await;
+    tui.send("first message");
+    tui.wait_text("Rejected image stayed out of the request.")
+        .await;
+    let requests = bone.model.requests();
+    assert_eq!(requests.len(), 2);
+    let messages = requests[1]["messages"].as_array().unwrap();
     assert_eq!(
         messages.last().unwrap()["content"],
         "Image result refused by hook"
     );
     assert!(!messages.iter().any(|m| m["content"].is_array()));
-    next.answer("Rejected image stayed out of the request.");
-    tui.wait_for(WAIT, |s| {
-        s.contains("Rejected image stayed out of the request.")
-    })
-    .await
-    .unwrap();
 }

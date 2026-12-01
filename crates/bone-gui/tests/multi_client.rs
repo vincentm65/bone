@@ -1,217 +1,116 @@
+#[cfg(unix)]
 use std::path::Path;
+#[cfg(unix)]
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
-use bone_core::Core;
-use bone_core::scripting;
-use bone_gui::GuiOptions;
-use bone_server::Server;
-use bone_tui::RunOptions;
-use serde_json::json;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
+use bone_testkit::{Bone, Gui, Reply, Setup, json};
 
-const WAIT: Duration = Duration::from_secs(10);
+const ASK_FIRST: &str = r#"
+bone.hook("tool_call", function(ev)
+  local answer = bone.ask({ title = "Allow " .. ev.name .. "?", options = { "allow", "deny" } })
+  if answer ~= "allow" then return { deny = "The user denied this tool call." } end
+end)
+"#;
 
-async fn fake_model(bodies: Vec<String>) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move {
-        for body in bodies {
-            let (mut sock, _) = listener.accept().await.unwrap();
-            let mut buf = Vec::new();
-            let mut chunk = [0u8; 4096];
-            loop {
-                let n = sock.read(&mut chunk).await.unwrap();
-                buf.extend_from_slice(&chunk[..n]);
-                if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                    let head = String::from_utf8_lossy(&buf[..i]).to_lowercase();
-                    let len: usize = head
-                        .lines()
-                        .find_map(|l| l.strip_prefix("content-length:"))
-                        .map(|v| v.trim().parse().unwrap())
-                        .unwrap();
-                    while buf.len() < i + 4 + len {
-                        let n = sock.read(&mut chunk).await.unwrap();
-                        buf.extend_from_slice(&chunk[..n]);
-                    }
-                    break;
-                }
-            }
-            let resp = format!(
-                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n{body}"
-            );
-            sock.write_all(resp.as_bytes()).await.unwrap();
-            sock.shutdown().await.unwrap();
-        }
+const TUI_POPUP: &str = r#"
+bone.on("ask/requested", function(ev)
+  local popup
+  popup = bone.ui.popup({ lines = { ev.question.title }, guard = 0,
+    keys = { y = function()
+      bone.request("ask/respond", { ask_id = ev.ask_id, answer = "allow" })
+      bone.ui.close(popup)
+    end } })
+  bone.on("ask/resolved", function(r)
+    if r.ask_id == ev.ask_id then bone.ui.close(popup) end
+  end)
+end)
+"#;
+
+fn base() -> Setup {
+    Bone::setup().config_file("gui-library", "standard\n")
+}
+
+fn shell(command: &str) -> Reply {
+    Reply::call("shell", json!({ "command": command }))
+}
+
+fn session_of(gui: &Gui) -> String {
+    let state = gui.state();
+    state.chats[state.current].session_id().unwrap().to_owned()
+}
+
+async fn finished(gui: &mut Gui, text: &str) {
+    gui.wait_state(&format!("{text:?} and an idle GUI"), |g| {
+        g.transcript().contains(text) && !g.running()
+    })
+    .await;
+}
+
+fn lagged(gui: &mut Gui) {
+    gui.inner().gui.handle_event(&bone_proto::client::Event {
+        method: "session/updated".into(),
+        params: Some(json!({ "session_id": "", "reason": "lagged" })),
     });
-    url
 }
 
-fn text(s: &str) -> String {
-    let chunk = json!({"choices":[{"delta":{"content": s}}]});
-    format!("data: {chunk}\n\ndata: [DONE]\n\n")
-}
-
-fn shell(id: &str, command: &str) -> String {
-    let args = json!({ "command": command }).to_string();
-    let chunk = json!({"choices":[{"delta":{"tool_calls":[
-        {"index":0,"id":id,"function":{"name":"shell","arguments":args}}
-    ]}}]});
-    format!("data: {chunk}\n\ndata: [DONE]\n\n")
-}
-
-struct Env {
-    config: tempfile::TempDir,
-    work: tempfile::TempDir,
-    server: Server,
-}
-
-#[derive(PartialEq)]
-enum Ask {
-    No,
-    TuiPopup,
-    GuiOnly,
-}
-
-async fn env(bodies: Vec<String>, ask: Ask) -> Env {
-    let url = fake_model(bodies).await;
-    let config = tempfile::tempdir().unwrap();
-    let mut core =
-        format!(r#"bone.config.providers.fake = {{ base_url = "{url}", model = "fake" }}"#);
-    if ask != Ask::No {
-        core.push_str(
-            r#"
-            bone.hook("tool_call", function(ev)
-              local answer = bone.ask({ title = "Allow " .. ev.name .. "?", options = { "allow", "deny" } })
-              if answer ~= "allow" then return { deny = "The user denied this tool call." } end
-            end)
-            "#,
-        );
-    }
-    if ask == Ask::TuiPopup {
-        std::fs::write(
-            config.path().join("tui.lua"),
-            r#"
-            bone.on("ask/requested", function(ev)
-              local popup
-              popup = bone.ui.popup({ lines = { ev.question.title }, guard = 0,
-                keys = { y = function()
-                  bone.request("ask/respond", { ask_id = ev.ask_id, answer = "allow" })
-                  bone.ui.close(popup)
-                end } })
-              bone.on("ask/resolved", function(r)
-                if r.ask_id == ev.ask_id then bone.ui.close(popup) end
-              end)
-            end)
-            "#,
-        )
-        .unwrap();
-    }
-    std::fs::write(config.path().join("core.lua"), core).unwrap();
-    std::fs::write(config.path().join("gui-library"), "standard\n").unwrap();
-    let work = tempfile::tempdir().unwrap();
-    let loaded = scripting::load_with(config.path(), &|_| None).unwrap();
-    let server = Server::new(Arc::new(Core::from_loaded(loaded)));
-    Env {
-        config,
-        work,
-        server,
-    }
-}
-
-impl Env {
-    async fn tui(&self) -> bone_tui::Headless {
-        let opts = RunOptions {
-            clipboard_executable: None,
-            cwd: self.cwd(),
-            config_dir: Some(self.config.path().to_owned()),
-            resume: None,
-            reload_core: true,
-            reconnect: None,
-        };
-        bone_tui::Headless::start(self.server.connect_in_process(), opts, 100, 30)
-            .await
-            .unwrap()
-    }
-
-    async fn gui(&self) -> bone_gui::Headless {
-        let opts = GuiOptions {
-            cwd: self.cwd(),
-            reconnect: None,
-            config_dir: Some(self.config.path().to_owned()),
-        };
-        let gui = bone_gui::Headless::start(self.server.connect_in_process(), opts, 1000.0, 700.0)
-            .await
-            .unwrap();
-        assert!(
-            gui.gui.lua_errors().is_empty(),
-            "{:?}",
-            gui.gui.lua_errors()
-        );
-        gui
-    }
-
-    fn cwd(&self) -> String {
-        self.work.path().to_string_lossy().into_owned()
-    }
-}
-
-fn session_of(gui: &bone_gui::Gui) -> String {
-    gui.chats[gui.current].session_id().unwrap().to_owned()
-}
-
-fn idle(gui: &bone_gui::Gui) -> bool {
-    !gui.running()
+fn add_stale_notice(gui: &mut Gui) {
+    let state = &mut gui.inner().gui;
+    let cur = state.current;
+    state.chats[cur].notice("stale".into(), false);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn both_clients_drive_one_session() {
-    let e = env(vec![text("hi gui"), text("hi tui")], Ask::No).await;
-    let mut gui = e.gui().await;
-    let mut tui = e.tui().await;
+    let bone = base()
+        .reply(Reply::text("hi gui"))
+        .reply(Reply::text("hi tui"))
+        .start()
+        .await;
+    let mut gui = bone.gui().await;
+    let mut tui = bone.tui_sized(100, 30).await;
 
     gui.send("hello from gui");
-    gui.wait_for(WAIT, |g| g.transcript().contains("hi gui") && idle(g))
-        .await
-        .unwrap();
-    let id = session_of(&gui.gui);
+    finished(&mut gui, "hi gui").await;
+    let id = session_of(&gui);
 
-    tui.open_session(id.clone());
-    tui.wait_for(WAIT, |s| {
+    tui.inner().open_session(id.clone());
+    tui.wait_until("the TUI to attach", |s| {
         s.contains("hello from gui") && s.contains("hi gui")
     })
-    .await
-    .unwrap_or_else(|s| panic!("TUI did not attach:\n{s}"));
+    .await;
 
-    tui.type_text("hello from tui\n");
-    gui.wait_for(WAIT, |g| {
-        g.transcript().contains("hello from tui") && g.transcript().contains("hi tui") && idle(g)
+    tui.send("hello from tui");
+    gui.wait_state("the GUI to see the TUI's turn", |g| {
+        let t = g.transcript();
+        t.contains("hello from tui") && t.contains("hi tui") && !g.running()
     })
-    .await
-    .unwrap_or_else(|t| panic!("GUI did not see the TUI's turn:\n{t}"));
-    tui.wait_for(WAIT, |s| s.contains("hi tui")).await.unwrap();
-    assert_eq!(session_of(&gui.gui), id);
+    .await;
+    tui.wait_text("hi tui").await;
+    assert_eq!(session_of(&gui), id);
+
+    let sent = bone.model.requests();
+    assert_eq!(sent.len(), 2);
+    let second = sent[1].to_string();
+    assert!(second.contains("hello from gui"), "{second}");
+    assert!(second.contains("hello from tui"), "{second}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn events_arrive_in_order() {
-    let e = env(
-        vec![shell("c1", "echo tool-ran"), text("all done")],
-        Ask::No,
-    )
-    .await;
-    let mut gui = e.gui().await;
-    let mut tui = e.tui().await;
+    let bone = base()
+        .reply(shell("echo tool-ran"))
+        .reply(Reply::text("all done"))
+        .start()
+        .await;
+    let mut gui = bone.gui().await;
+    let mut tui = bone.tui_sized(100, 30).await;
     gui.send("run something");
-    gui.wait_for(WAIT, |g| {
-        g.transcript().contains("Ran echo tool-ran")
-            && g.transcript().contains("all done")
-            && idle(g)
+    gui.wait_state("the tool run and the answer", |g| {
+        let t = g.transcript();
+        t.contains("Ran echo tool-ran") && t.contains("all done") && !g.running()
     })
-    .await
-    .unwrap();
-    let live = gui.gui.transcript();
+    .await;
+    let live = gui.transcript();
     let order: Vec<_> = ["run something", "Ran echo tool-ran", "all done"]
         .iter()
         .map(|s| {
@@ -221,199 +120,113 @@ async fn events_arrive_in_order() {
         .collect();
     assert!(order.is_sorted(), "out of order:\n{live}");
 
-    tui.settle(Duration::from_millis(50)).await;
-    tui.open_session(session_of(&gui.gui));
+    tui.settle().await;
+    tui.inner().open_session(session_of(&gui));
     let screen = tui
-        .wait_for(WAIT, |s| {
+        .wait_until("the TUI to show the finished turn", |s| {
             s.contains("Ran 1 shell command") && s.contains("all done")
         })
-        .await
-        .unwrap();
+        .await;
     assert_eq!(screen.matches("all done").count(), 1, "{screen}");
 
-    let cur = gui.gui.current;
-    gui.gui.chats[cur].notice("stale".into(), false);
-    lagged(&mut gui.gui);
-    gui.wait_for(WAIT, |g| !g.transcript().contains("stale"))
-        .await
-        .unwrap();
-    assert_eq!(gui.gui.transcript(), live);
+    add_stale_notice(&mut gui);
+    lagged(&mut gui);
+    gui.wait_state("the stale notice to go", |g| {
+        !g.transcript().contains("stale")
+    })
+    .await;
+    assert_eq!(gui.transcript(), live);
+    assert_eq!(bone.model.requests().len(), 2);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_summary_counts_calls_whose_view_gives_a_many_phrase() {
-    let e = env(
-        vec![
-            shell("c1", "echo one"),
-            shell("c2", "echo two"),
-            shell("c3", "echo three"),
-            text("all done"),
-        ],
-        Ask::No,
-    )
-    .await;
-    let mut gui = e.gui().await;
-    gui.gui
-        .run_lua(
-            "t",
-            "bone.ui.tool_views.shell = function(item, ctx)
-               if ctx.summary then
-                 return { summary = 'said ' .. item.arguments.command:sub(6), many = 'said %d words' }
-               end
-             end",
-        )
-        .unwrap();
+    let bone = base()
+        .reply(shell("echo one"))
+        .reply(shell("echo two"))
+        .reply(shell("echo three"))
+        .reply(Reply::text("all done"))
+        .start()
+        .await;
+    let mut gui = bone.gui().await;
+    gui.lua(
+        "bone.ui.tool_views.shell = function(item, ctx)
+           if ctx.summary then
+             return { summary = 'said ' .. item.arguments.command:sub(6), many = 'said %d words' }
+           end
+         end",
+    );
     gui.send("say them");
-    gui.wait_for(WAIT, |g| g.transcript().contains("all done") && idle(g))
-        .await
-        .unwrap();
-    gui.wait_for(WAIT, |g| g.transcript().contains("Said 3 words"))
-        .await
-        .unwrap();
-    assert!(!gui.gui.transcript().contains("said one"));
+    finished(&mut gui, "all done").await;
+    gui.wait_state("the many phrase", |g| {
+        g.transcript().contains("Said 3 words")
+    })
+    .await;
+    assert!(!gui.transcript().contains("said one"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_question_answered_in_one_client_closes_in_the_other() {
-    let e = env(
-        vec![shell("c1", "echo allowed"), text("finished")],
-        Ask::TuiPopup,
-    )
-    .await;
-    let mut gui = e.gui().await;
-    let mut tui = e.tui().await;
+    let bone = base()
+        .core_lua(ASK_FIRST)
+        .tui_lua(TUI_POPUP)
+        .reply(shell("echo allowed"))
+        .reply(Reply::text("finished"))
+        .start()
+        .await;
+    let mut gui = bone.gui().await;
+    let mut tui = bone.tui_sized(100, 30).await;
     gui.send("needs approval");
-    gui.wait_for(WAIT, |g| !g.asks.is_empty()).await.unwrap();
-    let ask = gui.gui.asks.values().next().unwrap().clone();
+    gui.wait_state("the question", |g| !g.asks.is_empty()).await;
+    let ask = gui.state().asks.values().next().unwrap().clone();
     assert_eq!(ask.question["title"], "Allow shell?");
 
-    tui.wait_for(WAIT, |s| s.contains("Allow shell?"))
-        .await
-        .unwrap();
+    tui.wait_text("Allow shell?").await;
     assert_eq!(tui.context(), "popup");
-    tui.press("y").unwrap();
+    tui.press("y");
 
-    gui.wait_for(WAIT, |g| g.asks.is_empty()).await.unwrap();
-    gui.wait_for(WAIT, |g| g.transcript().contains("finished") && idle(g))
-        .await
-        .unwrap();
-    gui.wait_for(WAIT, |g| g.transcript().contains("Ran echo allowed"))
-        .await
-        .unwrap();
-    gui.gui.answer(ask.ask_id, json!("allow"));
-    gui.wait_for(WAIT, |g| g.status.as_ref().is_some_and(|s| s.error))
-        .await
-        .unwrap();
+    gui.wait_state("the question to close", |g| g.asks.is_empty())
+        .await;
+    finished(&mut gui, "finished").await;
+    gui.wait_state("the tool summary", |g| {
+        g.transcript().contains("Ran echo allowed")
+    })
+    .await;
+    gui.inner().gui.answer(ask.ask_id, json!("allow"));
+    gui.wait_state("an error for the stale answer", |g| {
+        g.status.as_ref().is_some_and(|s| s.error)
+    })
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_lagging_gui_reloads_its_chats() {
-    let e = env(vec![text("first answer")], Ask::No).await;
-    let mut gui = e.gui().await;
+    let bone = base().reply(Reply::text("first answer")).start().await;
+    let mut gui = bone.gui().await;
     gui.send("question");
-    gui.wait_for(WAIT, |g| g.transcript().contains("first answer") && idle(g))
-        .await
-        .unwrap();
-    let saved = gui.gui.transcript();
-    let cur = gui.gui.current;
-    gui.gui.chats[cur].notice("stale".into(), false);
-    gui.gui.view.invalidate();
-    gui.frame();
-    assert!(gui.gui.transcript().contains("stale"));
+    finished(&mut gui, "first answer").await;
+    let saved = gui.transcript();
+    add_stale_notice(&mut gui);
+    gui.inner().gui.view.invalidate();
+    gui.inner().frame();
+    assert!(gui.transcript().contains("stale"));
 
-    lagged(&mut gui.gui);
-    gui.wait_for(WAIT, |g| !g.transcript().contains("stale"))
-        .await
-        .unwrap();
-    assert_eq!(gui.gui.transcript(), saved);
-}
-
-fn lagged(gui: &mut bone_gui::Gui) {
-    gui.handle_event(&bone_proto::client::Event {
-        method: "session/updated".into(),
-        params: Some(json!({ "session_id": "", "reason": "lagged" })),
-    });
+    lagged(&mut gui);
+    gui.wait_state("the stale notice to go", |g| {
+        !g.transcript().contains("stale")
+    })
+    .await;
+    assert_eq!(gui.transcript(), saved);
 }
 
 #[cfg(unix)]
-#[tokio::test(flavor = "multi_thread")]
-async fn reconnecting_restores_everything() {
-    let e = env(
-        vec![shell("c1", "echo approved"), text("after the steer")],
-        Ask::GuiOnly,
-    )
-    .await;
-    let dir = tempfile::tempdir().unwrap();
-    let core_sock = dir.path().join("core.sock");
-    let listener = bone_server::Listener::bind(&core_sock).await.unwrap();
-    let server = e.server.clone();
-    tokio::spawn(async move { listener.run(&server).await });
-    let gui_sock = dir.path().join("gui.sock");
-    let proxy = Proxy::start(&gui_sock, &core_sock);
-
-    let opts = GuiOptions {
-        cwd: e.cwd(),
-        reconnect: Some(gui_sock.clone()),
-        config_dir: Some(e.config.path().to_owned()),
-    };
-    let conn = bone_proto::client::connect(&gui_sock).await.unwrap();
-    let mut gui = bone_gui::Headless::start(conn, opts, 1000.0, 700.0)
+async fn gui_on(bone: &Bone, sock: &Path) -> Gui {
+    let conn = bone_proto::client::connect(sock).await.unwrap();
+    let opts = bone.gui_options(Some(sock.to_owned()));
+    let ui = bone_gui::Headless::start(conn, opts, 1000.0, 700.0)
         .await
         .unwrap();
-    let mut tui = e.tui().await;
-
-    gui.send("start a turn");
-    gui.wait_for(WAIT, |g| !g.asks.is_empty()).await.unwrap();
-    let id = session_of(&gui.gui);
-
-    proxy.cut();
-    gui.wait_for(WAIT, |g| {
-        g.status
-            .as_ref()
-            .is_some_and(|s| s.text.contains("reconnecting"))
-    })
-    .await
-    .unwrap();
-    tui.settle(Duration::from_millis(50)).await;
-    tui.open_session(id.clone());
-    tui.wait_for(WAIT, |s| s.contains("start a turn"))
-        .await
-        .unwrap();
-    tui.type_text("steer from tui\n");
-    tui.wait_for(WAIT, |s| s.contains("steer from tui"))
-        .await
-        .unwrap();
-
-    gui.wait_for(WAIT, |g| {
-        let c = &g.chats[g.current];
-        g.status
-            .as_ref()
-            .is_some_and(|s| s.text.contains("reconnected"))
-            && c.turn.is_some()
-            && c.queue.len() == 1
-            && !g.asks.is_empty()
-            && g.transcript().contains("start a turn")
-    })
-    .await
-    .unwrap_or_else(|t| panic!("not restored:\n{t}"));
-    assert_eq!(
-        gui.gui.chats[gui.gui.current].queue[0].text,
-        "steer from tui"
-    );
-
-    let ask_id = *gui.gui.asks.keys().next().unwrap();
-    gui.gui.answer(ask_id, json!("allow"));
-    gui.wait_for(WAIT, |g| {
-        g.transcript().contains("after the steer") && idle(g)
-    })
-    .await
-    .unwrap();
-    gui.wait_for(WAIT, |g| {
-        let t = g.transcript();
-        t.contains("Ran echo approved") && t.contains("steer from tui")
-    })
-    .await
-    .unwrap_or_else(|t| panic!("{t}"));
+    Gui::adopt(ui)
 }
 
 #[cfg(unix)]
@@ -457,71 +270,101 @@ impl Proxy {
 }
 
 #[cfg(unix)]
-async fn serve(
-    server: Server,
-    sock: std::path::PathBuf,
-) -> tokio::task::JoinHandle<std::io::Result<()>> {
-    let listener = bone_server::Listener::bind(&sock).await.unwrap();
-    tokio::spawn(async move { listener.run(&server).await })
+#[tokio::test(flavor = "multi_thread")]
+async fn reconnecting_restores_everything() {
+    let bone = base()
+        .core_lua(ASK_FIRST)
+        .reply(shell("echo approved"))
+        .reply(Reply::text("after the steer"))
+        .start()
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let core_sock = dir.path().join("core.sock");
+    let _listener = bone.listen(&core_sock).await;
+    let gui_sock = dir.path().join("gui.sock");
+    let proxy = Proxy::start(&gui_sock, &core_sock);
+
+    let mut gui = gui_on(&bone, &gui_sock).await;
+    let mut tui = bone.tui_sized(100, 30).await;
+
+    gui.send("start a turn");
+    gui.wait_state("the question", |g| !g.asks.is_empty()).await;
+    let id = session_of(&gui);
+
+    proxy.cut();
+    gui.wait_state("the GUI to start reconnecting", |g| {
+        g.status
+            .as_ref()
+            .is_some_and(|s| s.text.contains("reconnecting"))
+    })
+    .await;
+    tui.settle().await;
+    tui.inner().open_session(id.clone());
+    tui.wait_text("start a turn").await;
+    tui.send("steer from tui");
+    tui.wait_text("steer from tui").await;
+
+    gui.wait_state("everything to be restored", |g| {
+        let c = &g.chats[g.current];
+        g.status
+            .as_ref()
+            .is_some_and(|s| s.text.contains("reconnected"))
+            && c.turn.is_some()
+            && c.queue.len() == 1
+            && !g.asks.is_empty()
+            && g.transcript().contains("start a turn")
+    })
+    .await;
+    let state = gui.state();
+    assert_eq!(state.chats[state.current].queue[0].text, "steer from tui");
+
+    let ask_id = *gui.state().asks.keys().next().unwrap();
+    gui.inner().gui.answer(ask_id, json!("allow"));
+    finished(&mut gui, "after the steer").await;
+    gui.wait_state("the tool summary and the steer", |g| {
+        let t = g.transcript();
+        t.contains("Ran echo approved") && t.contains("steer from tui")
+    })
+    .await;
 }
 
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_restarted_server_gives_back_the_session() {
-    let e = env(vec![text("first answer")], Ask::No).await;
+    let mut bone = base().reply(Reply::text("first answer")).start().await;
     let dir = tempfile::tempdir().unwrap();
     let first = dir.path().join("first.sock");
-    let task = serve(e.server.clone(), first.clone()).await;
+    let task = bone.listen(&first).await;
     let gui_sock = dir.path().join("gui.sock");
     let proxy = Proxy::start(&gui_sock, &first);
-    let opts = GuiOptions {
-        cwd: e.cwd(),
-        reconnect: Some(gui_sock.clone()),
-        config_dir: Some(e.config.path().to_owned()),
-    };
-    let conn = bone_proto::client::connect(&gui_sock).await.unwrap();
-    let mut gui = bone_gui::Headless::start(conn, opts, 1000.0, 700.0)
-        .await
-        .unwrap();
+    let mut gui = gui_on(&bone, &gui_sock).await;
     gui.send("before the restart");
-    gui.wait_for(WAIT, |g| g.transcript().contains("first answer") && idle(g))
-        .await
-        .unwrap();
-    let id = session_of(&gui.gui);
+    finished(&mut gui, "first answer").await;
+    let id = session_of(&gui);
 
     task.abort();
     proxy.cut();
-    let url = fake_model(vec![text("after the restart")]).await;
-    std::fs::write(
-        e.config.path().join("core.lua"),
-        format!(r#"bone.config.providers.fake = {{ base_url = "{url}", model = "fake" }}"#),
-    )
-    .unwrap();
-    let loaded = scripting::load_with(e.config.path(), &|_| None).unwrap();
+    bone.model.push(Reply::text("after the restart"));
+    bone.restart();
     let second = dir.path().join("second.sock");
-    let _task = serve(
-        Server::new(Arc::new(Core::from_loaded(loaded))),
-        second.clone(),
-    )
-    .await;
+    let _task = bone.listen(&second).await;
     proxy.retarget(&second);
 
-    gui.wait_for(WAIT, |g| {
+    gui.wait_state("the GUI to reconnect", |g| {
         g.status
             .as_ref()
             .is_some_and(|s| s.text.contains("reconnected"))
     })
-    .await
-    .unwrap();
-    gui.wait_for(WAIT, |g| g.transcript().contains("first answer"))
-        .await
-        .unwrap_or_else(|t| panic!("the session did not come back:\n{t}"));
-    assert_eq!(session_of(&gui.gui), id);
-    assert!(idle(&gui.gui), "no turn survives a restart");
-    gui.send("and now");
-    gui.wait_for(WAIT, |g| {
-        g.transcript().contains("after the restart") && idle(g)
+    .await;
+    gui.wait_state("the session to come back", |g| {
+        g.transcript().contains("first answer")
     })
-    .await
-    .unwrap();
+    .await;
+    assert_eq!(session_of(&gui), id);
+    assert!(!gui.state().running(), "no turn survives a restart");
+    gui.send("and now");
+    finished(&mut gui, "after the restart").await;
+    let sent = bone.model.requests();
+    assert_eq!(sent.len(), 2);
+    assert!(sent[1].to_string().contains("before the restart"));
 }

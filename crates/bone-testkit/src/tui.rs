@@ -59,8 +59,38 @@ impl Tui {
         Tui { ui }
     }
 
+    pub fn wrap(ui: Headless) -> Tui {
+        Tui { ui }
+    }
+
     pub fn inner(&mut self) -> &mut Headless {
         &mut self.ui
+    }
+
+    pub fn prompt_text(&self) -> String {
+        self.ui.prompt_text()
+    }
+
+    pub fn image_count(&self) -> usize {
+        self.ui.images().len()
+    }
+
+    pub async fn attach(&mut self, path: impl Into<std::path::PathBuf>) {
+        let count = self.image_count() + 1;
+        self.ui.attach_file(path.into());
+        self.wait_images(count).await;
+    }
+
+    pub async fn wait_images(&mut self, count: usize) {
+        let deadline = tokio::time::Instant::now() + WAIT;
+        while self.image_count() != count {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "timed out waiting for {count} attached images; the screen was:\n{}",
+                self.ui.screen()
+            );
+            self.settle().await;
+        }
     }
 
     pub fn send(&mut self, text: &str) {
