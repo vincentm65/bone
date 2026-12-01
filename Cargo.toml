@@ -17,6 +17,7 @@ bone-tui = { path = "crates/bone-tui" }
 bone-gui = { path = "crates/bone-gui" }
 bone-ui = { path = "crates/bone-ui" }
 bone-media = { path = "crates/bone-media" }
+bone-testkit = { path = "crates/bone-testkit" }
 base64 = "0.22"
 bitflags = "2"
 ring = "0.17"

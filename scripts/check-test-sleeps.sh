@@ -12,7 +12,7 @@ counts() {
     | grep -E '(/tests/|tests?\.rs$)' \
     | while read -r f; do
         n=$(grep -cE "$pattern" "$f" || true)
-        [ "$n" -gt 0 ] && echo "$f $n"
+        if [ "$n" -gt 0 ]; then echo "$f $n"; fi
       done
 }
 

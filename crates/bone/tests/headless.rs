@@ -266,6 +266,16 @@ async fn signals_end_the_shell_jobs_too() {
         std::fs::write(data.path().join("core.lua"), lua).unwrap();
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_bone"));
         cmd.env("BONE_CONFIG_DIR", data.path()).arg("--headless");
+        unsafe {
+            cmd.pre_exec(|| {
+                for s in [libc::SIGHUP, libc::SIGINT, libc::SIGTERM] {
+                    if libc::signal(s, libc::SIG_DFL) == libc::SIG_ERR {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                }
+                Ok(())
+            })
+        };
         let (conn, mut child) = spawn(cmd).unwrap();
         let (client, _events) = Client::new(conn);
         client.initialize("test").await.unwrap();

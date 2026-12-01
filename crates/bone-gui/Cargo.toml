@@ -24,6 +24,7 @@ rfd = { version = "0.17.2", default-features = false, features = ["xdg-portal"] 
 cocoa = "0.26"
 
 [dev-dependencies]
+bone-testkit = { workspace = true, features = ["gui"] }
 bone-core.workspace = true
 bone-server.workspace = true
 bone-tui.workspace = true

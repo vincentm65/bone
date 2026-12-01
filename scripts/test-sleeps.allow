@@ -7,4 +7,3 @@ crates/bone-gui/tests/perf.rs 2
 crates/bone-tui/src/tests.rs 1
 crates/bone/tests/headless.rs 5
 crates/bone/tests/images.rs 1
-crates/bone/tests/tui.rs 3

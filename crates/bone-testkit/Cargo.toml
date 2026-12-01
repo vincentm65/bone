@@ -1,0 +1,19 @@
+[package]
+name = "bone-testkit"
+description = "Drives bone in tests: a scripted fake model, a core in a temp dir, and headless TUI and GUI drivers"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[features]
+gui = ["dep:bone-gui"]
+
+[dependencies]
+bone-core.workspace = true
+bone-server.workspace = true
+bone-tui.workspace = true
+bone-gui = { workspace = true, optional = true }
+serde_json.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "net", "time", "io-util"] }

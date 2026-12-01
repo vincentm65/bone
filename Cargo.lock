@@ -695,6 +695,7 @@ dependencies = [
  "bone-media",
  "bone-proto",
  "bone-server",
+ "bone-testkit",
  "bone-tui",
  "embed-resource",
  "image",
@@ -737,6 +738,7 @@ dependencies = [
  "bone-media",
  "bone-proto",
  "bone-server",
+ "bone-testkit",
  "bone-tui",
  "bone-ui",
  "cocoa 0.26.0",
@@ -793,6 +795,19 @@ dependencies = [
  "tempfile",
  "tokio",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "bone-testkit"
+version = "3.0.13"
+dependencies = [
+ "bone-core",
+ "bone-gui",
+ "bone-server",
+ "bone-tui",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

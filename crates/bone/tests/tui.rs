@@ -1,261 +1,114 @@
-use std::sync::Arc;
-use std::time::Duration;
+use bone_testkit::{Bone, Reply, eventually, json};
 
-use bone_core::Core;
-use bone_core::scripting;
-use bone_server::Server;
-use bone_tui::{Headless, RunOptions};
-use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
+const ASK_POPUP: &str = r#"
+bone.o.tool_detail = "rows"
+bone.on("ask/requested", function(ev)
+  local popup
+  local function answer(value)
+    return function()
+      bone.request("ask/respond", { ask_id = ev.ask_id, answer = value })
+      bone.ui.close(popup)
+    end
+  end
+  popup = bone.ui.popup({ lines = { ev.question.title },
+    keys = { y = answer("allow"), n = answer("deny") } })
+end)
+"#;
 
-const WAIT: Duration = Duration::from_secs(10);
-
-async fn until(tui: &mut Headless, expr: &str) {
-    let deadline = std::time::Instant::now() + WAIT;
-    while tui.eval(expr).as_deref() != Ok("true") {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "timed out waiting for {expr}:\n{}",
-            tui.screen()
-        );
-        tui.settle(Duration::from_millis(20)).await;
-    }
-}
-
-async fn fake_model(bodies: Vec<String>) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move {
-        let mut bodies = bodies.into_iter().peekable();
-        while bodies.peek().is_some() {
-            let (mut sock, _) = listener.accept().await.unwrap();
-            let mut buf = Vec::new();
-            let mut chunk = [0u8; 4096];
-            let post = loop {
-                let n = sock.read(&mut chunk).await.unwrap();
-                buf.extend_from_slice(&chunk[..n]);
-                if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                    let head = String::from_utf8_lossy(&buf[..i]).to_lowercase();
-                    if !head.starts_with("post") {
-                        break false;
-                    }
-                    let len: usize = head
-                        .lines()
-                        .find_map(|l| l.strip_prefix("content-length:"))
-                        .map(|v| v.trim().parse().unwrap())
-                        .unwrap();
-                    while buf.len() < i + 4 + len {
-                        let n = sock.read(&mut chunk).await.unwrap();
-                        buf.extend_from_slice(&chunk[..n]);
-                    }
-                    break true;
-                }
-            };
-            let resp = match post {
-                true => format!(
-                    "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n{}",
-                    bodies.next().unwrap()
-                ),
-                false => "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
-                    .into(),
-            };
-            sock.write_all(resp.as_bytes()).await.unwrap();
-            sock.shutdown().await.unwrap();
-        }
-    });
-    url
-}
-
-fn sse(chunks: &[Value]) -> String {
-    let mut out: String = chunks.iter().map(|c| format!("data: {c}\n\n")).collect();
-    out.push_str("data: [DONE]\n\n");
-    out
-}
-
-struct Env {
-    config: tempfile::TempDir,
-    work: tempfile::TempDir,
-    server: Server,
-}
-
-async fn env(bodies: Vec<String>, approval: bool) -> Env {
-    let url = fake_model(bodies).await;
-    let config = tempfile::tempdir().unwrap();
-    if approval {
-        std::fs::write(
-            config.path().join("tui.lua"),
-            r#"
-            bone.o.tool_detail = "rows"
-            bone.on("ask/requested", function(ev)
-              local popup
-              local function answer(value)
-                return function()
-                  bone.request("ask/respond", { ask_id = ev.ask_id, answer = value })
-                  bone.ui.close(popup)
-                end
-              end
-              popup = bone.ui.popup({ lines = { ev.question.title }, guard = 300,
-                keys = { y = answer("allow"), n = answer("deny") } })
-            end)
-        "#,
-        )
-        .unwrap();
-    }
-    std::fs::write(
-        config.path().join("core.lua"),
-        format!(r#"bone.config.providers.fake = {{ base_url = "{url}", model = "fake" }}"#),
-    )
-    .unwrap();
-    if approval {
-        let path = config.path().join("core.lua");
-        let mut source = std::fs::read_to_string(&path).unwrap();
-        source.push_str(
-            r#"
-            bone.hook("tool_call", function(ev)
-              local answer = bone.ask({ title = "Allow " .. ev.name .. "?" })
-              if answer ~= "allow" then return { deny = "The user denied this tool call." } end
-            end)
-        "#,
-        );
-        std::fs::write(path, source).unwrap();
-    }
-    let work = tempfile::tempdir().unwrap();
-    let loaded = scripting::load_with(config.path(), &|_| None).unwrap();
-    let server = Server::new(Arc::new(Core::from_loaded(loaded)));
-    Env {
-        config,
-        work,
-        server,
-    }
-}
-
-impl Env {
-    async fn tui(&self, resume: Option<Option<String>>) -> Headless {
-        let opts = RunOptions {
-            clipboard_executable: None,
-            cwd: self.work.path().to_string_lossy().into_owned(),
-            config_dir: Some(self.config.path().to_owned()),
-            resume,
-            reload_core: true,
-            reconnect: None,
-        };
-        Headless::start(self.server.connect_in_process(), opts, 80, 24)
-            .await
-            .unwrap()
-    }
-}
+const ASK_BEFORE_TOOLS: &str = r#"
+bone.hook("tool_call", function(ev)
+  local answer = bone.ask({ title = "Allow " .. ev.name .. "?" })
+  if answer ~= "allow" then return { deny = "The user denied this tool call." } end
+end)
+"#;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn full_turn_with_approval_then_resume() {
-    let e = env(vec![
-        sse(&[
-            json!({"choices":[{"delta":{"reasoning_content":"I'll run it."}}]}),
-            json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"shell","arguments":"{\"command\":\"echo hello && seq 1 9\"}"}}]}}]}),
-            json!({"choices":[],"usage":{"prompt_tokens":900,"completion_tokens":30}}),
-        ]),
-        sse(&[
-            json!({"choices":[{"delta":{"content":"## Done\n\n- printed `hello`\n- counted to **9**"}}]}),
-            json!({"choices":[],"usage":{"prompt_tokens":1500,"completion_tokens":20}}),
-        ]),
-        sse(&[json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"write_file","arguments":"{\"path\":\"x.txt\",\"content\":\"hi\"}"}}]}}]})]),
-        sse(&[json!({"choices":[{"delta":{"content":"Okay, I won't."}}]})]),
-    ], true)
+    let bone = Bone::setup()
+        .reply(
+            Reply::call("shell", json!({"command": "echo hello && seq 1 9"}))
+                .thinking("I'll run it.")
+                .usage(900, 30),
+        )
+        .reply(Reply::text("## Done\n\n- printed `hello`\n- counted to **9**").usage(1500, 20))
+        .reply(Reply::call(
+            "write_file",
+            json!({"path": "x.txt", "content": "hi"}),
+        ))
+        .reply(Reply::text("Okay, I won't."))
+        .tui_lua(ASK_POPUP)
+        .core_lua(ASK_BEFORE_TOOLS)
+        .start()
+        .await;
+
+    let mut tui = bone.tui().await;
+    tui.send("run it");
+    tui.wait_until("the approval popup and usage", |s| {
+        s.contains("Allow shell?") && s.contains("curr 900")
+    })
     .await;
-
-    let mut tui = e.tui(None).await;
-    tui.type_text("run it\n");
-    let screen = tui
-        .wait_for(WAIT, |s| {
-            s.contains("Allow shell?") && s.contains("curr 900")
-        })
-        .await
-        .unwrap();
     assert_eq!(tui.context(), "popup");
-    assert!(screen.contains("Allow shell?"), "{screen}");
-
-    tokio::time::sleep(Duration::from_millis(350)).await;
-    tui.press("y").unwrap();
+    tui.press("y");
     let screen = tui
-        .wait_for(WAIT, |s| {
+        .wait_until("the turn to finish", |s| {
             s.contains("counted to 9") && !s.contains("working")
         })
-        .await
-        .unwrap_or_else(|s| panic!("turn did not finish:\n{s}"));
+        .await;
     assert!(
         screen.contains("shell echo hello") && screen.contains("curr 1.5k"),
         "{screen}"
     );
 
-    tui.type_text("/quit\n");
+    tui.send("/quit");
     assert_eq!(tui.quit(), Some(None));
-    let mut again = e.tui(Some(None)).await;
+    let mut again = bone.tui_resuming(None).await;
     let screen = again
-        .wait_for(WAIT, |s| {
+        .wait_until("the resumed chat", |s| {
             s.contains("counted to 9") && s.contains("curr 1.5k")
         })
-        .await
-        .unwrap();
+        .await;
     assert!(screen.contains("› run it"), "{screen}");
     assert!(screen.contains("shell echo hello && seq 1 9"), "{screen}");
 
-    again.press("ctrl+o").unwrap();
-    until(&mut again, "bone.ui.panel.focused() == 'sessions'").await;
+    again.press("ctrl+o");
     again
-        .run_lua(
-            "sidebar",
-            "local chats, id = require('bone.chats'), bone.chat.session().session_id
-             chats.fetch_list(function(all)
-               local g = chats.grouped(all, '', {})
-               for _, s in ipairs(all) do
-                 if s.session_id == id then LISTED = g.groups[id] == 2 and s.title == 'run it' end
-               end
-             end)",
-        )
-        .unwrap();
-    until(&mut again, "LISTED").await;
+        .wait_lua("bone.ui.panel.focused() == 'sessions'")
+        .await;
+    again.lua(
+        "local chats, id = require('bone.chats'), bone.chat.session().session_id
+         chats.fetch_list(function(all)
+           local g = chats.grouped(all, '', {})
+           for _, s in ipairs(all) do
+             if s.session_id == id then LISTED = g.groups[id] == 2 and s.title == 'run it' end
+           end
+         end)",
+    );
+    again.wait_lua("LISTED").await;
 
-    let mut tui = e.tui(None).await;
-    tui.wait_for(WAIT, |s| s.contains("New session."))
-        .await
-        .unwrap();
-    tui.type_text("make x.txt\n");
-    tui.wait_for(WAIT, |s| s.contains("Allow write_file?"))
-        .await
-        .unwrap();
-    tokio::time::sleep(Duration::from_millis(350)).await;
-    tui.press("n").unwrap();
-    let screen = tui
-        .wait_for(WAIT, |s| s.contains("Okay, I won't."))
-        .await
-        .unwrap();
+    let mut tui = bone.tui().await;
+    tui.wait_text("New session.").await;
+    tui.send("make x.txt");
+    tui.wait_text("Allow write_file?").await;
+    tui.press("n");
+    let screen = tui.wait_text("Okay, I won't.").await;
     assert!(screen.contains("✕ write_file x.txt"), "{screen}");
     assert!(
         screen.contains("The user denied this tool call."),
         "{screen}"
     );
-    assert!(!e.work.path().join("x.txt").exists());
+    assert!(!bone.work_path("x.txt").exists());
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn standard_ui_without_plugins() {
-    let e = env(
-        vec![sse(&[
-            json!({"choices":[{"delta":{"reasoning_content":"The user said hello.\n"}}]}),
-            json!({"choices":[{"delta":{"content":"\n\nhi there"}}]}),
-        ])],
-        false,
-    )
-    .await;
-    let mut tui = e.tui(None).await;
-    tui.wait_for(WAIT, |s| s.contains("New session."))
-        .await
-        .unwrap();
-    tui.type_text("hello\n");
-    let screen = tui
-        .wait_for(WAIT, |s| s.contains("hi there"))
-        .await
-        .unwrap();
+    let bone = Bone::setup()
+        .reply(Reply::text("\n\nhi there").thinking("The user said hello.\n"))
+        .start()
+        .await;
+    let mut tui = bone.tui().await;
+    tui.wait_text("New session.").await;
+    tui.send("hello");
+    let screen = tui.wait_text("hi there").await;
     assert!(
         screen.contains("› hello") && screen.contains("Message bone"),
         "{screen}"
@@ -264,226 +117,147 @@ async fn standard_ui_without_plugins() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn init_templates_load() {
-    let config = tempfile::tempdir().unwrap();
+    let init = tempfile::tempdir().unwrap();
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_bone"))
         .arg("--init")
-        .env("BONE_CONFIG_DIR", config.path())
+        .env("BONE_CONFIG_DIR", init.path())
         .output()
         .unwrap();
     assert!(out.status.success());
-    assert!(config.path().join("core.lua").exists() && config.path().join("tui.lua").exists());
-
-    let env = |k: &str| match k {
-        "BONE_BASE_URL" => Some("http://127.0.0.1:9/v1".to_owned()),
-        "BONE_MODEL" => Some("m".to_owned()),
-        _ => None,
-    };
-    let loaded = scripting::load_with(config.path(), &env).unwrap();
-    let server = Server::new(Arc::new(Core::from_loaded(loaded)));
-    let work = tempfile::tempdir().unwrap();
-    let opts = RunOptions {
-        clipboard_executable: None,
-        cwd: work.path().to_string_lossy().into_owned(),
-        config_dir: Some(config.path().to_owned()),
-        resume: None,
-        reload_core: true,
-        reconnect: None,
-    };
-    let mut tui = Headless::start(server.connect_in_process(), opts, 80, 24)
-        .await
-        .unwrap();
-    let screen = tui
-        .wait_for(WAIT, |s| s.contains("New session."))
-        .await
-        .unwrap();
+    let read = |name: &str| std::fs::read_to_string(init.path().join(name)).unwrap();
+    let bone = Bone::setup()
+        .no_provider()
+        .core_lua(&read("core.lua"))
+        .tui_lua(&read("tui.lua"))
+        .env("BONE_BASE_URL", "http://127.0.0.1:9/v1")
+        .env("BONE_MODEL", "m")
+        .start()
+        .await;
+    let mut tui = bone.tui().await;
+    let screen = tui.wait_text("New session.").await;
     assert!(!screen.to_lowercase().contains("error"), "{screen}");
-    tui.type_text("/where\n");
-    tui.wait_for(WAIT, |s| s.contains("new session (not started yet)"))
-        .await
-        .unwrap();
+    tui.send("/where");
+    tui.wait_text("new session (not started yet)").await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn settings_survive_a_restart() {
-    let e = env(vec![], false).await;
-    std::fs::write(
-        e.config.path().join("tui.lua"),
-        r#"bone.ui.statusline = function() return { "detail=" .. bone.o.tool_detail } end"#,
-    )
-    .unwrap();
-    let mut tui = e.tui(None).await;
-    tui.wait_for(WAIT, |s| s.contains("detail=summary"))
-        .await
-        .unwrap();
-    tui.press("ctrl+t").unwrap();
-    tui.wait_for(WAIT, |s| s.contains("detail=rows"))
-        .await
-        .unwrap();
-    let file = e.config.path().join("settings.json");
-    let deadline = std::time::Instant::now() + WAIT;
-    while !std::fs::read_to_string(&file).is_ok_and(|t| t.contains("\"rows\"")) {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "settings.json was not written"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    let mut again = e.tui(None).await;
-    again
-        .wait_for(WAIT, |s| s.contains("detail=rows"))
-        .await
-        .unwrap();
+    let bone = Bone::setup()
+        .tui_lua(
+            r#"bone.ui.statusline = function() return { "detail=" .. bone.o.tool_detail } end"#,
+        )
+        .start()
+        .await;
+    let mut tui = bone.tui().await;
+    tui.wait_text("detail=summary").await;
+    tui.press("ctrl+t");
+    tui.wait_text("detail=rows").await;
+    eventually("settings.json to save the new detail", || {
+        bone.read_config("settings.json").contains("\"rows\"")
+    })
+    .await;
+    bone.tui().await.wait_text("detail=rows").await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn first_run_setup_adds_a_provider() {
-    let url = fake_model(vec![
-        sse(&[json!({"choices":[{"delta":{"content":"ok"}}]})]),
-        sse(&[json!({"choices":[{"delta":{"content":"hello from fake"}}]})]),
-    ])
-    .await;
-    let config = tempfile::tempdir().unwrap();
-    std::fs::write(config.path().join("core.lua"), "-- nothing yet\n").unwrap();
-    std::fs::write(
-        config.path().join("settings.json"),
-        r#"{ "catalog": { "url": "/nonexistent/catalog" } }"#,
-    )
-    .unwrap();
-    let work = tempfile::tempdir().unwrap();
-    let loaded = scripting::load_with(config.path(), &|_| None).unwrap();
-    let server = Server::new(Arc::new(Core::from_loaded(loaded)));
-    let e = Env {
-        config,
-        work,
-        server,
-    };
+    let bone = Bone::setup()
+        .no_provider()
+        .config_file(
+            "settings.json",
+            r#"{ "catalog": { "url": "/nonexistent/catalog" } }"#,
+        )
+        .reply(Reply::text("ok"))
+        .reply(Reply::text("hello from fake"))
+        .start()
+        .await;
 
-    let mut tui = e.tui(None).await;
-    tui.wait_for(WAIT, |s| s.contains("Welcome to bone"))
-        .await
-        .unwrap();
-    tui.press("enter").unwrap();
-    tui.press("enter").unwrap();
-    tui.wait_for(WAIT, |s| s.contains("› Model")).await.unwrap();
-    tui.press("up").unwrap();
-    tui.press("enter").unwrap();
-    tui.press("ctrl+u").unwrap();
-    tui.type_text(&url);
-    tui.press("enter").unwrap();
-    tui.press("down").unwrap();
-    tui.press("enter").unwrap();
+    let mut tui = bone.tui().await;
+    tui.wait_text("Welcome to bone").await;
+    tui.press("enter enter");
+    tui.wait_text("› Model").await;
+    tui.press("up enter ctrl+u");
+    tui.type_text(bone.model.url());
+    tui.press("enter down enter");
     tui.type_text("fake");
-    tui.press("enter").unwrap();
-    tui.press("down").unwrap();
-    tui.press("enter").unwrap();
+    tui.press("enter down enter");
     tui.type_text("sk-test");
-    tui.press("enter").unwrap();
-    tui.press("down").unwrap();
-    tui.press("down").unwrap();
-    tui.press("enter").unwrap();
-    tui.wait_for(WAIT, |s| s.contains("not reachable"))
-        .await
-        .unwrap();
-    tui.press("enter").unwrap();
-    tui.wait_for(WAIT, |s| {
+    tui.press("enter down down enter");
+    tui.wait_text("not reachable").await;
+    tui.press("enter");
+    tui.wait_until("setup to finish", |s| {
         s.contains("Bone is ready.") && s.contains("local answered")
     })
-    .await
-    .unwrap();
-    tui.press("enter").unwrap();
+    .await;
+    tui.press("enter");
 
-    let settings: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(e.config.path().join("settings.json")).unwrap(),
-    )
-    .unwrap();
+    let settings: serde_json::Value =
+        serde_json::from_str(&bone.read_config("settings.json")).unwrap();
     assert_eq!(settings["provider"], "local");
     assert_eq!(settings["providers"]["local"]["model"], "fake");
-    let secrets = std::fs::read_to_string(e.config.path().join("secrets.json")).unwrap();
-    assert!(secrets.contains("sk-test"));
-    assert!(
-        !std::fs::read_to_string(e.config.path().join("settings.json"))
-            .unwrap()
-            .contains("sk-test")
-    );
+    assert!(bone.read_config("secrets.json").contains("sk-test"));
+    assert!(!bone.read_config("settings.json").contains("sk-test"));
 
-    tui.press("enter").unwrap();
-    tui.wait_for(WAIT, |s| s.contains("hello from fake"))
-        .await
-        .unwrap();
+    tui.press("enter");
+    tui.wait_text("hello from fake").await;
 
-    let mut again = e.tui(None).await;
-    until(&mut again, "require('bone.setup').none == false").await;
-    assert!(
-        !again.screen().contains("Welcome to bone"),
-        "{}",
-        again.screen()
-    );
+    let mut again = bone.tui().await;
+    again.wait_lua("require('bone.setup').none == false").await;
+    let screen = again.screen();
+    assert!(!screen.contains("Welcome to bone"), "{screen}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_provider_ends_a_dismissed_setup() {
-    let config = tempfile::tempdir().unwrap();
-    std::fs::write(
-        config.path().join("core.lua"),
-        r#"bone.config.providers.fake = { base_url = "http://127.0.0.1:1/v1", model = "fake" }"#,
-    )
-    .unwrap();
-    std::fs::write(
-        config.path().join("settings.json"),
-        r#"{ "setup": { "skipped": true } }"#,
-    )
-    .unwrap();
-    let loaded = scripting::load_with(config.path(), &|_| None).unwrap();
-    let e = Env {
-        config,
-        work: tempfile::tempdir().unwrap(),
-        server: Server::new(Arc::new(Core::from_loaded(loaded))),
-    };
-    let mut tui = e.tui(None).await;
-    tui.wait_for(WAIT, |s| s.contains("New session."))
-        .await
-        .unwrap();
+    let bone = Bone::setup()
+        .config_file("settings.json", r#"{ "setup": { "skipped": true } }"#)
+        .start()
+        .await;
+    bone.tui().await.wait_text("New session.").await;
 }
 
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn terminal_page_keys_reach_the_program() {
-    let e = env(vec![], false).await;
-    std::fs::write(
-        e.config.path().join("tui.lua"),
-        r#"local term = require("bone.terminal")
-           term.setup()
-           bone.on("ready", function() term.open(nil, { cmd = "cat -v" }) end)"#,
-    )
-    .unwrap();
-    let mut tui = e.tui(None).await;
-    until(&mut tui, "bone.ui.panel.focused() ~= nil").await;
-    tui.press("pagedown").unwrap();
-    tui.wait_for(WAIT, |s| s.contains("^[[6~")).await.unwrap();
+    let bone = Bone::setup()
+        .tui_lua(
+            r#"local term = require("bone.terminal")
+               term.setup()
+               bone.on("ready", function() term.open(nil, { cmd = "cat -v" }) end)"#,
+        )
+        .start()
+        .await;
+    let mut tui = bone.tui().await;
+    tui.wait_lua("bone.ui.panel.focused() ~= nil").await;
+    tui.press("pagedown");
+    tui.wait_text("^[[6~").await;
 }
 
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn terminal_sgr_release_names_its_button() {
-    let e = env(vec![], false).await;
-    std::fs::write(
-        e.config.path().join("tui.lua"),
-        r#"local term = require("bone.terminal")
-           term.setup()
-           bone.on("ready", function()
-             term.open(nil, { cmd = [[printf '\033[?1000h\033[?1006hMOUSE_READY\n'; exec cat -v]] })
-           end)"#,
-    )
-    .unwrap();
-    let mut tui = e.tui(None).await;
+    let bone = Bone::setup()
+        .tui_lua(
+            r#"local term = require("bone.terminal")
+               term.setup()
+               bone.on("ready", function()
+                 term.open(nil, { cmd = [[printf '\033[?1000h\033[?1006hMOUSE_READY\n'; exec cat -v]] })
+               end)"#,
+        )
+        .start()
+        .await;
+    let mut tui = bone.tui().await;
     let ready = |l: &str| l.trim() == "MOUSE_READY";
-    let screen = tui.wait_for(WAIT, |s| s.lines().any(ready)).await.unwrap();
+    let screen = tui
+        .wait_until("the program to turn on mouse reporting", |s| {
+            s.lines().any(ready)
+        })
+        .await;
     let y = screen.lines().position(ready).unwrap();
-    tui.click(2, y as u16);
+    tui.click_at(2, y as u16);
     let s = tui
-        .wait_for(WAIT, |s| s.matches("^[[<").count() >= 2)
-        .await
-        .unwrap();
+        .wait_until("a press and a release", |s| s.matches("^[[<").count() >= 2)
+        .await;
     let press = s.split("^[[<").nth(1).unwrap();
     let at = press.split('M').next().unwrap();
     assert!(at.starts_with("0;"), "{s}");

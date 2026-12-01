@@ -26,6 +26,7 @@ gui = ["dep:bone-gui"]
 windowed = []
 
 [dev-dependencies]
+bone-testkit.workspace = true
 image.workspace = true
 bone-media.workspace = true
 base64.workspace = true
