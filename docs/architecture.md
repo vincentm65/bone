@@ -86,7 +86,7 @@ The TUI reads the clipboard in a short-lived helper process (the system clipboar
 - `bone-proto/tests/golden.rs`: the wire format of every method and event.
 - `bone-server/tests`: client ↔ server ↔ core, including the HTTP provider against a fake SSE server.
 - `bone/tests/headless.rs`: the real binary over stdio and sockets.
-- `bone/tests/tui.rs`: the standard TUI driven headlessly (`bone_tui::Headless`) against a real core and a fake model, with screen and interaction assertions.
+- `bone/tests/tui.rs`, `areas.rs`, `scenarios.rs` and `bone-gui/tests/scenarios.rs`: scenarios on `bone-testkit` (a real core, a scripted model, the TUI or GUI driven headlessly by keys, clicks and named areas). How to write one: [testing.md](testing.md).
 - `tests/ui/*.lua`: conformance scripts for the shared Lua UI API, run in both frontends (`bone/tests/conformance.rs`, `bone-gui/tests/conformance.rs`); the four about the TUI's cell layout (`frontend`, `layout`, `panels`, `scrolling`) run only in the TUI.
 - `bone-gui/tests`: the GUI driven headlessly (`bone_gui::Headless`, frames with no window and fixed-width text): Lua hosting, the node view (layout, scrolling, lists, painted output), keys, clicks, resizing and HiDPI, and several clients (TUI and GUI) on one server, including a server restart.
 - `bone/tests/images.rs`: image upload, model payloads, persistence/restart, queue editing, draft races, compaction, and optional native clipboard through a separate headless process.
