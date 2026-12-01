@@ -14,9 +14,23 @@ fn settings(config: &Path) -> serde_json::Value {
         .unwrap_or_default()
 }
 
-async fn run(g: &mut Headless) {
-    g.frame();
-    g.settle(Duration::from_millis(300)).await;
+async fn until(g: &mut Headless, mut done: impl FnMut(&mut Headless) -> bool) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        g.frame();
+        if done(g) || tokio::time::Instant::now() >= deadline {
+            return;
+        }
+        g.settle(Duration::from_millis(20)).await;
+    }
+}
+
+fn shows(g: &Headless, text: &str) -> bool {
+    g.painted.iter().any(|(t, _)| t.contains(text))
+}
+
+fn status_error(g: &Headless, text: &str) -> bool {
+    (g.gui.status.as_ref()).is_some_and(|s| s.error && s.text.contains(text))
 }
 
 fn button(g: &mut Headless) -> (f32, f32) {
@@ -51,16 +65,13 @@ bone.config.provider = "alpha""#,
         .await
         .unwrap();
     let alpha = |config: &Path| settings(config)["providers"]["alpha"].clone();
-    for _ in 0..100 {
-        if g.gui
+    until(&mut g, |g| {
+        g.gui
             .eval("bone.gui.rect('composer-model') ~= nil")
             .unwrap()
             == "true"
-        {
-            break;
-        }
-        g.settle(Duration::from_millis(50)).await;
-    }
+    })
+    .await;
 
     g.key(
         Key::Char('m'),
@@ -69,52 +80,47 @@ bone.config.provider = "alpha""#,
             ..Modifiers::NONE
         },
     );
-    run(&mut g).await;
+    until(&mut g, |_| alpha(config)["model"] == "a2").await;
     assert_eq!(alpha(config)["model"], "a2", "alt+m");
 
     let (x, y) = button(&mut g);
     g.hover_at(x, y);
     g.wheel(0.0, -60.0);
-    run(&mut g).await;
+    until(&mut g, |_| alpha(config)["model"] == "a3").await;
     assert_eq!(alpha(config)["model"], "a3", "wheel down");
     g.hover_at(x, y);
     g.wheel(0.0, 60.0);
-    run(&mut g).await;
+    until(&mut g, |_| alpha(config)["model"] == "a2").await;
     assert_eq!(alpha(config)["model"], "a2", "wheel up");
 
     let (x, y) = button(&mut g);
     g.click_at(x, y);
-    run(&mut g).await;
+    until(&mut g, |g| shows(g, "● a2")).await;
     g.text("a9");
-    run(&mut g).await;
+    until(&mut g, |g| shows(g, "+ add a9")).await;
     g.key(Key::Enter, Modifiers::NONE);
-    run(&mut g).await;
-    assert_eq!(
-        alpha(config),
-        serde_json::json!({ "model": "a9", "models": ["a1", "a2", "a3", "a9"] })
-    );
+    let added = serde_json::json!({ "model": "a9", "models": ["a1", "a2", "a3", "a9"] });
+    until(&mut g, |_| alpha(config) == added).await;
+    assert_eq!(alpha(config), added);
 
     g.gui.run_lua("t", "bone.cmd('/model rm a2')").unwrap();
-    run(&mut g).await;
+    let removed = serde_json::json!(["a1", "a3", "a9"]);
+    until(&mut g, |_| alpha(config)["models"] == removed).await;
     g.gui.run_lua("t", "bone.cmd('/model rm a9')").unwrap();
-    run(&mut g).await;
-    assert_eq!(
-        alpha(config)["models"],
-        serde_json::json!(["a1", "a3", "a9"])
-    );
+    until(&mut g, |g| status_error(g, "a9 is in use")).await;
+    assert!(status_error(&g, "a9 is in use"), "{:?}", g.gui.status);
+    assert_eq!(alpha(config)["models"], removed);
     g.gui.run_lua("t", "bone.cmd('/model a5')").unwrap();
-    run(&mut g).await;
-    assert_eq!(
-        alpha(config),
-        serde_json::json!({ "model": "a5", "models": ["a1", "a3", "a9", "a5"] })
-    );
+    let used = serde_json::json!({ "model": "a5", "models": ["a1", "a3", "a9", "a5"] });
+    until(&mut g, |_| alpha(config) == used).await;
+    assert_eq!(alpha(config), used);
 
     let (x, y) = button(&mut g);
     g.click_at(x, y);
-    run(&mut g).await;
+    until(&mut g, |g| shows(g, "● a5")).await;
     g.text("b1");
-    run(&mut g).await;
+    until(&mut g, |g| shows(g, "beta · b1") && !shows(g, "● a5")).await;
     g.key(Key::Enter, Modifiers::NONE);
-    run(&mut g).await;
+    until(&mut g, |_| settings(config)["provider"] == "beta").await;
     assert_eq!(settings(config)["provider"], "beta");
 }

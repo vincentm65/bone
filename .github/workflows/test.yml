@@ -21,5 +21,14 @@ jobs:
         run: cargo fmt --check
       - name: lint
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: TUI-only build has no window-system dependencies
+        shell: bash
+        run: |
+          tree=$(cargo tree -p bone --no-default-features -e normal,build --locked --prefix none --format '{p}')
+          found=$(printf '%s\n' "$tree" | awk '{print $1}' | sort -u | grep -E '^(gpui|wayland|x11|xkbcommon|xcb|blade|metal|ash|naga|cocoa|objc|winit|smithay|calloop|glutin|core-graphics|core-text|font-kit)' || true)
+          if [ -n "$found" ]; then
+            echo "::error::cargo build -p bone --no-default-features must not depend on gpui or window-system crates, found: $(echo $found)"
+            exit 1
+          fi
       - name: test
         run: cargo test --workspace --locked --no-fail-fast

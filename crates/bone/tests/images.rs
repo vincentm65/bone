@@ -187,6 +187,35 @@ impl Env {
         }
         assert!(!tui.screen().contains("Lua error"), "{}", tui.screen());
     }
+    async fn queue_until(
+        &self,
+        tui: &mut Headless,
+        id: &str,
+        ready: impl Fn(&[QueuedMessage]) -> bool,
+    ) -> Vec<QueuedMessage> {
+        let deadline = tokio::time::Instant::now() + WAIT;
+        loop {
+            let queue = self
+                .client
+                .request::<SessionMessages>(SessionMessagesParams {
+                    session_id: id.into(),
+                    tail: None,
+                })
+                .await
+                .unwrap()
+                .queue;
+            let shown = tui.eval("#bone.chat.items({ kind = 'queued' })");
+            if ready(&queue) && shown == Ok(queue.len().to_string()) {
+                return queue;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "{queue:?}\n{}",
+                tui.screen()
+            );
+            tui.settle(Duration::from_millis(10)).await;
+        }
+    }
     async fn id(&self) -> String {
         self.client.request::<SessionList>(Empty {}).await.unwrap()[0]
             .session_id
@@ -327,32 +356,20 @@ async fn queued_image_edit_reaches_next_model_call() {
     env.attach(&mut tui).await;
     tui.type_text("check screenshot");
     tui.press("enter").unwrap();
-    tui.settle(Duration::from_millis(30)).await;
     let id = env.id().await;
-    let queued = env
-        .client
-        .request::<SessionMessages>(SessionMessagesParams {
-            session_id: id.clone(),
-            tail: None,
-        })
-        .await
-        .unwrap();
-    assert_eq!(queued.queue[0].images.len(), 1);
+    let queued = env.queue_until(&mut tui, &id, |q| !q.is_empty()).await;
+    assert_eq!(queued[0].images.len(), 1);
     tui.press("up").unwrap();
     assert_eq!(tui.images().len(), 1);
     tui.type_text(" changed");
     tui.press("enter").unwrap();
-    tui.settle(Duration::from_millis(30)).await;
     let queued = env
-        .client
-        .request::<SessionMessages>(SessionMessagesParams {
-            session_id: id,
-            tail: None,
+        .queue_until(&mut tui, &id, |q| {
+            q.first().is_some_and(|m| m.text != "check screenshot")
         })
-        .await
-        .unwrap();
-    assert_eq!(queued.queue[0].text, "check screenshot changed");
-    assert_eq!(queued.queue[0].images.len(), 1);
+        .await;
+    assert_eq!(queued[0].text, "check screenshot changed");
+    assert_eq!(queued[0].images.len(), 1);
     first.answer("First response.");
     let second = env.request(&mut tui).await;
     env.assert_image(

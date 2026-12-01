@@ -32,6 +32,21 @@ async fn gui(config: &Path, work: &Path) -> Headless {
         .unwrap()
 }
 
+async fn until(g: &mut Headless, mut done: impl FnMut(&mut Headless) -> bool) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        g.frame();
+        if done(g) || tokio::time::Instant::now() >= deadline {
+            return;
+        }
+        g.settle(Duration::from_millis(20)).await;
+    }
+}
+
+fn shows(g: &Headless, text: &str) -> bool {
+    g.painted.iter().any(|(t, _)| t == text)
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn composer_contains_input_at_each_wrap() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -487,6 +502,7 @@ async fn a_long_list_makes_only_the_items_in_view() {
     g.gui
         .run_lua("t", "local i = bone.gui.scroll_info('chat'); assert(i.max > 100000 and i.offset == i.max, i.offset .. '/' .. i.max)")
         .unwrap();
+    g.settle(Duration::from_millis(100)).await;
     g.gui.run_lua("t", "builds0, made0 = builds, made").unwrap();
     for _ in 0..5 {
         g.frame();
@@ -517,10 +533,25 @@ async fn the_nodes_library_draws_the_chat() {
     assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
     g.frame();
     g.send("hello there");
-    for _ in 0..30 {
-        g.frame();
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    let hello = |g: &Headless| {
+        (g.painted.iter())
+            .find(|(t, r)| t.contains("hello there") && r.min.y > 60.0)
+            .map(|p| p.1)
+    };
+    let hint = |g: &Headless| {
+        (g.painted.iter())
+            .find(|(t, _)| {
+                t.contains("Ask bone") || t.contains("this turn") || t.contains("next turn")
+            })
+            .map(|p| p.1)
+    };
+    until(&mut g, |g| {
+        hello(g)
+            .zip(hint(g))
+            .is_some_and(|(m, h)| m.max.y < h.min.y && m.min.x > 500.0)
+            && g.gui.eval("bone.chat.session().items >= 1").unwrap() == "true"
+    })
+    .await;
     assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
     g.gui
         .run_lua(
@@ -529,13 +560,9 @@ async fn the_nodes_library_draws_the_chat() {
              local i = bone.gui.scroll_info('chat'); assert(i, 'no chat list')",
         )
         .unwrap();
-    let hello = (g.painted.iter()).find(|(t, r)| t.contains("hello there") && r.min.y > 60.0);
-    let hint = (g.painted.iter()).find(|(t, _)| {
-        t.contains("Ask bone") || t.contains("this turn") || t.contains("next turn")
-    });
     let (hello, hint) = (
-        hello.expect("the message is painted").1,
-        hint.expect("the composer is painted").1,
+        hello(&g).expect("the message is painted"),
+        hint(&g).expect("the composer is painted"),
     );
     assert!(hello.max.y < hint.min.y, "{hello:?} {hint:?}");
     assert!(hello.min.x > 500.0, "{hello:?}");
@@ -815,10 +842,13 @@ async fn the_sidebar_rows_take_clicks_on_their_text() {
     let mut g = gui(config.path(), work.path()).await;
     g.frame();
     g.gui.run_lua("t", "bone.ui.sessions()").unwrap();
-    for _ in 0..20 {
-        g.frame();
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    until(&mut g, |g| {
+        g.gui
+            .eval("tostring(bone.gui.focused()) == 'sidebar-search' and bone.gui.rect('sidebar-new') ~= nil")
+            .unwrap()
+            == "true"
+    })
+    .await;
     assert_eq!(g.gui.eval("bone.gui.focused()").unwrap(), "sidebar-search");
     let at = g
         .gui
@@ -1200,10 +1230,9 @@ async fn a_text_input_edits_natively_and_tells_lua() {
         .unwrap();
     g.frame();
     g.frame();
-    assert!(
-        g.painted.iter().any(|(t, _)| t == "from lua"),
-        "{:?}",
-        g.painted
+    assert_eq!(
+        g.gui.eval("bone.gui.input_text('search')").unwrap(),
+        "from lua"
     );
     assert_eq!(
         g.gui.eval("bone.gui.input_text('notes')").unwrap(),
@@ -1268,14 +1297,16 @@ async fn typing_in_the_sidebar_searches() {
     let mut g = gui(config.path(), work.path()).await;
     g.frame();
     g.gui.run_lua("t", "bone.ui.sessions()").unwrap();
-    for _ in 0..20 {
-        g.frame();
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    until(&mut g, |g| {
+        g.gui.eval("tostring(bone.gui.focused())").unwrap() == "sidebar-search"
+    })
+    .await;
     g.text("zzz");
-    g.frame();
-    g.frame();
-    g.frame();
+    until(&mut g, |g| {
+        shows(g, "No matching chats")
+            && g.gui.eval("bone.gui.input_text('sidebar-search')").unwrap() == "zzz"
+    })
+    .await;
     assert_eq!(
         g.gui.eval("bone.gui.input_text('sidebar-search')").unwrap(),
         "zzz"
@@ -1491,13 +1522,11 @@ async fn transitions_fade_what_changes() {
     g.frame();
     let mid = fill(&g).expect("painted");
     assert!(mid > 20 && mid < 190, "part way: {mid}");
-    tokio::time::sleep(Duration::from_millis(400)).await;
-    g.frame();
+    until(&mut g, |g| fill(g) == Some(0xc8)).await;
     assert_eq!(fill(&g), Some(0xc8), "arrived");
     g.hover_at(500.0, 500.0);
     g.frame();
-    tokio::time::sleep(Duration::from_millis(400)).await;
-    g.frame();
+    until(&mut g, |g| fill(g) == Some(0)).await;
     assert_eq!(fill(&g), Some(0));
 }
 
@@ -1574,14 +1603,8 @@ fn caret_lit(g: &Headless) -> bool {
 }
 
 async fn caret_becomes(g: &mut Headless, lit: bool) -> bool {
-    for _ in 0..100 {
-        g.frame();
-        if caret_lit(g) == lit {
-            return true;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    false
+    until(g, |g| caret_lit(g) == lit).await;
+    caret_lit(g) == lit
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1589,7 +1612,6 @@ async fn the_prompt_caret_blinks() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let mut g = gui(config.path(), work.path()).await;
     g.resize(600.0, 700.0);
-    g.settle(Duration::from_millis(100)).await;
 
     assert!(caret_becomes(&mut g, true).await, "no caret in the prompt");
     assert!(

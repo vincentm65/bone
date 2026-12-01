@@ -281,7 +281,11 @@ async fn standard_turn_footer_comes_from_the_core_not_the_statusline() {
     let mut resumed = Harness::build(Some(dir.path().to_owned())).await;
     resumed.app.load_user_config();
     exec(&mut resumed, "bone.api.open_session('s-new')");
-    resumed.settle().await;
+    resumed
+        .until(
+            "bone.chat.session().session_id == 's-new' and bone.chat.session().title == 'loaded'",
+        )
+        .await;
     let screen = resumed.screen(120, 30);
     assert!(screen.contains("old answer"), "{screen}");
     assert_eq!(screen.matches("Worked for 1m 05s").count(), 1, "{screen}");
@@ -402,11 +406,7 @@ async fn standard_agents_spend_is_separate_and_scoped_to_root() {
         &mut h,
         "bone.ui.statusline({ width = 300, session = { session_id = 'unloaded' } })",
     );
-    h.settle().await;
-    exec(
-        &mut h,
-        "assert(totals > 0, 'statusline must query its own total')",
-    );
+    h.until("totals > 0").await;
 }
 
 #[tokio::test]
@@ -475,9 +475,10 @@ async fn standard_ui_shows_what_waits_for_you() {
 
     h.input("{ctrl+o}").await;
     h.unfold_archive().await;
-    h.settle().await;
-    let screen = h.screen(100, 30);
-    assert!(screen.contains("second"), "{screen}");
+    h.wait("the second chat in the sidebar", |h| {
+        h.screen(100, 30).contains("second")
+    })
+    .await;
     h.emit::<AskRequested>(ask(3, "s-two")).await;
     let screen = h.screen(100, 30);
     assert!(

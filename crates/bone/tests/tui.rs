@@ -11,6 +11,18 @@ use tokio::net::TcpListener;
 
 const WAIT: Duration = Duration::from_secs(10);
 
+async fn until(tui: &mut Headless, expr: &str) {
+    let deadline = std::time::Instant::now() + WAIT;
+    while tui.eval(expr).as_deref() != Ok("true") {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for {expr}:\n{}",
+            tui.screen()
+        );
+        tui.settle(Duration::from_millis(20)).await;
+    }
+}
+
 async fn fake_model(bodies: Vec<String>) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/v1", listener.local_addr().unwrap());
@@ -188,11 +200,20 @@ async fn full_turn_with_approval_then_resume() {
     assert!(screen.contains("shell echo hello && seq 1 9"), "{screen}");
 
     again.press("ctrl+o").unwrap();
-    let screen = again
-        .wait_for(WAIT, |s| s.contains("Active 1"))
-        .await
+    until(&mut again, "bone.ui.panel.focused() == 'sessions'").await;
+    again
+        .run_lua(
+            "sidebar",
+            "local chats, id = require('bone.chats'), bone.chat.session().session_id
+             chats.fetch_list(function(all)
+               local g = chats.grouped(all, '', {})
+               for _, s in ipairs(all) do
+                 if s.session_id == id then LISTED = g.groups[id] == 2 and s.title == 'run it' end
+               end
+             end)",
+        )
         .unwrap();
-    assert!(screen.contains("run it"), "{screen}");
+    until(&mut again, "LISTED").await;
 
     let mut tui = e.tui(None).await;
     tui.wait_for(WAIT, |s| s.contains("New session."))
@@ -227,8 +248,9 @@ async fn standard_ui_without_plugins() {
     )
     .await;
     let mut tui = e.tui(None).await;
-    tui.settle(Duration::from_millis(50)).await;
-    assert!(tui.screen().contains("New session."), "{}", tui.screen());
+    tui.wait_for(WAIT, |s| s.contains("New session."))
+        .await
+        .unwrap();
     tui.type_text("hello\n");
     let screen = tui
         .wait_for(WAIT, |s| s.contains("hi there"))
@@ -270,8 +292,10 @@ async fn init_templates_load() {
     let mut tui = Headless::start(server.connect_in_process(), opts, 80, 24)
         .await
         .unwrap();
-    tui.settle(Duration::from_millis(50)).await;
-    let screen = tui.screen();
+    let screen = tui
+        .wait_for(WAIT, |s| s.contains("New session."))
+        .await
+        .unwrap();
     assert!(!screen.to_lowercase().contains("error"), "{screen}");
     tui.type_text("/where\n");
     tui.wait_for(WAIT, |s| s.contains("new session (not started yet)"))
@@ -388,7 +412,7 @@ async fn first_run_setup_adds_a_provider() {
         .unwrap();
 
     let mut again = e.tui(None).await;
-    again.settle(Duration::from_millis(200)).await;
+    until(&mut again, "require('bone.setup').none == false").await;
     assert!(
         !again.screen().contains("Welcome to bone"),
         "{}",
@@ -433,7 +457,7 @@ async fn terminal_page_keys_reach_the_program() {
     )
     .unwrap();
     let mut tui = e.tui(None).await;
-    tui.settle(Duration::from_millis(200)).await;
+    until(&mut tui, "bone.ui.panel.focused() ~= nil").await;
     tui.press("pagedown").unwrap();
     tui.wait_for(WAIT, |s| s.contains("^[[6~")).await.unwrap();
 }

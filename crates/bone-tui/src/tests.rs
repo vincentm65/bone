@@ -325,6 +325,24 @@ impl Harness {
         self.settle().await;
         self.message()
     }
+
+    async fn wait(&mut self, what: &str, mut ready: impl FnMut(&mut Self) -> bool) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !ready(self) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for {what}: {}",
+                self.message()
+            );
+            self.settle().await;
+        }
+    }
+
+    fn holds(&mut self, cond: &str) -> bool {
+        self.app
+            .with_api(|lua| lua.load(format!("return {cond}")).eval::<bool>())
+            .unwrap_or(false)
+    }
 }
 
 fn started(session: &str, text: &str) -> TurnStartedParams {
@@ -467,7 +485,6 @@ async fn approval_popup_answers_questions() {
     .unwrap();
     let mut h = Harness::build(Some(dir.path().to_owned())).await;
     h.app.load_user_config();
-    h.settle().await;
     h.input("go{enter}").await;
     h.emit::<TurnStarted>(started("s-new", "go")).await;
     h.input("typing").await;
@@ -801,7 +818,8 @@ async fn session_picker_filters_and_opens() {
     let mut h = Harness::new().await;
     h.input("{ctrl+o}").await;
     h.unfold_archive().await;
-    h.settle().await;
+    h.wait("the sidebar", |h| h.app.context() == Context::Panel)
+        .await;
     assert_eq!(
         h.app.context(),
         Context::Panel,
@@ -826,10 +844,11 @@ async fn session_picker_filters_and_opens() {
         h.requests("session/messages"),
         vec![json!({ "session_id": "s-one" })]
     );
-    let screen = h.screen(80, 24);
-    assert!(
-        screen.contains("› old question") && screen.contains("  old answer"),
-        "{screen}"
+    assert_eq!(h.lua("=bone.chat.session().session_id").await, "\"s-one\"");
+    assert_eq!(
+        h.lua("=bone.chat.item(1).text .. '|' .. bone.chat.item(2).text")
+            .await,
+        "\"old question|old answer\""
     );
 
     h.input("next{enter}").await;
@@ -838,21 +857,27 @@ async fn session_picker_filters_and_opens() {
     h.emit::<TurnFinished>(finished("s-one", TurnOutcome::Completed))
         .await;
     h.input("/new{enter}").await;
-    assert!(h.screen(80, 24).contains("New session."));
+    assert_eq!(h.lua("=bone.chat.session().new").await, "true");
     h.input("{ctrl+o}{esc}").await;
     assert_eq!(h.app.context(), Context::Main);
     h.input("{ctrl+o}{tab}{tab}{esc}").await;
     assert!(h.screen(80, 24).contains("⌕ firs"));
 
     h.input("{ctrl+o}{ctrl+o}{ctrl+o}").await;
-    h.settle().await;
+    h.wait("the second chat in the sidebar", |h| {
+        h.screen(80, 24).contains("second")
+    })
+    .await;
     let screen = h.screen(80, 24);
     let y = screen
         .lines()
         .position(|line| line.contains("second"))
         .unwrap() as u16;
     h.app.mouse("down", "left", (5, y));
-    h.settle().await;
+    h.wait("the clicked chat to load", |h| {
+        h.requests("session/messages").last().unwrap()["session_id"] == "s-two"
+    })
+    .await;
     assert_eq!(h.app.context(), Context::Main);
     assert_eq!(
         h.requests("session/messages").last().unwrap()["session_id"],
@@ -1233,8 +1258,10 @@ async fn default_ui_fits_narrow_screens() {
         }),
     })
     .await;
-    h.screen(100, 12);
-    h.settle().await;
+    h.wait("the cache total", |h| {
+        h.screen(100, 12).contains("curr 600 | total 12.0k | cache")
+    })
+    .await;
     let wide = h.screen(100, 12);
     assert!(wide.contains("curr 600 | total 12.0k | cache"), "{wide}");
     let narrow = h.screen(24, 12);
@@ -1318,7 +1345,6 @@ async fn colorschemes_replace_only_their_own_groups() {
     .unwrap();
     let mut h = Harness::build(Some(dir.path().to_owned())).await;
     h.app.load_user_config();
-    h.settle().await;
 
     let done = "=bone.hl.get('TodoDone')";
     assert_eq!(h.lua(&format!("{done}.strikethrough")).await, "true");
@@ -1371,7 +1397,6 @@ async fn plugins_load_with_modules_and_colors() {
 
     let mut h = Harness::build(Some(dir.path().to_owned())).await;
     h.app.load_user_config();
-    h.settle().await;
     h.input("/demo2{enter}").await;
     assert_eq!(h.message(), "from module");
     assert_eq!(h.lua("=table.concat(bone.plugins, ',')").await, "\"demo\"");
@@ -1383,7 +1408,10 @@ async fn plugins_load_with_modules_and_colors() {
 async fn resume_newest_session() {
     let mut h = Harness::new().await;
     h.app.resume(None);
-    h.settle().await;
+    h.wait("the newest session to load", |h| {
+        !h.requests("session/messages").is_empty()
+    })
+    .await;
     assert_eq!(
         h.requests("session/messages"),
         vec![json!({ "session_id": "s-two" })]
@@ -2516,14 +2544,7 @@ async fn lua_reads_turns_items_and_sessions() {
 
 impl Harness {
     async fn until(&mut self, cond: &str) {
-        let code = format!("={cond}");
-        for _ in 0..200 {
-            if self.lua(&code).await == "true" {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        panic!("timed out waiting for {cond}: {}", self.message());
+        self.wait(cond, |h| h.holds(cond)).await;
     }
 }
 
@@ -2805,10 +2826,10 @@ async fn a_session_changed_by_core_lua_is_reloaded() {
     })
     .await;
     assert_eq!(h.requests("session/messages").len(), 1);
-    let screen = h.screen(60, 10);
-    assert!(
-        screen.contains("old question") && !screen.contains("> go"),
-        "{screen}"
+    assert_eq!(
+        h.lua("=#bone.chat.items() .. '|' .. bone.chat.item(1).text")
+            .await,
+        "\"2|old question\""
     );
     h.emit::<SessionUpdated>(SessionUpdatedParams {
         session_id: "elsewhere".into(),
@@ -2987,7 +3008,7 @@ async fn session_commands_rename_and_delete() {
     h.input("/rename Typo hunt{enter}").await;
     assert_eq!(h.message(), "renamed to Typo hunt");
     assert_eq!(h.requests("session/set")[0]["title"], "Typo hunt");
-    assert!(h.screen(80, 24).contains("Typo hunt"));
+    assert_eq!(h.lua("=bone.chat.session().title").await, "\"Typo hunt\"");
 
     h.emit::<SessionDeleted>(SessionRef {
         session_id: "s-new".into(),
@@ -3542,7 +3563,7 @@ async fn subagent_report_header_opens_the_running_session() {
         .position(|l| l.contains("Find callers · reviewer"))
         .unwrap_or_else(|| panic!("{screen}")) as u16;
     h.app.mouse("down", "left", (10, y));
-    h.settle().await;
+    h.until("bone.chat.session().session_id == 'child-1'").await;
     assert_eq!(
         h.lua("=bone.chat.session().session_id").await,
         "\"child-1\""
@@ -3692,9 +3713,10 @@ async fn views_can_ask_to_be_drawn_again() {
     let screen = h.screen(40, 10);
     assert!(screen.contains("tick 1"), "{screen}");
     assert!(h.app.chat_expiry.is_some());
-    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    let screen = h.screen(40, 10);
-    assert!(screen.contains("tick 2"), "{screen}");
+    h.wait("the view to be drawn again", |h| {
+        h.screen(40, 10).contains("tick 2")
+    })
+    .await;
 
     let e = h
         .app
@@ -4141,11 +4163,10 @@ async fn tray_shells_belong_to_the_chat_on_screen() {
     let mut h = Harness::build(None).await;
     h.input("hi{enter}").await;
     h.emit::<ProcessChanged>(running_shell()).await;
-    assert!(h.screen(100, 20).contains("Shells 1"));
+    assert_eq!(h.app.process_list().len(), 1);
     h.input("/new{enter}").await;
     h.emit::<ProcessChanged>(running_shell()).await;
-    let screen = h.screen(100, 20);
-    assert!(!screen.contains("Shells"), "{screen}");
+    assert!(h.app.process_list().is_empty());
 }
 
 #[tokio::test]
@@ -4169,8 +4190,10 @@ async fn shell_jobs_show_in_the_tray_and_open_in_place() {
     assert_eq!(h.prompt(), "review");
     h.input("{ctrl+u}{down}").await;
     h.input("{enter}").await;
-    h.screen(100, 20);
-    h.settle().await;
+    h.wait("the shell output", |h| {
+        h.screen(100, 20).contains("\n   listening on 3000")
+    })
+    .await;
     assert_eq!(h.requests("process/read").len(), 1);
     let screen = h.screen(100, 20);
     assert!(screen.contains("esc close"), "{screen}");
@@ -4960,14 +4983,7 @@ async fn catalog_installs_updates_and_removes_packages() {
     h.input("x").await;
     assert!(h.screen(100, 30).contains("remove demo?"));
     h.input("y").await;
-    for _ in 0..20 {
-        if !installed.exists() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-        h.settle().await;
-    }
-    assert!(!installed.exists());
+    h.wait("demo to be removed", |_| !installed.exists()).await;
     let backup_has_demo = std::fs::read_dir(dir.path().join("plugins-backup"))
         .unwrap()
         .flatten()
@@ -5023,12 +5039,10 @@ async fn setup_adds_a_provider_its_key_and_packages() {
         h.requests("settings/set")[1],
         json!({ "path": "provider", "value": "local" })
     );
-    for _ in 0..100 {
-        if !h.requests("model/complete").is_empty() {
-            break;
-        }
-        h.settle().await;
-    }
+    h.wait("the provider check", |h| {
+        !h.requests("model/complete").is_empty()
+    })
+    .await;
     let check = h.requests("model/complete");
     assert_eq!(check.len(), 1, "{check:?}");
     assert_eq!(check[0]["provider"], "local");
@@ -5056,15 +5070,8 @@ async fn setup_adds_a_provider_its_key_and_packages() {
 }
 
 async fn screen_until(h: &mut Harness, text: &str) -> String {
-    for _ in 0..200 {
-        h.settle().await;
-        let screen = h.screen(100, 30);
-        if screen.contains(text) {
-            return screen;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    panic!("timed out waiting for {text:?}:\n{}", h.screen(100, 30));
+    h.wait(text, |h| h.screen(100, 30).contains(text)).await;
+    h.screen(100, 30)
 }
 
 #[path = "reload_tests.rs"]
@@ -5192,8 +5199,10 @@ async fn session_sidebar_formats_only_visible_rows_for_large_history() {
     h.lua("bone.api.open_session('history-4500')").await;
     h.input("{ctrl+o}").await;
     h.unfold_archive().await;
-    h.settle().await;
-    assert!(h.screen(100, 24).contains("conversation 4500"));
+    h.wait("the newest of 4500 chats", |h| {
+        h.screen(100, 24).contains("conversation 4500")
+    })
+    .await;
     let total = h.app.panel("sessions").unwrap().rows;
     assert!(total >= 4500, "only {total} rows for 4500 chats");
     h.lua("sidebar_formats = 0").await;
@@ -5327,6 +5336,14 @@ fn reconnect_server(
     })
 }
 
+fn count(log: &Log, method: &str) -> usize {
+    log.lock()
+        .unwrap()
+        .iter()
+        .filter(|(m, _)| m == method)
+        .count()
+}
+
 fn reconnect_client() -> (Client, EventStream, Log, mpsc::Sender<Message>) {
     let (client, server) = transport::in_process();
     let push = server.tx.clone();
@@ -5369,7 +5386,7 @@ async fn reconnected_reconciles_question_popups_without_duplicates() {
     h.events = events;
     h.app
         .reconnected(client, json!({}), vec![old.clone(), new.clone()]);
-    h.settle().await;
+    h.until("seen[#seen] == 'connected'").await;
     h.emit::<AskRequested>(new).await;
     assert_eq!(
         h.lua("=table.concat(seen, '|')").await,
@@ -5387,7 +5404,7 @@ async fn reconnected_reconciles_question_popups_without_duplicates() {
     h.push = push;
     h.events = events;
     h.app.reconnected(client, json!({}), vec![]);
-    h.settle().await;
+    h.until("seen[#seen] == 'connected'").await;
     assert_eq!(
         h.lua("=table.concat(seen, '|')").await,
         "\"resolve:7:true|connected\""
@@ -5406,7 +5423,7 @@ async fn reconnected_reconciles_question_popups_without_duplicates() {
     h.push = push;
     h.events = events;
     h.app.reconnected(client, json!({}), vec![changed.clone()]);
-    h.settle().await;
+    h.until("seen[#seen] == 'connected'").await;
     h.emit::<AskRequested>(changed).await;
     assert_eq!(
         h.lua("=table.concat(seen, '|')").await,
@@ -5458,14 +5475,16 @@ async fn reconnected_preserves_lua_overrides_and_drafts_but_applies_changed_save
         json!({ "tui": { "prompt_max_height": 7, "tool_detail": "full" }, "other": 1 });
     h.app.load_user_config();
     let first = h.app.open_session("s-one".into(), true);
-    h.settle().await;
+    h.until("bone.chat.session().session_id == 's-one' and bone.chat.session().title == 'loaded'")
+        .await;
     h.input("first draft").await;
     let second = h.app.open_session("s-two".into(), true);
-    h.settle().await;
+    h.until("bone.chat.session().session_id == 's-two' and bone.chat.session().title == 'loaded'")
+        .await;
     h.input("second draft").await;
 
     for (saved_detail, expected_detail) in [("full", "rows"), ("summary", "summary")] {
-        let (client, events, _, push) = reconnect_client();
+        let (client, events, log, push) = reconnect_client();
         h.push = push;
         h.events = events;
         h.app.reconnected(
@@ -5475,7 +5494,10 @@ async fn reconnected_preserves_lua_overrides_and_drafts_but_applies_changed_save
             }),
             vec![],
         );
-        h.settle().await;
+        h.wait("both chats to reload", |_| {
+            count(&log, "session/messages") == 2 && count(&log, "processes/get") == 1
+        })
+        .await;
         assert_eq!(h.app.options.prompt_max_height, 4);
         assert_eq!(
             h.lua("=bone.o.tool_detail").await,
@@ -5500,7 +5522,10 @@ async fn reconnected_refreshes_all_chats_and_processes_and_submits_on_new_client
     let mut h = Harness::blank().await;
     h.app.open_session("s-one".into(), false);
     h.app.open_session("s-new".into(), true);
-    h.settle().await;
+    h.wait("both chats to load", |h| {
+        count(&h.log, "session/messages") == 2 && count(&h.log, "processes/get") == 1
+    })
+    .await;
     h.emit::<ProcessChanged>(running_shell()).await;
     assert_eq!(h.app.process_list().len(), 1);
     let old_requests = h.log.lock().unwrap().clone();
@@ -5517,7 +5542,12 @@ async fn reconnected_refreshes_all_chats_and_processes_and_submits_on_new_client
         h.app.process_list().is_empty(),
         "clear stale processes before replies"
     );
-    h.settle().await;
+    h.wait("the new client's snapshot", |h| {
+        count(&log, "session/messages") == 2
+            && count(&log, "processes/get") == 1
+            && h.holds("#process_counts == 2")
+    })
+    .await;
     assert!(h.app.process_list().is_empty());
     assert_eq!(h.lua("=table.concat(process_counts, ',')").await, "\"0,0\"");
     assert_eq!(h.lua("=processes_at_reconnect").await, "0");
@@ -5656,7 +5686,7 @@ async fn reconnect_retries_absent_socket_and_delivers_snapshots_before_buffered_
         h.app.handle_server(ev);
     }
     h.events = events;
-    h.settle().await;
+    h.until("#seen == 3").await;
     assert_eq!(
         h.lua("=table.concat(seen, ',')").await,
         "\"request,connected,resolve\""

@@ -231,8 +231,12 @@ async fn events_arrive_in_order() {
         .unwrap();
     assert_eq!(screen.matches("all done").count(), 1, "{screen}");
 
+    let cur = gui.gui.current;
+    gui.gui.chats[cur].notice("stale".into(), false);
     lagged(&mut gui.gui);
-    gui.settle(Duration::from_millis(100)).await;
+    gui.wait_for(WAIT, |g| !g.transcript().contains("stale"))
+        .await
+        .unwrap();
     assert_eq!(gui.gui.transcript(), live);
 }
 

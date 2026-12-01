@@ -190,7 +190,6 @@ async fn replies_to_a_rejected_load_are_ignored() {
     std::fs::write(&tui, "").unwrap();
     let mut h = Harness::build(Some(dir.path().to_owned())).await;
     h.app.load_user_config();
-    h.settle().await;
 
     std::fs::write(
         &tui,
@@ -260,7 +259,10 @@ async fn core_reload_requests_and_reports_failures() {
     let mut h = Harness::build(None).await;
     *h.fail.lock().unwrap() = Some("core/reload".into());
     h.app.reload_core_config();
-    h.settle().await;
+    h.wait("the core reload to fail", |h| {
+        last_log(h).starts_with("core reload failed")
+    })
+    .await;
     assert_eq!(h.requests("core/reload").len(), 1);
     let log = last_log(&h);
     assert!(

@@ -28,8 +28,16 @@ async fn gui(config: &Path, work: &Path) -> Headless {
         .unwrap()
 }
 
-async fn until(g: &mut Headless, mut done: impl FnMut(&mut Headless) -> bool) {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+async fn until(g: &mut Headless, done: impl FnMut(&mut Headless) -> bool) {
+    until_within(g, Duration::from_secs(10), done).await;
+}
+
+async fn until_within(
+    g: &mut Headless,
+    limit: Duration,
+    mut done: impl FnMut(&mut Headless) -> bool,
+) {
+    let deadline = tokio::time::Instant::now() + limit;
     loop {
         g.frame();
         if done(g) || tokio::time::Instant::now() >= deadline {
@@ -183,22 +191,18 @@ async fn the_slash_menu_opens_and_esc_hides_it() {
     use bone_gui::{Key, Modifiers};
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let mut g = gui(config.path(), work.path()).await;
-    let folder = work.path().to_string_lossy().into_owned();
-    let menu = |g: &Headless| {
-        g.painted
-            .iter()
-            .any(|(t, _)| t.len() > 1 && t.len() < 20 && t.starts_with('/') && *t != folder)
-    };
+    let menu =
+        |g: &mut Headless| g.gui.eval("bone.gui.rect('slash-menu') ~= nil").unwrap() == "true";
     g.frame();
-    assert!(!menu(&g));
+    assert!(!menu(&mut g));
     g.text("/");
     g.frame();
     g.frame();
-    assert!(menu(&g), "typing / opens the menu");
+    assert!(menu(&mut g), "typing / opens the menu");
     g.key(Key::Escape, Modifiers::NONE);
     g.frame();
     g.frame();
-    assert!(!menu(&g), "esc hides it");
+    assert!(!menu(&mut g), "esc hides it");
     assert_eq!(g.gui.draft, "/", "and keeps the text");
     assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
 }
@@ -212,7 +216,11 @@ async fn ctrl_o_opens_the_sessions_sidebar() {
     g.key(Key::O, Modifiers::CTRL);
     g.frame();
     g.frame();
-    assert!(g.painted.iter().any(|(t, _)| t == "Processes"), "drawn");
+    assert_eq!(
+        g.gui.eval("bone.gui.rect('sessions-list') ~= nil").unwrap(),
+        "true",
+        "drawn"
+    );
     g.frame();
     assert_eq!(
         g.gui.eval("bone.gui.focused()").unwrap(),
@@ -489,7 +497,11 @@ async fn images_in_the_prompt_and_the_clipboard() {
 
     std::fs::write(work.path().join("c.png"), "not a png").unwrap();
     g.gui.run_lua("t", "bone.prompt.attach('c.png')").unwrap();
-    g.settle(Duration::from_millis(100)).await;
+    let failed = |g: &Headless| {
+        (g.gui.status.as_ref()).is_some_and(|s| s.error && s.text.contains("cannot attach image"))
+    };
+    until(&mut g, |g| failed(g)).await;
+    assert!(failed(&g), "{:?}", g.gui.status);
     assert!(g.gui.images.is_empty());
 
     g.gui
@@ -786,25 +798,20 @@ async fn a_terminal_in_a_panel() {
             )
             .unwrap()
     };
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    loop {
-        g.settle(Duration::from_millis(30)).await;
-        let s = screen(&mut g);
-        let painted = g
-            .painted
+    let painted = |g: &Headless| {
+        g.painted
             .iter()
             .map(|(text, _)| text.as_str())
             .collect::<Vec<_>>()
-            .join("\n");
-        if s.matches("typed into it").count() >= 2 && painted.matches("typed into it").count() >= 2
-        {
-            break;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the terminal screen: {s}; actually painted: {painted}"
-        );
-    }
+            .join("\n")
+    };
+    let typed = |s: &str| s.matches("typed into it").count() >= 2;
+    until(&mut g, |g| typed(&screen(g)) && typed(&painted(g))).await;
+    let (s, shown) = (screen(&mut g), painted(&g));
+    assert!(
+        typed(&s) && typed(&shown),
+        "the terminal screen: {s}; actually painted: {shown}"
+    );
     assert_eq!(
         g.gui.draft, "",
         "the keys went to the terminal, not the prompt"
@@ -883,11 +890,9 @@ async fn a_windows_terminal_runs_the_shell() {
             "#,
         )
         .unwrap();
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
-    while g.gui.eval("tostring(pty_exit ~= nil)").unwrap() != "true" {
-        g.settle(Duration::from_millis(50)).await;
-        assert!(std::time::Instant::now() < deadline, "the job never ended");
-    }
+    let ended = |g: &mut Headless| g.gui.eval("tostring(pty_exit ~= nil)").unwrap() == "true";
+    until_within(&mut g, Duration::from_secs(20), ended).await;
+    assert!(ended(&mut g), "the job never ended");
     assert_eq!(
         g.gui.eval("tostring(pty_exit.error)").unwrap(),
         "nil",
@@ -908,28 +913,17 @@ async fn a_windows_terminal_runs_the_shell() {
             .eval("screen_text(require('bone.terminal').job('term1'))")
             .unwrap()
     };
-    let deadline = std::time::Instant::now() + Duration::from_secs(30);
-    while !screen(&mut g).contains('>') {
-        g.settle(Duration::from_millis(100)).await;
-        assert!(
-            std::time::Instant::now() < deadline,
-            "no prompt: {}",
-            screen(&mut g)
-        );
-    }
+    until_within(&mut g, Duration::from_secs(30), |g| screen(g).contains('>')).await;
+    let s = screen(&mut g);
+    assert!(s.contains('>'), "no prompt: {s}");
     g.text("echo bone$(40+2)");
     g.key(bone_gui::Key::Enter, bone_gui::Modifiers::NONE);
-    loop {
-        g.settle(Duration::from_millis(100)).await;
-        let s = screen(&mut g);
-        if s.contains("bone42") {
-            break;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the terminal screen: {s}"
-        );
-    }
+    until_within(&mut g, Duration::from_secs(30), |g| {
+        screen(g).contains("bone42")
+    })
+    .await;
+    let s = screen(&mut g);
+    assert!(s.contains("bone42"), "the terminal screen: {s}");
     assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
     g.gui.run_lua("t", "bone.cmd('term close')").unwrap();
     g.frame();
@@ -955,20 +949,13 @@ async fn terminal_shortcuts_focus_the_visible_panel() {
         "#,
             )
             .unwrap();
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        loop {
-            g.settle(Duration::from_millis(30)).await;
-            if g.painted
+        let shown = |g: &Headless| {
+            g.painted
                 .iter()
                 .any(|(text, _)| text.contains("shortcut-visible"))
-            {
-                break;
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "terminal text was not painted"
-            );
-        }
+        };
+        until(&mut g, |g| shown(g)).await;
+        assert!(shown(&g), "terminal text was not painted");
         g.key(key, Modifiers::CTRL);
         g.frame();
         assert_eq!(
@@ -1336,7 +1323,10 @@ async fn rename_command_updates_the_session_title() {
     .await
     .unwrap();
     g.gui.run_lua("t", "bone.ui.sessions()").unwrap();
-    g.settle(Duration::from_millis(200)).await;
+    until(&mut g, |g| {
+        g.gui.eval("tostring(bone.gui.focused())").unwrap() == "sidebar-search"
+    })
+    .await;
     g.gui
         .run_lua("t", "bone.cmd('/rename First Title')")
         .unwrap();

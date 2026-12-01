@@ -298,7 +298,10 @@ async fn signals_end_the_shell_jobs_too() {
             .await
             .unwrap()
             .unwrap();
-        sleep(Duration::from_millis(300)).await;
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while pids.iter().any(|p| running(p)) && std::time::Instant::now() < deadline {
+            sleep(Duration::from_millis(50)).await;
+        }
         let left: Vec<_> = pids.iter().filter(|p| running(p)).collect();
         for p in &left {
             unsafe { libc::kill(-p.parse::<i32>().unwrap(), libc::SIGKILL) };
@@ -312,7 +315,7 @@ async fn signals_end_the_shell_jobs_too() {
 async fn nohup_still_keeps_a_core_running() {
     let data = tempfile::tempdir().unwrap();
     let mut cmd = bone(data.path());
-    cmd.arg("--headless").stdin(Stdio::piped());
+    cmd.arg("--headless");
     unsafe {
         cmd.pre_exec(|| {
             (libc::signal(libc::SIGHUP, libc::SIG_IGN) != libc::SIG_ERR)
@@ -320,8 +323,9 @@ async fn nohup_still_keeps_a_core_running() {
                 .ok_or_else(std::io::Error::last_os_error)
         })
     };
-    let mut child = cmd.spawn().unwrap();
-    sleep(Duration::from_millis(500)).await;
+    let (conn, mut child) = spawn(cmd).unwrap();
+    let (client, _events) = Client::new(conn);
+    client.initialize("test").await.unwrap();
     unsafe { libc::kill(child.id().unwrap() as i32, libc::SIGHUP) };
     sleep(Duration::from_millis(500)).await;
     assert!(

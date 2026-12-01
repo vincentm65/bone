@@ -157,12 +157,10 @@ async fn shell_timeout_and_cancel_kill_the_process() {
     assert!(start.elapsed() < Duration::from_secs(5));
     assert_eq!(err, "hi\n[timed out after 1s; process killed]");
 
+    let mut ctx = ctx;
     let cancel = ctx.cancel.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        cancel.cancel();
-    });
-    let err = call(&ctx, "shell", json!({"command": "sleep 30"}))
+    ctx.output = Some(std::sync::Arc::new(move |_: &str| cancel.cancel()));
+    let err = call(&ctx, "shell", json!({"command": "echo ready; sleep 30"}))
         .await
         .unwrap_err();
     assert!(err.ends_with("[cancelled; process killed]"), "{err}");
@@ -393,10 +391,9 @@ async fn shell_streams_output_while_it_runs() {
 async fn shell_manages_background_jobs_and_reports_completion() {
     let dir = tempfile::tempdir().unwrap();
     let mut ctx = ctx(&dir);
-    let updates = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    let seen = updates.clone();
+    let (seen, mut updates) = tokio::sync::mpsc::unbounded_channel();
     ctx.processes = Some(std::sync::Arc::new(move |view, _| {
-        seen.lock().unwrap().push(view);
+        let _ = seen.send(view);
     }));
 
     let started = call(
@@ -419,24 +416,17 @@ async fn shell_manages_background_jobs_and_reports_completion() {
         .unwrap();
     assert_eq!(result, "firstsecond\n[exit code: 0]");
 
-    for _ in 0..20 {
-        if updates
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|view| view.state == ProcessState::Exited)
-        {
-            break;
+    let exited = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let view = updates.recv().await.expect("process updates");
+            if view.state == ProcessState::Exited {
+                break view;
+            }
         }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    assert!(
-        updates
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|view| view.state == ProcessState::Exited && view.tail.contains("first"))
-    );
+    })
+    .await
+    .expect("an exit update");
+    assert!(exited.tail.contains("first"), "{:?}", exited.tail);
 }
 
 #[test]

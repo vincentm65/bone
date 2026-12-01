@@ -413,7 +413,8 @@ async fn system_sleep_and_http_wait_without_blocking() {
             assert(bone.system("echo loading").stdout == "loading\n")
             bone.tool.register {{ name = "slow", run = function(args)
               bone.sleep(100)
-              local r = bone.system("sleep 0.3; printf %s " .. args.tag)
+              local mark = args.mark and ("touch " .. args.mark .. "; ") or ""
+              local r = bone.system(mark .. "sleep 0.3; printf %s " .. args.tag)
               if r == nil then return "cancelled" end
               return r.stdout .. " " .. r.code
             end }}
@@ -463,20 +464,32 @@ async fn system_sleep_and_http_wait_without_blocking() {
             .contains("127.0.0.1:1")
     );
 
-    let started = std::time::Instant::now();
     let s = loaded.scripting.clone();
+    let mark = dir.path().join("running");
     let cancelled = tokio::spawn({
         let slow = slow.clone();
-        async move { slow.call(json!({"tag": "c"}), &ctx("s3")).await }
+        let args = json!({"tag": "c", "mark": mark});
+        async move { slow.call(args, &ctx("s3")).await }
     });
     let other = tokio::spawn({
         let slow = slow.clone();
         async move { slow.call(json!({"tag": "d"}), &ctx("s4")).await }
     });
-    tokio::time::sleep(Duration::from_millis(150)).await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !mark.exists() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the command started");
+    let started = std::time::Instant::now();
     s.cancel_session("s3");
     assert_eq!(cancelled.await.unwrap().unwrap(), "cancelled");
-    assert!(started.elapsed() < Duration::from_millis(300));
+    assert!(
+        started.elapsed() < Duration::from_millis(250),
+        "{:?}",
+        started.elapsed()
+    );
     assert_eq!(other.await.unwrap().unwrap(), "d 0");
 }
 

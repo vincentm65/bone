@@ -7,6 +7,8 @@ struct Fake {
     connections: AtomicUsize,
     changed: std::sync::atomic::AtomicBool,
     cancelled: Mutex<Vec<Value>>,
+    slow_calls: AtomicUsize,
+    slow_seen: tokio::sync::Notify,
 }
 
 fn tool(name: &str, annotations: Value) -> Value {
@@ -53,6 +55,11 @@ async fn serve(fake: Arc<Fake>, io: tokio::io::DuplexStream) {
                         json!({ "jsonrpc": "2.0", "method": "notifications/tools/list_changed" });
                     w.write_all(format!("{note}\n").as_bytes()).await.unwrap();
                     json!({ "content": [{ "type": "text", "text": "changed" }] })
+                }
+                "slow" => {
+                    fake.slow_calls.fetch_add(1, Ordering::SeqCst);
+                    fake.slow_seen.notify_waiters();
+                    continue;
                 }
                 _ => continue,
             },
@@ -183,8 +190,15 @@ async fn calls_can_be_cancelled_or_time_out() {
     assert!(r.unwrap_err().contains("did not answer in time"));
     let c = ctx();
     let cancel = c.cancel.clone();
+    let seen = fake.clone();
     tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        loop {
+            let next = seen.slow_seen.notified();
+            if seen.slow_calls.load(Ordering::SeqCst) == 2 {
+                break;
+            }
+            next.await;
+        }
         cancel.cancel();
     });
     assert_eq!(slow.call(json!({}), &c).await, Err("cancelled".into()));

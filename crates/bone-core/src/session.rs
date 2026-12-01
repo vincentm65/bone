@@ -1253,10 +1253,13 @@ mod tests {
         store.create("/a".into()).unwrap();
         store.create("/b".into()).unwrap();
         let index = store.index().unwrap();
-        let err = index
+        index
             .query("DELETE FROM sessions", &serde_json::Value::Null)
             .unwrap_err();
-        assert!(err.contains("readonly"), "{err}");
+        let out = index
+            .query("SELECT count(*) FROM sessions", &serde_json::Value::Null)
+            .unwrap();
+        assert_eq!(out["rows"], json!([[2]]));
         let out = index
             .query("SELECT cwd FROM sessions WHERE cwd = ?1", &json!(["/b"]))
             .unwrap();

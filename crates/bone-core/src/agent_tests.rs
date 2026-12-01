@@ -587,7 +587,10 @@ async fn turns_leave_usage_and_tool_calls_in_the_index() {
         .call::<StoreQuery>(q("DROP TABLE usage"))
         .await
         .unwrap_err();
-    assert!(err.message.contains("readonly"), "{}", err.message);
+    assert_eq!(err.code, RpcError::INVALID_PARAMS, "{err:?}");
+    h.call::<StoreQuery>(q("SELECT count(*) FROM usage"))
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -2360,7 +2363,7 @@ async fn a_message_steered_during_the_last_answer_still_gets_one() {
         })
         .await
         .unwrap_err();
-    assert!(e.message.contains("no turn is running"), "{e:?}");
+    assert_eq!(e.code, RpcError::INVALID_PARAMS, "{e:?}");
 }
 
 impl Harness {
@@ -2722,7 +2725,7 @@ async fn settings_choose_the_model_and_are_saved_for_every_client() {
         )
         .await
         .unwrap_err();
-    assert!(e.message.contains("not saved:"), "{e:?}");
+    assert_eq!(e.code, RpcError::INVALID_PARAMS, "{e:?}");
     assert_eq!(
         h.core.handle(SettingsGet::METHOD, None).await.unwrap()["provider"],
         json!("y")

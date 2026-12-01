@@ -128,10 +128,12 @@ async fn a_slow_request_does_not_hold_up_others() {
     use bone_proto::methods::{Empty, HealthCheck};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
+    let (accepted, mut connections) = tokio::sync::mpsc::unbounded_channel();
     tokio::spawn(async move {
         let mut held = Vec::new();
         while let Ok((sock, _)) = listener.accept().await {
             held.push(sock);
+            let _ = accepted.send(());
         }
     });
     let (client, _events) =
@@ -142,7 +144,9 @@ async fn a_slow_request_does_not_hold_up_others() {
         let c = client.clone();
         async move { c.request::<HealthCheck>(Empty {}).await }
     });
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    timeout(Duration::from_secs(5), connections.recv())
+        .await
+        .expect("the health check reached the provider");
     let reply = timeout(
         Duration::from_secs(1),
         client.request::<Echo>(EchoParams {
