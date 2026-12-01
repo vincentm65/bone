@@ -101,19 +101,59 @@ impl Shape {
                 corners,
                 fill,
             },
-            Shape::Stroke { rect, corners, width, color, outside } => {
-                Shape::Stroke { rect: rect.translate(by), corners, width, color, outside }
-            }
-            Shape::Shadow { rect, corners, offset, blur, spread, color } => {
-                Shape::Shadow { rect: rect.translate(by), corners, offset, blur, spread, color }
-            }
-            Shape::Gradient { rect, corners, gradient } => {
-                Shape::Gradient { rect: rect.translate(by), corners, gradient }
-            }
-            Shape::Text { at, text, color } => Shape::Text { at: at + by, text, color },
-            Shape::Image { rect, uv, corners, picture } => {
-                Shape::Image { rect: rect.translate(by), uv, corners, picture }
-            }
+            Shape::Stroke {
+                rect,
+                corners,
+                width,
+                color,
+                outside,
+            } => Shape::Stroke {
+                rect: rect.translate(by),
+                corners,
+                width,
+                color,
+                outside,
+            },
+            Shape::Shadow {
+                rect,
+                corners,
+                offset,
+                blur,
+                spread,
+                color,
+            } => Shape::Shadow {
+                rect: rect.translate(by),
+                corners,
+                offset,
+                blur,
+                spread,
+                color,
+            },
+            Shape::Gradient {
+                rect,
+                corners,
+                gradient,
+            } => Shape::Gradient {
+                rect: rect.translate(by),
+                corners,
+                gradient,
+            },
+            Shape::Text { at, text, color } => Shape::Text {
+                at: at + by,
+                text,
+                color,
+            },
+            Shape::Image {
+                rect,
+                uv,
+                corners,
+                picture,
+            } => Shape::Image {
+                rect: rect.translate(by),
+                uv,
+                corners,
+                picture,
+            },
             Shape::Circle {
                 center,
                 radius,
@@ -125,7 +165,12 @@ impl Shape {
                 fill,
                 stroke,
             },
-            Shape::Path { points, closed, stroke, fill } => Shape::Path {
+            Shape::Path {
+                points,
+                closed,
+                stroke,
+                fill,
+            } => Shape::Path {
                 points: points.into_iter().map(|p| p + by).collect(),
                 closed,
                 stroke,

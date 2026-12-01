@@ -45,7 +45,8 @@ async fn fake_model(bodies: Vec<String>) -> String {
                     "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n{}",
                     bodies.next().unwrap()
                 ),
-                false => "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".into(),
+                false => "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                    .into(),
             };
             sock.write_all(resp.as_bytes()).await.unwrap();
             sock.shutdown().await.unwrap();
@@ -360,9 +361,11 @@ async fn first_run_setup_adds_a_provider() {
         .await
         .unwrap();
     tui.press("enter").unwrap();
-    tui.wait_for(WAIT, |s| s.contains("Bone is ready.") && s.contains("local answered"))
-        .await
-        .unwrap();
+    tui.wait_for(WAIT, |s| {
+        s.contains("Bone is ready.") && s.contains("local answered")
+    })
+    .await
+    .unwrap();
     tui.press("enter").unwrap();
 
     let settings: serde_json::Value = serde_json::from_str(
@@ -450,10 +453,7 @@ async fn terminal_sgr_release_names_its_button() {
     .unwrap();
     let mut tui = e.tui(None).await;
     let ready = |l: &str| l.trim() == "MOUSE_READY";
-    let screen = tui
-        .wait_for(WAIT, |s| s.lines().any(ready))
-        .await
-        .unwrap();
+    let screen = tui.wait_for(WAIT, |s| s.lines().any(ready)).await.unwrap();
     let y = screen.lines().position(ready).unwrap();
     tui.click(2, y as u16);
     let s = tui

@@ -157,8 +157,10 @@ const API: &str = "api is \"completions\", \"responses\" or \"anthropic\"";
 const MODELS: &str = "models is a list of model names";
 
 fn is_models(v: &Value) -> bool {
-    v.as_array()
-        .is_some_and(|a| a.iter().all(|m| m.as_str().is_some_and(|m| !m.trim().is_empty())))
+    v.as_array().is_some_and(|a| {
+        a.iter()
+            .all(|m| m.as_str().is_some_and(|m| !m.trim().is_empty()))
+    })
 }
 
 fn extra(key: &str, v: &Value) -> Result<(), String> {

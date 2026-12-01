@@ -668,7 +668,9 @@ async fn supervise(server: Arc<Server>, connector: Connector) {
                 let why = loop {
                     match events.recv().await {
                         Some(ConnEvent::ToolsChanged) => {
-                            if let Ok(Ok(tools)) = tokio::time::timeout(START_TIMEOUT, conn.list_tools()).await {
+                            if let Ok(Ok(tools)) =
+                                tokio::time::timeout(START_TIMEOUT, conn.list_tools()).await
+                            {
                                 server.set(|s| s.tools = tools);
                             }
                         }
@@ -716,7 +718,11 @@ async fn next_line(r: &mut (impl AsyncBufReadExt + Unpin)) -> std::io::Result<Op
     if r.read_until(b'\n', &mut b).await? == 0 {
         return Ok(None);
     }
-    Ok(Some(String::from_utf8_lossy(&b).trim_end_matches(['\n', '\r']).to_owned()))
+    Ok(Some(
+        String::from_utf8_lossy(&b)
+            .trim_end_matches(['\n', '\r'])
+            .to_owned(),
+    ))
 }
 
 pub struct McpManager {

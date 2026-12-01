@@ -343,7 +343,8 @@ impl ProcessRegistry {
             signal: snapshot.signal,
             error: snapshot.error.clone(),
             terminal: snapshot.background,
-            ending: (snapshot.state != ProcessState::Running).then(|| ending_of(&snapshot.combined)),
+            ending: (snapshot.state != ProcessState::Running)
+                .then(|| ending_of(&snapshot.combined)),
             chunk: None,
         }
     }
@@ -410,7 +411,9 @@ impl ProcessRegistry {
     fn write(&self, owner: &str, id: &str, data: Vec<u8>) -> Result<(), String> {
         let p = self.get(owner, id)?;
         if !p.stdin_open.load(Ordering::Relaxed) {
-            return Err(format!("{id} has no open stdin; start it with stdin=\"pipe\""));
+            return Err(format!(
+                "{id} has no open stdin; start it with stdin=\"pipe\""
+            ));
         }
         p.control
             .send(Control::Write(data))

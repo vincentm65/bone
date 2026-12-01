@@ -136,7 +136,13 @@ impl Gui {
         let mut old = std::mem::replace(&mut self.lua, new);
         drop(std::mem::replace(&mut self.view.bound, new_bound));
         old.jobs.cancel_all();
-        if focus.is_none() || self.lua.panels.iter().any(|p| Some(&p.id) == focus.as_ref()) {
+        if focus.is_none()
+            || self
+                .lua
+                .panels
+                .iter()
+                .any(|p| Some(&p.id) == focus.as_ref())
+        {
             self.lua.panel_focus = focus;
         }
         self.lua.views_rev += 1;
@@ -200,10 +206,10 @@ impl Gui {
                 let o: Table = lua.globals().get::<Table>("bone")?.get("o")?;
                 o.set(name.as_str(), bone_lua::to_lua(lua, &value)?)
             });
-            if let Err(e) = r {
-                if !bone_lua::short_error(&e).contains("unknown option") {
-                    self.lua_error(&format!("settings.json gui.{name}"), &e);
-                }
+            if let Err(e) = r
+                && !bone_lua::short_error(&e).contains("unknown option")
+            {
+                self.lua_error(&format!("settings.json gui.{name}"), &e);
             }
         }
     }

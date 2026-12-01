@@ -267,7 +267,9 @@ pub fn layout_items(items: &[Item], width_cols: usize) -> Vec<(String, &str)> {
         match item {
             Item::Text(t, hl) => {
                 let room = width_cols - used;
-                let more = items[i + 1..].iter().any(|i| matches!(i, Item::Text(t, _) if width(t) > 0));
+                let more = items[i + 1..]
+                    .iter()
+                    .any(|i| matches!(i, Item::Text(t, _) if width(t) > 0));
                 let t = if width(t) > room || (width(t) == room && more) {
                     truncate(&format!("{t}…"), room)
                 } else {

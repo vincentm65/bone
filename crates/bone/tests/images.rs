@@ -1,6 +1,6 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
-use bone_proto::client::Client;
 use bone_core::{Core, scripting};
+use bone_proto::client::Client;
 use bone_proto::methods::*;
 use bone_server::Server;
 use bone_tui::{Headless, RunOptions};
@@ -459,7 +459,9 @@ impl Owner {
 
     fn clear(&mut self) {
         if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-            let _ = std::process::Command::new("wl-copy").arg("--clear").status();
+            let _ = std::process::Command::new("wl-copy")
+                .arg("--clear")
+                .status();
         }
     }
 }

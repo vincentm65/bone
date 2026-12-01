@@ -17,7 +17,12 @@ impl Listener {
     pub async fn bind(path: &Path) -> io::Result<Self> {
         let access = Access::for_this_user()?;
         let first = access
-            .create(ServerOptions::new().first_pipe_instance(true).reject_remote_clients(true), path)
+            .create(
+                ServerOptions::new()
+                    .first_pipe_instance(true)
+                    .reject_remote_clients(true),
+                path,
+            )
             .map_err(|e| {
                 if e.raw_os_error() == Some(5) {
                     io::Error::new(

@@ -947,7 +947,10 @@ fn transition(p: &Props) -> Result<Option<Transition>, String> {
                 None | Some(Value::Nil) => (false, (0.0, 0.0)),
                 Some(Value::Table(e)) => {
                     let e = Props::new(e)?;
-                    (true, (e.get("dx")?.unwrap_or(0.0), e.get("dy")?.unwrap_or(0.0)))
+                    (
+                        true,
+                        (e.get("dx")?.unwrap_or(0.0), e.get("dy")?.unwrap_or(0.0)),
+                    )
                 }
                 Some(_) => (t.get("enter")?.unwrap_or(false), (0.0, 0.0)),
             };

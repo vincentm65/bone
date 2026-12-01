@@ -13,12 +13,7 @@ pub(crate) fn cell_size(shaper: &dyn Shaper, size: f32) -> (f32, f32) {
 }
 
 impl Gui {
-    pub(super) fn window_units(
-        &mut self,
-        fx: &mut Fx,
-        area: Rect,
-        leaves: Vec<(String, Rect)>,
-    ) {
+    pub(super) fn window_units(&mut self, fx: &mut Fx, area: Rect, leaves: Vec<(String, Rect)>) {
         let (col, row) = cell_size(fx.shaper, self.mono_size());
         let first = self.view.cell.is_none();
         self.view.cell = Some((col, row));

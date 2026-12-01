@@ -55,7 +55,10 @@ Environment variables override core.lua for one run:
 enum Mode {
     Init,
     Stdio,
-    Listen { path: PathBuf, exit_idle: bool },
+    Listen {
+        path: PathBuf,
+        exit_idle: bool,
+    },
     Tui {
         connect: Option<PathBuf>,
         resume: Option<Option<String>>,
@@ -323,9 +326,12 @@ fn server(config_dir: &Path) -> StartupResult<Server> {
 
 async fn wait_idle(mut count: tokio::sync::watch::Receiver<usize>, listener: &Listener) {
     let grace = std::time::Duration::from_millis(300);
-    if tokio::time::timeout(std::time::Duration::from_secs(10), count.wait_for(|n| *n > 0))
-        .await
-        .is_err()
+    if tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        count.wait_for(|n| *n > 0),
+    )
+    .await
+    .is_err()
     {
         return;
     }
@@ -386,7 +392,10 @@ async fn spawn_core(path: &Path) -> StartupResult<Connection> {
             }
             Err(e) if std::time::Instant::now() > deadline => {
                 let _ = child.kill();
-                return Err((1, format!("cannot connect to the core at {}: {e}", path.display())));
+                return Err((
+                    1,
+                    format!("cannot connect to the core at {}: {e}", path.display()),
+                ));
             }
             Err(_) => tokio::time::sleep(std::time::Duration::from_millis(30)).await,
         }
@@ -564,11 +573,17 @@ mod tests {
         assert_eq!(parse(&["--headless"]), Ok(Some(Mode::Stdio)));
         assert_eq!(
             parse(&["--headless", "--listen", "/tmp/s"]),
-            Ok(Some(Mode::Listen { path: "/tmp/s".into(), exit_idle: false }))
+            Ok(Some(Mode::Listen {
+                path: "/tmp/s".into(),
+                exit_idle: false
+            }))
         );
         assert_eq!(
             parse(&["--listen", "--headless"]),
-            Ok(Some(Mode::Listen { path: default_socket_path(), exit_idle: false }))
+            Ok(Some(Mode::Listen {
+                path: default_socket_path(),
+                exit_idle: false
+            }))
         );
         assert!(parse(&["--listen"]).is_err());
         assert_eq!(parse(&["--init"]), Ok(Some(Mode::Init)));

@@ -1055,7 +1055,13 @@ impl State {
         );
     }
 
-    fn step(&mut self, thread: Thread, mut args: MultiValue, session_id: Option<String>, done: Done) {
+    fn step(
+        &mut self,
+        thread: Thread,
+        mut args: MultiValue,
+        session_id: Option<String>,
+        done: Done,
+    ) {
         loop {
             let r = thread.resume::<MultiValue>(args);
             if r.is_ok() && thread.status() == ThreadStatus::Resumable {
@@ -1219,9 +1225,8 @@ fn setup(
 ) -> Result<Lua, String> {
     let disabled = &opts.disabled;
     let lua = bone_lua::new_state(Side::Core, Some(dir)).map_err(|e| e.to_string())?;
-    let run = |rel: &str| {
-        bone_lua::run_runtime(&lua, rel).map_err(|e| format!("runtime/{rel}: {e}"))
-    };
+    let run =
+        |rel: &str| bone_lua::run_runtime(&lua, rel).map_err(|e| format!("runtime/{rel}: {e}"));
     let hooks = hook_set.clone();
     let added = lua
         .create_function(move |_, name: String| {
@@ -1269,10 +1274,15 @@ fn setup(
     let errors = lua.create_table().map_err(|e| e.to_string())?;
     for (i, (name, e)) in failed.iter().enumerate() {
         let entry = lua.create_table().map_err(|e| e.to_string())?;
-        entry.set("name", name.as_str()).map_err(|e| e.to_string())?;
+        entry
+            .set("name", name.as_str())
+            .map_err(|e| e.to_string())?;
         let text = e.to_string();
         let first = text.lines().next().unwrap_or_default();
-        let first = first.strip_prefix("runtime error: ").unwrap_or(first).to_owned();
+        let first = first
+            .strip_prefix("runtime error: ")
+            .unwrap_or(first)
+            .to_owned();
         entry.set("error", first).map_err(|e| e.to_string())?;
         errors.set(i + 1, entry).map_err(|e| e.to_string())?;
     }

@@ -230,9 +230,7 @@ method!(
 method!(
     Echo, "echo", EchoParams => EchoParams
 );
-notification!(
-    Echoed, "echoed", EchoParams
-);
+notification!(Echoed, "echoed", EchoParams);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InitializeParams {
@@ -759,51 +757,35 @@ pub struct LuaCallParams {
 }
 
 notification!(TurnStarted, "turn/started", TurnStartedParams);
+notification!(MessageDelta, "message/delta", MessageDeltaParams);
 notification!(
-    MessageDelta, "message/delta", MessageDeltaParams
-);
-notification!(
-    MessageCompleted, "message/completed", MessageCompletedParams
+    MessageCompleted,
+    "message/completed",
+    MessageCompletedParams
 );
 notification!(ToolStarted, "tool/started", ToolStartedParams);
 notification!(ToolFinished, "tool/finished", ToolFinishedParams);
 notification!(ToolOutput, "tool/output", ToolOutputParams);
-notification!(
-    AskRequested, "ask/requested", AskRequestedParams
-);
-notification!(
-    AskResolved, "ask/resolved", AskResolvedParams
-);
+notification!(AskRequested, "ask/requested", AskRequestedParams);
+notification!(AskResolved, "ask/resolved", AskResolvedParams);
 notification!(TurnFinished, "turn/finished", TurnFinishedParams);
+notification!(QueueChanged, "queue/changed", QueueChangedParams);
+notification!(TurnSteered, "turn/steered", TurnStartedParams);
+notification!(SettingsChanged, "settings/changed", SettingsChangedParams);
+notification!(CoreReloaded, "core/reloaded", ReloadResult);
+notification!(ProcessChanged, "process/changed", ProcessChangedParams);
+notification!(SessionCreated, "session/created", SessionInfo);
+notification!(SessionChanged, "session/changed", SessionInfo);
+notification!(SessionDeleted, "session/deleted", SessionRef);
 notification!(
-    QueueChanged, "queue/changed", QueueChangedParams
+    SessionCompacted,
+    "session/compacted",
+    SessionCompactedParams
 );
 notification!(
-    TurnSteered, "turn/steered", TurnStartedParams
-);
-notification!(
-    SettingsChanged, "settings/changed", SettingsChangedParams
-);
-notification!(
-    CoreReloaded, "core/reloaded", ReloadResult
-);
-notification!(
-    ProcessChanged, "process/changed", ProcessChangedParams
-);
-notification!(
-    SessionCreated, "session/created", SessionInfo
-);
-notification!(
-    SessionChanged, "session/changed", SessionInfo
-);
-notification!(
-    SessionDeleted, "session/deleted", SessionRef
-);
-notification!(
-    SessionCompacted, "session/compacted", SessionCompactedParams
-);
-notification!(
-    SessionCompactFailed, "session/compact_failed", SessionCompactFailedParams
+    SessionCompactFailed,
+    "session/compact_failed",
+    SessionCompactFailedParams
 );
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -812,12 +794,8 @@ pub struct SessionCompactFailedParams {
     pub reason: String,
     pub error: String,
 }
-notification!(
-    ModelDeltaEvent, "model/delta", ModelDeltaParams
-);
-notification!(
-    ModelCompleted, "model/completed", ModelCompletedParams
-);
+notification!(ModelDeltaEvent, "model/delta", ModelDeltaParams);
+notification!(ModelCompleted, "model/completed", ModelCompletedParams);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelDeltaParams {
@@ -837,9 +815,7 @@ pub struct ModelCompletedParams {
     pub error: Option<String>,
 }
 
-notification!(
-    SessionUpdated, "session/updated", SessionUpdatedParams
-);
+notification!(SessionUpdated, "session/updated", SessionUpdatedParams);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionUpdatedParams {

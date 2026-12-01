@@ -98,9 +98,8 @@ fn natural_of(n: &Node, avail: Option<f32>, definite: bool, m: &dyn Metrics) -> 
     let inset = inset(n);
     let explicit_w = match (definite, avail) {
         (true, Some(w)) => Some(w),
-        _ => resolve(s.width, avail.unwrap_or(0.0)).filter(|_| {
-            avail.is_some() || matches!(s.width, Dim::Px(_))
-        }),
+        _ => resolve(s.width, avail.unwrap_or(0.0))
+            .filter(|_| avail.is_some() || matches!(s.width, Dim::Px(_))),
     };
     let limit = resolve(s.max_width, avail.unwrap_or(0.0))
         .filter(|_| !definite && (avail.is_some() || matches!(s.max_width, Dim::Px(_))));

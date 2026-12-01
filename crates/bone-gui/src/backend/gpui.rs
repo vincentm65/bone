@@ -80,14 +80,26 @@ pub fn hsla(c: Rgba) -> gpui::Hsla {
 impl GpuiShaper {
     fn font(&self, st: &RunStyle) -> gpui::Font {
         let (family, weight, style) = match &st.family {
-            Family::Mono => (self.fonts.mono.clone(), FontWeight::NORMAL, FontStyle::Normal),
-            Family::Sans => (self.fonts.sans.clone(), FontWeight::NORMAL, FontStyle::Normal),
+            Family::Mono => (
+                self.fonts.mono.clone(),
+                FontWeight::NORMAL,
+                FontStyle::Normal,
+            ),
+            Family::Sans => (
+                self.fonts.sans.clone(),
+                FontWeight::NORMAL,
+                FontStyle::Normal,
+            ),
             Family::SansBold => (
                 self.fonts.bold.clone().unwrap_or(self.fonts.sans.clone()),
                 FontWeight::SEMIBOLD,
                 FontStyle::Normal,
             ),
-            Family::SansMedium => (self.fonts.sans.clone(), FontWeight::MEDIUM, FontStyle::Normal),
+            Family::SansMedium => (
+                self.fonts.sans.clone(),
+                FontWeight::MEDIUM,
+                FontStyle::Normal,
+            ),
             Family::SansItalic => (
                 self.fonts.italic.clone().unwrap_or(self.fonts.sans.clone()),
                 FontWeight::NORMAL,
@@ -125,7 +137,13 @@ impl GpuiShaper {
         for r in &layout.runs {
             for g in &r.glyphs {
                 at.entry(g.index).or_insert(f32::from(g.position.x));
-                glyphs.push((g.index, f32::from(g.position.x), r.font_id, g.id, g.is_emoji));
+                glyphs.push((
+                    g.index,
+                    f32::from(g.position.x),
+                    r.font_id,
+                    g.id,
+                    g.is_emoji,
+                ));
             }
         }
         let starts: Vec<usize> = text.char_indices().map(|(i, _)| i).collect();
@@ -208,9 +226,10 @@ impl Shaper for GpuiShaper {
                 super::text::pad_ends(&mut chars[begin..], st.pad, |c| c.newline, |c, p| c.w += p);
             }
         }
-        let base = job.runs.first().map(|(_, s)| s.clone()).unwrap_or_else(|| {
-            RunStyle::plain(Family::Sans, 14.0, Rgba(0xff, 0xff, 0xff, 0xff))
-        });
+        let base =
+            job.runs.first().map(|(_, s)| s.clone()).unwrap_or_else(|| {
+                RunStyle::plain(Family::Sans, 14.0, Rgba(0xff, 0xff, 0xff, 0xff))
+            });
         let (base_h, base_a, base_d) = self.metrics(&base);
         let max_w = job.wrap.unwrap_or(f32::INFINITY).max(1.0);
         let mut rows: Vec<(usize, usize, bool)> = Vec::new();
@@ -252,7 +271,11 @@ impl Shaper for GpuiShaper {
         {
             let total: f32 = chars[s..e].iter().map(|c| c.w).sum();
             if total > max_w {
-                let st = job.runs.last().map(|(_, s)| s.clone()).unwrap_or(base.clone());
+                let st = job
+                    .runs
+                    .last()
+                    .map(|(_, s)| s.clone())
+                    .unwrap_or(base.clone());
                 let mut dots = Vec::new();
                 self.line("…", &st, job.runs.len().saturating_sub(1), &mut dots);
                 let dw: f32 = dots.iter().map(|c| c.w).sum();
@@ -277,7 +300,9 @@ impl Shaper for GpuiShaper {
             .iter()
             .map(|(s, e, _)| chars[*s..*e].iter().map(|c| c.w).sum::<f32>())
             .collect();
-        let box_w = job.align_width().unwrap_or_else(|| widths.iter().copied().fold(0.0, f32::max));
+        let box_w = job
+            .align_width()
+            .unwrap_or_else(|| widths.iter().copied().fold(0.0, f32::max));
         for (n, &(s, e, newline)) in rows.iter().enumerate() {
             let row = &chars[s..e];
             let (mut asc, mut desc, mut h) = (0.0f32, 0.0f32, 0.0f32);

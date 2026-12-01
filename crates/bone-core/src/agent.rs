@@ -105,7 +105,9 @@ pub(crate) async fn run_turn(
         }
     };
     let (resumed, timing) = {
-        let mut s = session.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut s = session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         s.safe_point = false;
         s.last_outcome = Some((turn_id, outcome.clone()));
         let active = s.active.take_if(|a| a.turn_id == turn_id);
@@ -137,7 +139,10 @@ pub(crate) async fn run_turn(
             let _ = s.hooks("turn_end", ev).await;
         }
     }
-    (session.lock().unwrap_or_else(std::sync::PoisonError::into_inner).turn_rt)
+    (session
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .turn_rt)
         .take_if(|(t, _)| *t == turn_id);
     inner.emit::<TurnFinished>(TurnFinishedParams {
         session_id: turn.session_id,
@@ -164,7 +169,10 @@ impl Turn<'_> {
     }
 
     fn has_hook(&self, name: &str) -> bool {
-        self.rt.scripting.as_deref().is_some_and(|s| s.has_hook(name))
+        self.rt
+            .scripting
+            .as_deref()
+            .is_some_and(|s| s.has_hook(name))
     }
 
     async fn safe_hooks(&self, name: &str, event: Value) -> Result<Option<Value>, Stop> {
@@ -247,11 +255,16 @@ impl Turn<'_> {
         reason: &str,
         prefix: Option<crate::compact::Prefix>,
     ) -> Result<bool, Stop> {
-        let r = self.or_cancel(self.inner.compact(self.session, reason, prefix)).await?;
+        let r = self
+            .or_cancel(self.inner.compact(self.session, reason, prefix))
+            .await?;
         if let Err(error) = &r {
-            self.inner.emit::<SessionCompactFailed>(SessionCompactFailedParams {
-                session_id: self.session_id.clone(), reason: reason.into(), error: error.clone(),
-            });
+            self.inner
+                .emit::<SessionCompactFailed>(SessionCompactFailedParams {
+                    session_id: self.session_id.clone(),
+                    reason: reason.into(),
+                    error: error.clone(),
+                });
         }
         Ok(r.is_ok())
     }
@@ -451,7 +464,9 @@ impl Turn<'_> {
                         tools: &tools,
                         depth: 0,
                     };
-                    self.or_cancel(provider.complete(req, &mut on_delta)).await.ok()
+                    self.or_cancel(provider.complete(req, &mut on_delta))
+                        .await
+                        .ok()
                 };
                 match result {
                     Some(Ok(c)) => break c,
@@ -495,7 +510,8 @@ impl Turn<'_> {
                                     .unwrap_or_default(),
                             );
                         }
-                        self.or_cancel(tokio::time::sleep(Duration::from_millis(ms))).await?;
+                        self.or_cancel(tokio::time::sleep(Duration::from_millis(ms)))
+                            .await?;
                     }
                     interrupted => {
                         if !text.is_empty() || !reasoning.is_empty() {

@@ -97,7 +97,11 @@ pub(crate) async fn run(id: u64, spec: Spec, mut ctl: mpsc::UnboundedReceiver<Ct
         let mut writer: Box<dyn Write + Send> = writer;
         std::thread::spawn(move || {
             while let Some(data) = input_rx.blocking_recv() {
-                if writer.write_all(&data).and_then(|_| writer.flush()).is_err() {
+                if writer
+                    .write_all(&data)
+                    .and_then(|_| writer.flush())
+                    .is_err()
+                {
                     return;
                 }
             }

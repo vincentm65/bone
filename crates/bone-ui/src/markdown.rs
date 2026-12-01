@@ -110,7 +110,10 @@ pub fn parse(text: &str) -> Vec<Value> {
 
 fn code_block(lang: Option<String>, lines: &[String], open: bool) -> Value {
     let (tags, mut colors) = (lang.as_deref().is_none_or(|l| l == "text"), Vec::new());
-    let spans: Vec<Vec<Value>> = lines.iter().map(|l| literal(l, tags, &mut colors)).collect();
+    let spans: Vec<Vec<Value>> = lines
+        .iter()
+        .map(|l| literal(l, tags, &mut colors))
+        .collect();
     let shown: Vec<String> = (spans.iter())
         .map(|l| l.iter().filter_map(|s| s["text"].as_str()).collect())
         .collect();
@@ -128,7 +131,11 @@ fn tag(c: &[char], i: usize, open: bool) -> Option<(Option<String>, usize)> {
     if c[i..].starts_with(&['<', '/', '>']) {
         return open.then_some((None, i + 3));
     }
-    let hex: String = c[i + 1..].iter().take(8).take_while(|&&ch| ch != '>').collect();
+    let hex: String = c[i + 1..]
+        .iter()
+        .take(8)
+        .take_while(|&&ch| ch != '>')
+        .collect();
     let at = i + 2 + hex.chars().count();
     if c.get(at - 1) != Some(&'>') || !matches!(hex.len(), 4 | 7) {
         return None;
@@ -141,7 +148,9 @@ fn literal(text: &str, tags: bool, colors: &mut Vec<String>) -> Vec<Value> {
     let c: Vec<char> = text.chars().collect();
     let (mut out, mut buf, mut i) = (Vec::new(), String::new(), 0);
     loop {
-        let t = (tags && i < c.len()).then(|| tag(&c, i, !colors.is_empty())).flatten();
+        let t = (tags && i < c.len())
+            .then(|| tag(&c, i, !colors.is_empty()))
+            .flatten();
         if i < c.len() && t.is_none() {
             buf.push(c[i]);
             i += 1;
@@ -153,7 +162,11 @@ fn literal(text: &str, tags: bool, colors: &mut Vec<String>) -> Vec<Value> {
             out.push(s);
         }
         let Some((col, at)) = t else { return out };
-        if let Some(col) = col { colors.push(col) } else { colors.pop(); }
+        if let Some(col) = col {
+            colors.push(col)
+        } else {
+            colors.pop();
+        }
         i = at;
     }
 }
@@ -168,7 +181,9 @@ fn split_row(row: &str) -> Vec<String> {
     let t = row.trim().replace("\\|", "\u{1}");
     let t = t.strip_prefix('|').unwrap_or(&t);
     let t = t.strip_suffix('|').unwrap_or(t);
-    t.split('|').map(|c| c.trim().replace('\u{1}', "|")).collect()
+    t.split('|')
+        .map(|c| c.trim().replace('\u{1}', "|"))
+        .collect()
 }
 
 fn is_separator_row(s: &str) -> bool {
@@ -256,7 +271,11 @@ pub fn inline(text: &str) -> Vec<Value> {
         if let Some((col, at)) = tag(&c, i, !colors.is_empty()) {
             flush(&mut buf, &mut out, bold, italic);
             paint(&mut out[mark..], colors.last());
-            if let Some(col) = col { colors.push(col) } else { colors.pop(); }
+            if let Some(col) = col {
+                colors.push(col)
+            } else {
+                colors.pop();
+            }
             (mark, i) = (out.len(), at);
             continue;
         }

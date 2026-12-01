@@ -169,7 +169,7 @@ async fn recv_event(events: &mut Option<broadcast::Receiver<Event>>) -> Event {
 
 #[cfg(any(unix, windows))]
 async fn accept_failed(e: std::io::Error, failures: &mut u32) {
-    if *failures % 100 == 0 {
+    if (*failures).is_multiple_of(100) {
         eprintln!("bone: accepting a connection failed: {e}");
     }
     *failures += 1;

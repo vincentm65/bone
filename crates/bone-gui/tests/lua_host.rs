@@ -256,8 +256,7 @@ async fn the_sidebar_has_the_tui_sections_and_pins_in_the_core() {
     until(&mut g, |g| shows(g, "Active") && !shows(g, "Pinned")).await;
     let painted: Vec<_> = g.painted.iter().map(|(t, _)| t.clone()).collect();
     assert!(
-        painted.iter().any(|t| t == "Active")
-            && !painted.iter().any(|t| t == "Pinned"),
+        painted.iter().any(|t| t == "Active") && !painted.iter().any(|t| t == "Pinned"),
         "the new chat is not active; painted {painted:?}"
     );
     g.key(Key::Char('t'), Modifiers::CTRL);
@@ -895,7 +894,10 @@ async fn a_windows_terminal_runs_the_shell() {
         "it ran"
     );
     assert_eq!(g.gui.eval("tostring(pty_exit.code)").unwrap(), "0");
-    let out = g.gui.eval("screen_text(pty_job) .. (pty_exit.stdout or '')").unwrap();
+    let out = g
+        .gui
+        .eval("screen_text(pty_job) .. (pty_exit.stdout or '')")
+        .unwrap();
     assert!(out.contains("in a terminal"), "the screen: {out}");
 
     g.gui.run_lua("t", "bone.cmd('term')").unwrap();
@@ -909,7 +911,11 @@ async fn a_windows_terminal_runs_the_shell() {
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
     while !screen(&mut g).contains('>') {
         g.settle(Duration::from_millis(100)).await;
-        assert!(std::time::Instant::now() < deadline, "no prompt: {}", screen(&mut g));
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no prompt: {}",
+            screen(&mut g)
+        );
     }
     g.text("echo bone$(40+2)");
     g.key(bone_gui::Key::Enter, bone_gui::Modifiers::NONE);
@@ -919,7 +925,10 @@ async fn a_windows_terminal_runs_the_shell() {
         if s.contains("bone42") {
             break;
         }
-        assert!(std::time::Instant::now() < deadline, "the terminal screen: {s}");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the terminal screen: {s}"
+        );
     }
     assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
     g.gui.run_lua("t", "bone.cmd('term close')").unwrap();
@@ -1405,7 +1414,10 @@ async fn sidebar_rename_ends_on_a_click_away() {
     for _ in 0..4 {
         g.frame();
     }
-    assert_eq!(g.gui.eval("tostring(bone.gui.focused())").unwrap(), "sidebar-rename");
+    assert_eq!(
+        g.gui.eval("tostring(bone.gui.focused())").unwrap(),
+        "sidebar-rename"
+    );
     g.text("New Name");
     for _ in 0..2 {
         g.frame();

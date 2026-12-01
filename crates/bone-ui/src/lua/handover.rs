@@ -6,7 +6,9 @@ use mlua::{Function, Lua, MultiValue, Table, Value};
 use serde_json::Value as Json;
 
 use super::plugins::{plugin, release_callbacks};
-use super::{Host, Owned, args, drop_callback, err, json as ret_json, opt, own, ret, store_callback};
+use super::{
+    Host, Owned, args, drop_callback, err, json as ret_json, opt, own, ret, store_callback,
+};
 use crate::jobs::Jobs;
 
 pub type CarryHook = (Option<String>, String, u64);

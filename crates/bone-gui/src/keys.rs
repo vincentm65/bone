@@ -377,7 +377,12 @@ impl Gui {
         }
     }
 
-    fn pointer_event(&mut self, action: &str, button: &'static str, pos: crate::backend::Pos) -> bool {
+    fn pointer_event(
+        &mut self,
+        action: &str,
+        button: &'static str,
+        pos: crate::backend::Pos,
+    ) -> bool {
         let (Some((cw, ch)), Some(area)) = (self.view.cell, self.view.area) else {
             return false;
         };

@@ -1937,7 +1937,10 @@ async fn an_in_place_reply_with_a_tool_call_falls_back_to_the_rendered_transcrip
     let ChatMessage::User { content, .. } = &seen[2][0] else {
         panic!("not the rendered transcript: {:?}", seen[2]);
     };
-    assert!(content.contains("USER: q1") && content.contains("ASSISTANT: a1"), "{content}");
+    assert!(
+        content.contains("USER: q1") && content.contains("ASSISTANT: a1"),
+        "{content}"
+    );
     assert_handoff(&seen[3][0], "SUM");
 }
 
@@ -1965,14 +1968,21 @@ async fn cd_moves_the_session_and_tells_the_model_where() {
     let ChatMessage::User { content, .. } = &seen[2] else {
         panic!("{seen:#?}");
     };
-    assert!(content.starts_with(&format!("[The working directory changed from {from} to {to}.")));
+    assert!(content.starts_with(&format!(
+        "[The working directory changed from {from} to {to}."
+    )));
     assert!(content.ends_with("\n\nq2"), "{content}");
     assert_eq!(seen[4], user("q3"));
     let store = crate::session::SessionStore::new(h._data.path());
     let fresh = store.get(&h.session_id).unwrap();
     assert_eq!(fresh.lock().unwrap().info.cwd, to);
-    assert_eq!(fresh.lock().unwrap().context(), session.lock().unwrap().context());
-    let listed = crate::session::SessionStore::new(h._data.path()).list().unwrap();
+    assert_eq!(
+        fresh.lock().unwrap().context(),
+        session.lock().unwrap().context()
+    );
+    let listed = crate::session::SessionStore::new(h._data.path())
+        .list()
+        .unwrap();
     assert_eq!(listed[0].cwd, to);
 }
 
@@ -2389,13 +2399,7 @@ impl Harness {
 #[tokio::test]
 async fn queued_messages_run_one_turn_each_in_order() {
     let (gate, a1) = gated("a1");
-    let mut h = Harness::new(vec![
-        a1,
-        text("a2"),
-        Step::Fail("boom".into()),
-        text("a4"),
-    ])
-    .await;
+    let mut h = Harness::new(vec![a1, text("a2"), Step::Fail("boom".into()), text("a4")]).await;
     let first = h.queue("one", QueueMode::Next).await;
     assert!(first.turn_id.is_some() && first.id.is_none());
     let second = h.queue("two", QueueMode::Next).await;
@@ -2825,12 +2829,16 @@ async fn providers_list_models_to_switch_between() {
     assert_eq!(models(&h, "z"), ["z1"]);
     assert_eq!(models(&h, "x"), ["m"]);
 
-    set(&h, "providers.y.models", json!(["a", "b"])).await.unwrap();
+    set(&h, "providers.y.models", json!(["a", "b"]))
+        .await
+        .unwrap();
     assert_eq!(models(&h, "y"), ["y1", "a", "b"]);
     set(&h, "providers.y.model", json!("b")).await.unwrap();
     assert_eq!(models(&h, "y"), ["a", "b"]);
     for bad in [json!("a"), json!([1]), json!([""]), json!([" "])] {
-        let e = set(&h, "providers.y.models", bad.clone()).await.unwrap_err();
+        let e = set(&h, "providers.y.models", bad.clone())
+            .await
+            .unwrap_err();
         assert!(e.message.contains("list of model names"), "{bad}: {e:?}");
     }
     let pinned = h
@@ -2839,7 +2847,10 @@ async fn providers_list_models_to_switch_between() {
         .runtime()
         .model_list(Some((Some("y".into()), "old".into())));
     let y = pinned.iter().find(|m| m.name == "y").unwrap();
-    assert_eq!((y.model.as_str(), &y.models[..]), ("old", &["old", "a", "b"].map(String::from)[..]));
+    assert_eq!(
+        (y.model.as_str(), &y.models[..]),
+        ("old", &["old", "a", "b"].map(String::from)[..])
+    );
     set(&h, "providers.y.models", Value::Null).await.unwrap();
     assert_eq!(models(&h, "y"), ["b", "y2", "y1"]);
     set(
@@ -2872,10 +2883,14 @@ async fn model_use_switches_provider_model_and_list_in_one_change() {
         h.core.handle(ModelUse::METHOD, Some(params)).await
     }
     let saved = |h: &Harness| -> Value {
-        serde_json::from_str(&std::fs::read_to_string(h._data.path().join("settings.json")).unwrap())
-            .unwrap()
+        serde_json::from_str(
+            &std::fs::read_to_string(h._data.path().join("settings.json")).unwrap(),
+        )
+        .unwrap()
     };
-    use_model(&h, json!({ "provider": "y", "model": "y2" })).await.unwrap();
+    use_model(&h, json!({ "provider": "y", "model": "y2" }))
+        .await
+        .unwrap();
     assert_eq!(
         saved(&h),
         json!({ "provider": "y", "providers": { "y": { "model": "y2" } } })
@@ -2886,17 +2901,32 @@ async fn model_use_switches_provider_model_and_list_in_one_change() {
         json!({ "model": "y3", "models": ["y1", "y2", "y3"] })
     );
     let sid = h.session_id.clone();
-    use_model(&h, json!({ "session_id": sid, "model": "y1" })).await.unwrap();
-    use_model(&h, json!({ "provider": "x", "model": "m" })).await.unwrap();
+    use_model(&h, json!({ "session_id": sid, "model": "y1" }))
+        .await
+        .unwrap();
+    use_model(&h, json!({ "provider": "x", "model": "m" }))
+        .await
+        .unwrap();
     let list = h
         .core
         .handle(ModelList::METHOD, Some(json!({ "session_id": sid })))
         .await
         .unwrap();
-    let current = list.as_array().unwrap().iter().find(|m| m["current"] == true).unwrap();
-    assert_eq!((&current["name"], &current["model"]), (&json!("y"), &json!("y1")));
+    let current = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["current"] == true)
+        .unwrap();
+    assert_eq!(
+        (&current["name"], &current["model"]),
+        (&json!("y"), &json!("y1"))
+    );
     for (bad, want) in [
-        (json!({ "provider": "nope", "model": "m" }), "no provider \"nope\""),
+        (
+            json!({ "provider": "nope", "model": "m" }),
+            "no provider \"nope\"",
+        ),
         (json!({ "model": " " }), "which model?"),
     ] {
         let e = use_model(&h, bad).await.unwrap_err();

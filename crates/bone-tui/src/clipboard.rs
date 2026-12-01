@@ -108,7 +108,12 @@ mod tools {
             });
             let limit = bone_media::MAX_IMAGE_BYTES as u64 + 1;
             let mut out = Vec::new();
-            let read = child.stdout.take().unwrap().take(limit).read_to_end(&mut out);
+            let read = child
+                .stdout
+                .take()
+                .unwrap()
+                .take(limit)
+                .read_to_end(&mut out);
             if out.len() as u64 >= limit {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -297,7 +302,9 @@ mod tests {
             _ => panic!("text became an image"),
         }
         if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-            let cleared = std::process::Command::new("wl-copy").arg("--clear").status();
+            let cleared = std::process::Command::new("wl-copy")
+                .arg("--clear")
+                .status();
             assert!(cleared.unwrap().success());
             assert!(clipboard().is_err());
         }

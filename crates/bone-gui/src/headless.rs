@@ -138,7 +138,10 @@ impl Headless {
     }
 
     pub fn frame(&mut self) {
-        let mut input = FrameInput::new(Rect::from_min_size(pos(0.0, 0.0), vec2(self.size.0, self.size.1)));
+        let mut input = FrameInput::new(Rect::from_min_size(
+            pos(0.0, 0.0),
+            vec2(self.size.0, self.size.1),
+        ));
         input.events = std::mem::take(&mut self.events);
         input.focused = self.focused;
         input.mods = self.mods;

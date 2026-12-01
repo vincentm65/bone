@@ -46,7 +46,9 @@ pub(super) async fn post_events(
     loop {
         let Ok(next) = tokio::time::timeout(STREAM_IDLE, bytes.next()).await else {
             let secs = STREAM_IDLE.as_secs();
-            return Err(ProviderError(format!("the response stalled: nothing came for {secs} s")));
+            return Err(ProviderError(format!(
+                "the response stalled: nothing came for {secs} s"
+            )));
         };
         let Some(chunk) = next else { break };
         let chunk = chunk.map_err(|e| ProviderError(format!("stream error: {e}")))?;
@@ -65,8 +67,15 @@ pub(super) async fn post_events(
         return apply(&data);
     }
     let head = String::from_utf8_lossy(&head);
-    if !seen && head.lines().any(|l| !l.trim().is_empty() && !l.starts_with(':')) {
-        return Err(ProviderError(format!("unexpected response: {}", head.trim())));
+    if !seen
+        && head
+            .lines()
+            .any(|l| !l.trim().is_empty() && !l.starts_with(':'))
+    {
+        return Err(ProviderError(format!(
+            "unexpected response: {}",
+            head.trim()
+        )));
     }
     Ok(false)
 }
@@ -195,7 +204,8 @@ pub(super) async fn send(
             Ok(resp) => {
                 let status = resp.status();
                 let after = resp.headers().get(reqwest::header::RETRY_AFTER);
-                if let Some(secs) = after.and_then(|v| v.to_str().ok()?.trim().parse::<u64>().ok()) {
+                if let Some(secs) = after.and_then(|v| v.to_str().ok()?.trim().parse::<u64>().ok())
+                {
                     wait = wait.max(Duration::from_secs(secs.min(30)));
                 }
                 let text = resp.text().await.unwrap_or_default();
@@ -242,7 +252,11 @@ fn request_body(config: &ProviderConfig, req: &CompletionRequest<'_>) -> Value {
         "model": config.model,
         "stream": true,
     });
-    let messages = wire_messages(req.messages, replay_field(req.messages, config), &config.model);
+    let messages = wire_messages(
+        req.messages,
+        replay_field(req.messages, config),
+        &config.model,
+    );
     body["messages"] = Value::Array(messages);
     if config.stream_usage {
         body["stream_options"] = json!({ "include_usage": true });
@@ -496,13 +510,17 @@ impl Accumulator {
             }
             for tc in d.tool_calls.unwrap_or_default() {
                 let index = tc.index.unwrap_or_else(|| {
-                    let Some((&k, last)) = self.calls.last_key_value() else { return 0 };
+                    let Some((&k, last)) = self.calls.last_key_value() else {
+                        return 0;
+                    };
                     let id = tc.id.as_deref().filter(|id| !id.is_empty());
                     let name = tc.function.as_ref().and_then(|f| f.name.as_deref());
                     let new = id.is_some_and(|id| id != last.id)
                         || name.is_some_and(|n| {
-                            !n.is_empty() && !last.name.is_empty()
-                                && (n != last.name || serde_json::from_str::<Value>(&last.arguments).is_ok())
+                            !n.is_empty()
+                                && !last.name.is_empty()
+                                && (n != last.name
+                                    || serde_json::from_str::<Value>(&last.arguments).is_ok())
                         });
                     if new { k + 1 } else { k }
                 });

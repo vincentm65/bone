@@ -114,8 +114,7 @@ impl Gui {
                         RunStyle::plain(family, *size, *color),
                         None,
                     ));
-                    let at = *at + shift
-                        - vec2(shaped.size.x * align.0, shaped.size.y * align.1);
+                    let at = *at + shift - vec2(shaped.size.x * align.0, shaped.size.y * align.1);
                     fx.paint(
                         Shape::Text {
                             at,
@@ -314,7 +313,12 @@ fn rounded(r: Rect, radius: f32) -> Vec<Pos> {
     use std::f32::consts::{FRAC_PI_2, PI};
     let rad = radius.min(r.width() / 2.0).min(r.height() / 2.0).max(0.0);
     if rad <= 0.5 {
-        return vec![r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom()];
+        return vec![
+            r.left_top(),
+            r.right_top(),
+            r.right_bottom(),
+            r.left_bottom(),
+        ];
     }
     let mut out = Vec::new();
     for (cx, cy, start) in [

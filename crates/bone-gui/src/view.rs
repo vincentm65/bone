@@ -122,7 +122,11 @@ impl Gui {
 
     pub(crate) fn zoom(&self) -> f32 {
         let z = self.number_option("zoom", 1.0);
-        if z.is_finite() { z.clamp(0.5, 3.0) } else { 1.0 }
+        if z.is_finite() {
+            z.clamp(0.5, 3.0)
+        } else {
+            1.0
+        }
     }
 
     pub(crate) fn mono_size(&self) -> f32 {
@@ -253,4 +257,3 @@ fn system_symbols() -> Vec<String> {
     .map(str::to_owned)
     .collect()
 }
-

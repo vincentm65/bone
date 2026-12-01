@@ -8,9 +8,7 @@ use crate::methods::{
     AskList, AskRequestedParams, Empty, Initialize, InitializeParams, InitializeResult,
     SettingsGet, Shutdown,
 };
-use crate::{
-    Connection, Message, Method, Notification, PROTOCOL_VERSION, RequestId, RpcError,
-};
+use crate::{Connection, Message, Method, Notification, PROTOCOL_VERSION, RequestId, RpcError};
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
 

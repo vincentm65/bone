@@ -93,9 +93,7 @@ impl Job {
     }
 
     pub fn max_size(&self) -> f32 {
-        (self.runs.iter())
-            .map(|(_, s)| s.size)
-            .fold(0.0, f32::max)
+        (self.runs.iter()).map(|(_, s)| s.size).fold(0.0, f32::max)
     }
 }
 
@@ -150,7 +148,9 @@ impl Shaped {
     pub fn row_of(&self, index: usize) -> usize {
         let last = self.rows.len().saturating_sub(1);
         for (i, r) in self.rows.iter().enumerate() {
-            if index < r.start + r.chars() || (index == r.start + r.chars() && (r.newline || i == last)) {
+            if index < r.start + r.chars()
+                || (index == r.start + r.chars() && (r.newline || i == last))
+            {
                 return i;
             }
         }
@@ -232,7 +232,10 @@ pub fn fixed_layout(job: &Job) -> (Vec2, Vec<Row>) {
     fixed_layout_by(job, |_, _| None)
 }
 
-pub fn fixed_layout_by(job: &Job, advance: impl Fn(&RunStyle, char) -> Option<f32>) -> (Vec2, Vec<Row>) {
+pub fn fixed_layout_by(
+    job: &Job,
+    advance: impl Fn(&RunStyle, char) -> Option<f32>,
+) -> (Vec2, Vec<Row>) {
     let chars: Vec<(char, f32, f32)> = {
         let mut out = Vec::new();
         for (range, style) in &job.runs {
@@ -245,7 +248,12 @@ pub fn fixed_layout_by(job: &Job, advance: impl Fn(&RunStyle, char) -> Option<f3
                 };
                 out.push((c, w, style.line_height.unwrap_or(style.size * 1.25)));
             }
-            pad_ends(&mut out[first..], style.pad, |c| c.0 == '\n', |c, p| c.1 += p);
+            pad_ends(
+                &mut out[first..],
+                style.pad,
+                |c| c.0 == '\n',
+                |c, p| c.1 += p,
+            );
         }
         out
     };

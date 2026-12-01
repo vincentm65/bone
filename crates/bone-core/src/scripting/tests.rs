@@ -159,7 +159,10 @@ async fn hooks_tools_and_system_prompt() {
     let loaded = load(dir.path()).unwrap();
     let s = loaded.scripting.clone();
     assert!(s.has_hook("tool_call") && s.has_hook("tool_result") && s.has_system_prompt_fn());
-    assert_eq!(s.system_prompt("/w", "s", None).await.unwrap(), "prompt for /w");
+    assert_eq!(
+        s.system_prompt("/w", "s", None).await.unwrap(),
+        "prompt for /w"
+    );
 
     let tool = |name: &str| {
         LuaTool::new(

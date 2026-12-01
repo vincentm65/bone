@@ -1043,7 +1043,10 @@ async fn a_window_that_asks_for_more_room_is_wider_than_the_composer() {
     let (small, prompt) = widths(&mut g, "width = 40, height = 10,");
     assert_eq!(small, prompt - pad, "a small window is still a dialog");
     let (wide, prompt) = widths(&mut g, "width = 10000, height = 10000,");
-    assert!(prompt < wide && wide == 1600.0 - pad, "{wide} beside {prompt}");
+    assert!(
+        prompt < wide && wide == 1600.0 - pad,
+        "{wide} beside {prompt}"
+    );
     assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
 }
 
@@ -1244,10 +1247,18 @@ async fn clicking_away_blurs_a_text_input() {
     g.click_at(x.parse().unwrap(), y.parse().unwrap());
     g.frame();
     g.frame();
-    assert_eq!(g.gui.eval("tostring(bone.gui.focused())").unwrap(), "nil", "the click away took it");
+    assert_eq!(
+        g.gui.eval("tostring(bone.gui.focused())").unwrap(),
+        "nil",
+        "the click away took it"
+    );
     g.text("cd");
     g.frame();
-    assert_eq!(g.gui.eval("bone.gui.input_text('field')").unwrap(), "ab", "typing went elsewhere");
+    assert_eq!(
+        g.gui.eval("bone.gui.input_text('field')").unwrap(),
+        "ab",
+        "typing went elsewhere"
+    );
     assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
 }
 
@@ -1549,12 +1560,16 @@ async fn elements_dock_as_nodes_and_take_clicks() {
 }
 
 fn caret_lit(g: &Headless) -> bool {
-    let Some(i) = (g.fills.iter()).position(|(r, _)| (r.width() - 1.5).abs() < 0.01 && r.height() > 8.0)
+    let Some(i) =
+        (g.fills.iter()).position(|(r, _)| (r.width() - 1.5).abs() < 0.01 && r.height() > 8.0)
     else {
         return false;
     };
     let (r, clip) = (g.fills[i].0, g.fill_clips[i]);
-    assert!(r.intersect(clip).width() >= 1.0, "the caret is clipped away: {r:?} cut to {clip:?}");
+    assert!(
+        r.intersect(clip).width() >= 1.0,
+        "the caret is clipped away: {r:?} cut to {clip:?}"
+    );
     true
 }
 
@@ -1581,8 +1596,14 @@ async fn the_prompt_caret_blinks() {
         g.repaint < Duration::from_secs(1),
         "the window sleeps while the caret is showing"
     );
-    assert!(caret_becomes(&mut g, false).await, "the caret never goes away");
-    assert!(caret_becomes(&mut g, true).await, "the caret does not come back");
+    assert!(
+        caret_becomes(&mut g, false).await,
+        "the caret never goes away"
+    );
+    assert!(
+        caret_becomes(&mut g, true).await,
+        "the caret does not come back"
+    );
     assert!(caret_becomes(&mut g, false).await);
     g.text("h");
     g.frame();

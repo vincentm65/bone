@@ -118,7 +118,8 @@ impl Pointer {
                         if *button == Button::Primary && self.dragging {
                             self.drag_ended = true;
                         }
-                        let quick = held.is_some_and(|(_, at)| input.time.duration_since(at) < MAX_CLICK);
+                        let quick =
+                            held.is_some_and(|(_, at)| input.time.duration_since(at) < MAX_CLICK);
                         let still = !(*button == Button::Primary && self.dragging);
                         if let (true, true, Some(key)) =
                             (quick, still, self.captured.get(button).cloned())
@@ -184,17 +185,14 @@ impl Pointer {
         let clicked = |b: Button| {
             sense.clicks() && (self.clicks.iter()).any(|(button, k, _)| *button == b && k == key)
         };
-        let pressed_on = sense.clicks()
-            && mine
-            && (self.is_down(Button::Primary) || self.primary_released());
+        let pressed_on =
+            sense.clicks() && mine && (self.is_down(Button::Primary) || self.primary_released());
         let dragging = sense == Sense::Drag && mine && self.dragging;
         Response {
             hovered: hovered || (pressed_on && self.is_down(Button::Primary)),
             contains_pointer: contains,
             pressed_on,
-            press_started: sense.clicks()
-                && mine
-                && self.primary_pressed(),
+            press_started: sense.clicks() && mine && self.primary_pressed(),
             clicked: clicked(Button::Primary),
             double_clicked: sense.clicks() && self.double.as_deref() == Some(key),
             secondary_clicked: clicked(Button::Secondary),

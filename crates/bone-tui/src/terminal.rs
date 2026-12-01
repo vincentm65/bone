@@ -27,7 +27,14 @@ pub struct Anchored<B> {
 
 impl<B: ratatui::backend::Backend + io::Write> Anchored<B> {
     fn new(inner: B, sync: bool) -> Self {
-        Self { inner, sync, began: false, visible: None, want_visible: None, at: None }
+        Self {
+            inner,
+            sync,
+            began: false,
+            visible: None,
+            want_visible: None,
+            at: None,
+        }
     }
 
     fn begin(&mut self) -> io::Result<()> {

@@ -183,7 +183,10 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
         && frame.area().contains(c)
     {
         let cell = &mut frame.buffer_mut()[(c.x, c.y)];
-        cell.set_style(cell.style().add_modifier(ratatui::style::Modifier::REVERSED));
+        cell.set_style(
+            cell.style()
+                .add_modifier(ratatui::style::Modifier::REVERSED),
+        );
     }
     let finished = match &mut app.selection {
         Some(s) if s.done && !s.copied => {

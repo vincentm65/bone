@@ -41,8 +41,12 @@ pub struct Entry {
 }
 
 fn load() -> BTreeMap<String, Entry> {
-    let Some(p) = path() else { return BTreeMap::new() };
-    let Ok(text) = std::fs::read_to_string(&p) else { return BTreeMap::new() };
+    let Some(p) = path() else {
+        return BTreeMap::new();
+    };
+    let Ok(text) = std::fs::read_to_string(&p) else {
+        return BTreeMap::new();
+    };
     serde_json::from_str(&text).unwrap_or_else(|_| {
         let _ = std::fs::rename(&p, p.with_extension("json.bad"));
         BTreeMap::new()

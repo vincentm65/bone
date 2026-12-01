@@ -480,7 +480,10 @@ async fn standard_ui_shows_what_waits_for_you() {
     assert!(screen.contains("second"), "{screen}");
     h.emit::<AskRequested>(ask(3, "s-two")).await;
     let screen = h.screen(100, 30);
-    assert!(screen.contains("second") && screen.contains("● Waiting"), "{screen}");
+    assert!(
+        screen.contains("second") && screen.contains("● Waiting"),
+        "{screen}"
+    );
     exec(
         &mut h,
         "TEST_NOW = 1200 * 1000000; bone.now = function() return TEST_NOW end",
@@ -515,5 +518,8 @@ async fn standard_ui_shows_what_waits_for_you() {
     h.emit::<TurnFinished>(finished("s-two", TurnOutcome::Completed))
         .await;
     let screen = h.screen(100, 30);
-    assert!(screen.contains("second") && screen.contains("●"), "{screen}");
+    assert!(
+        screen.contains("second") && screen.contains("●"),
+        "{screen}"
+    );
 }

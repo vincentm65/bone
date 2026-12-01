@@ -70,7 +70,9 @@ pub async fn send(req: &Json) -> Result<(reqwest::Response, Json), String> {
     let method = reqwest::Method::from_bytes(method.to_uppercase().as_bytes())
         .map_err(|_| format!("bad HTTP method {method:?}"))?;
     static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
-    let mut b = CLIENT.get_or_init(reqwest::Client::new).request(method, url);
+    let mut b = CLIENT
+        .get_or_init(reqwest::Client::new)
+        .request(method, url);
     if let Some(h) = req["headers"].as_object() {
         for (k, v) in h {
             match v {

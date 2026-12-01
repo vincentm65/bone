@@ -69,7 +69,9 @@ pub struct ProviderConfig {
 
 impl ProviderConfig {
     pub fn effort(&self) -> Option<&str> {
-        self.reasoning_effort.as_deref().filter(|e| !e.is_empty() && *e != "default")
+        self.reasoning_effort
+            .as_deref()
+            .filter(|e| !e.is_empty() && *e != "default")
     }
 }
 

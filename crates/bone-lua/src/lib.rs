@@ -464,11 +464,13 @@ pub fn new_state(side: Side, config_dir: Option<&Path>) -> mlua::Result<Lua> {
     bone.set(
         "sha256",
         lua.create_function(|_, text: mlua::String| {
-            Ok(ring::digest::digest(&ring::digest::SHA256, &text.as_bytes())
-                .as_ref()
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect::<String>())
+            Ok(
+                ring::digest::digest(&ring::digest::SHA256, &text.as_bytes())
+                    .as_ref()
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>(),
+            )
         })?,
     )?;
     if let Some(dir) = config_dir.map(Path::to_owned) {
@@ -591,7 +593,9 @@ pub fn from_lua(v: &Value) -> mlua::Result<serde_json::Value> {
 
 fn walk(v: &Value, depth: u32) -> mlua::Result<serde_json::Value> {
     if depth > 128 {
-        return Err(mlua::Error::runtime("table nests too deeply (does it contain itself?)"));
+        return Err(mlua::Error::runtime(
+            "table nests too deeply (does it contain itself?)",
+        ));
     }
     Ok(match v {
         Value::Nil => serde_json::Value::Null,
@@ -847,7 +851,9 @@ library of your own, starting from `bone.builtin(...)`.
 
 pub fn write_docs(config_dir: &Path) -> std::io::Result<()> {
     let builtin = config_dir.join("docs").join("builtin");
-    let docs = DOCS.iter().map(|(name, src)| (config_dir.join("docs").join(name), *src));
+    let docs = DOCS
+        .iter()
+        .map(|(name, src)| (config_dir.join("docs").join(name), *src));
     let runtime = RUNTIME.iter().map(|(rel, src)| (builtin.join(rel), *src));
     let readme = std::iter::once((builtin.join("README.md"), BUILTIN_README));
     for (path, src) in docs.chain(runtime).chain(readme) {
@@ -1106,7 +1112,11 @@ mod tests {
             "seen = bone._loading.name",
         )
         .unwrap();
-        assert!(run_user_plugins_each(&lua, dir.path(), "core.lua", &|_| false).unwrap().is_empty());
+        assert!(
+            run_user_plugins_each(&lua, dir.path(), "core.lua", &|_| false)
+                .unwrap()
+                .is_empty()
+        );
         let seen: String = lua.load("return seen").eval().unwrap();
         assert_eq!(seen, "p1");
         let after: Value = lua.load("return bone._loading").eval().unwrap();

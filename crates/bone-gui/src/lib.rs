@@ -25,9 +25,9 @@ use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
-use bone_proto::client::{Client, Event, EventStream};
 use bone_proto::Connection;
 use bone_proto::Method;
+use bone_proto::client::{Client, Event, EventStream};
 use bone_proto::methods::{
     AskList, AskRequested, AskRequestedParams, AskResolved, AskRespond, AskRespondParams, Empty,
     ProcessChanged, QueueAdd, QueueAddParams, QueueMode, SessionCreate, SessionCreateParams,
@@ -78,6 +78,8 @@ impl Status {
     }
 }
 
+type Draft = (String, Vec<ImageAttachment>, Vec<(String, String)>);
+
 pub struct Gui {
     client: Arc<Client>,
     rt: Handle,
@@ -99,7 +101,7 @@ pub struct Gui {
     pub(crate) prompt: crate::prompt::PromptState,
     pub(crate) library_prev: Option<String>,
     pub(crate) gui_library_prev: Option<Option<String>>,
-    drafts: std::collections::HashMap<usize, (String, Vec<ImageAttachment>, Vec<(String, String)>)>,
+    drafts: std::collections::HashMap<usize, Draft>,
     pub status: Option<Status>,
     pub closed: bool,
     pub renderer: Option<String>,

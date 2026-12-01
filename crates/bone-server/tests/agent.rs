@@ -1,9 +1,9 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use bone_proto::client::{Client, EventStream};
 use bone_core::Core;
 use bone_core::config::{CoreConfig, ProviderConfig};
+use bone_proto::client::{Client, EventStream};
 use bone_proto::methods::*;
 use bone_proto::types::{DeltaKind, TurnOutcome};
 use bone_server::Server;

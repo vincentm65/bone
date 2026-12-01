@@ -228,7 +228,11 @@ impl crate::Gui {
         if resp.hovered {
             fx.out.cursor = Cursor::Text;
         }
-        let preedit = if focused && !look.password { self.view.preedit.clone() } else { String::new() };
+        let preedit = if focused && !look.password {
+            self.view.preedit.clone()
+        } else {
+            String::new()
+        };
         let shaped = self.field_shape(fx, f, look, area.width(), &preedit);
         let state = self.view.edits.entry(key.to_owned()).or_default();
         let origin = |state: &EditState| {
@@ -355,7 +359,11 @@ impl crate::Gui {
                 let now = Instant::now();
                 let since = now - *state.caret_at.get_or_insert(now);
                 let phase = since.as_millis() as u64 % CARET_PERIOD;
-                let edge = if phase < CARET_ON { CARET_ON } else { CARET_PERIOD };
+                let edge = if phase < CARET_ON {
+                    CARET_ON
+                } else {
+                    CARET_PERIOD
+                };
                 fx.out.repaint_after(Duration::from_millis(edge - phase));
                 phase < CARET_ON
             };
@@ -377,7 +385,14 @@ impl crate::Gui {
         out
     }
 
-    fn field_shape(&self, fx: &Fx, f: &Field, look: &Look, width: f32, preedit: &str) -> Arc<Shaped> {
+    fn field_shape(
+        &self,
+        fx: &Fx,
+        f: &Field,
+        look: &Look,
+        width: f32,
+        preedit: &str,
+    ) -> Arc<Shaped> {
         let text: String = if look.password {
             "•".repeat(f.len())
         } else {
@@ -419,7 +434,9 @@ impl crate::Gui {
             }
             let k = style_of[i];
             let mut j = i;
-            while j < chars.len() && style_of[j] == k && !(j > i && j == cursor && !preedit.is_empty())
+            while j < chars.len()
+                && style_of[j] == k
+                && !(j > i && j == cursor && !preedit.is_empty())
             {
                 j += 1;
             }
@@ -433,7 +450,14 @@ impl crate::Gui {
         fx.shaper.shape(job)
     }
 
-    fn field_event(&mut self, fx: &mut Fx, f: &mut Field, ev: Event, look: &Look, out: &mut Outcome) {
+    fn field_event(
+        &mut self,
+        fx: &mut Fx,
+        f: &mut Field,
+        ev: Event,
+        look: &Look,
+        out: &mut Outcome,
+    ) {
         let edit = !look.read_only;
         match ev {
             Event::Text(t) if edit => {
@@ -520,7 +544,11 @@ impl crate::Gui {
                 f.go(to, shift);
             }
             Key::End => {
-                let to = if m.ctrl { f.len() } else { f.line_end(f.cursor) };
+                let to = if m.ctrl {
+                    f.len()
+                } else {
+                    f.line_end(f.cursor)
+                };
                 f.go(to, shift);
             }
             Key::Backspace if edit => {

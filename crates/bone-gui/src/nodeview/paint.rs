@@ -43,7 +43,11 @@ impl Gui {
         };
         let outer_clip = clip;
         let eased = s.transition.is_some_and(|t| t.height);
-        let clip = if s.clips() || eased { clip.intersect(r) } else { clip };
+        let clip = if s.clips() || eased {
+            clip.intersect(r)
+        } else {
+            clip
+        };
         if s.block_input {
             frame.scope_count += 1;
             frame.scopes.push(frame.scope_count);
@@ -94,11 +98,13 @@ impl Gui {
             } else {
                 Sense::Hover
             };
-            let resp = self.view.pointer.sense(&format!("node:{key}"), visible, sense);
+            let resp = self
+                .view
+                .pointer
+                .sense(&format!("node:{key}"), visible, sense);
             sensed = true;
             let pointer = &self.view.pointer;
-            hovered = resp.hovered
-                || (self.view.hover.contains(&key) && resp.contains_pointer);
+            hovered = resp.hovered || (self.view.hover.contains(&key) && resp.contains_pointer);
             let quiet = self.view.mouse_taken != super::MouseTaken::No;
             pressed = resp.pressed_on && pointer.is_down(Button::Primary) && !quiet;
             if hovered {
@@ -127,10 +133,10 @@ impl Gui {
                 if let (Some(f), false) = (h.press, was) {
                     frame.events.push((f, pos.clone()));
                 }
-            } else if was || clicked {
-                if let (Some(f), false) = (h.press, was) {
-                    frame.events.push((f, pos.clone()));
-                }
+            } else if (was || clicked)
+                && let (Some(f), false) = (h.press, was)
+            {
+                frame.events.push((f, pos.clone()));
             }
             if let (Some(f), true) = (h.drag, (resp.dragged || resp.drag_released) && !quiet)
                 && pointer.delta != crate::backend::Vec2::ZERO
@@ -210,7 +216,10 @@ impl Gui {
             fx.opacity = previous_opacity * o.clamp(0.0, 1.0);
         }
         let previous_offset = fx.offset;
-        if let Some(tr) = s.transition.filter(|t| t.enter && t.enter_offset != (0.0, 0.0)) {
+        if let Some(tr) = s
+            .transition
+            .filter(|t| t.enter && t.enter_offset != (0.0, 0.0))
+        {
             let o = self.fade(fx, frame, &key, "offset", [0.0; 4], &tr);
             fx.offset = previous_offset + vec2(o[0], o[1]);
         }
@@ -449,7 +458,11 @@ impl Gui {
             }
             None => (value, now),
         };
-        let tween = self.view.tweens.entry(id).or_insert(Tween { from, to: value, at });
+        let tween = self.view.tweens.entry(id).or_insert(Tween {
+            from,
+            to: value,
+            at,
+        });
         let progress = |t: &Tween| {
             let span = (tr.duration_ms / 1000.0).max(0.001);
             tr.easing.at(now.duration_since(t.at).as_secs_f32() / span)
@@ -493,7 +506,12 @@ impl Gui {
         }
         let a = v[3] / 255.0;
         let channel = |x: f32| (x / a).round().clamp(0.0, 255.0) as u8;
-        Some(Rgba(channel(v[0]), channel(v[1]), channel(v[2]), v[3].round() as u8))
+        Some(Rgba(
+            channel(v[0]),
+            channel(v[1]),
+            channel(v[2]),
+            v[3].round() as u8,
+        ))
     }
 
     fn scrollbar(&mut self, fx: &mut Fx, clip: Rect, id: &str, p: &Placed) {
@@ -547,7 +565,11 @@ impl Gui {
                 pos(rect.max.x - style.inset, view.max.y),
             )
         };
-        let resp = (self.view.pointer).sense(&format!("scrollbar:{id}"), track.intersect(clip), Sense::Drag);
+        let resp = (self.view.pointer).sense(
+            &format!("scrollbar:{id}"),
+            track.intersect(clip),
+            Sense::Drag,
+        );
         let along = |q: crate::backend::Pos| if sideways { q.x } else { q.y };
         let mut held = s.grab;
         if resp.press_started
@@ -819,11 +841,7 @@ impl Gui {
 }
 
 impl Gui {
-    fn mark_style(
-        &self,
-        hl: &str,
-        base: &crate::backend::RunStyle,
-    ) -> crate::backend::RunStyle {
+    fn mark_style(&self, hl: &str, base: &crate::backend::RunStyle) -> crate::backend::RunStyle {
         let s = self.style(hl);
         crate::backend::RunStyle {
             color: s.fg.unwrap_or(base.color),
@@ -837,7 +855,11 @@ impl Gui {
     pub(in crate::nodeview) fn select_text(
         &mut self,
         fx: &mut Fx,
-        texts: &[(String, crate::backend::Pos, std::sync::Arc<crate::backend::Shaped>)],
+        texts: &[(
+            String,
+            crate::backend::Pos,
+            std::sync::Arc<crate::backend::Shaped>,
+        )],
     ) {
         let pointer = &self.view.pointer;
         let Some(p) = pointer.pos else { return };
@@ -853,7 +875,11 @@ impl Gui {
             {
                 let i = t.index_at(pos(p.x - at.x, p.y - at.y));
                 self.view.text_selection = Some((k.clone(), i, i));
-                self.view.edits.entry(format!("text:{k}")).or_default().selecting = true;
+                self.view
+                    .edits
+                    .entry(format!("text:{k}"))
+                    .or_default()
+                    .selecting = true;
             }
             return;
         }
@@ -891,7 +917,9 @@ impl Gui {
         };
         let now = std::time::Instant::now();
         let since = match &self.view.tooltip_since {
-            Some((k, at)) if *k == key && self.view.pointer.delta == crate::backend::Vec2::ZERO => *at,
+            Some((k, at)) if *k == key && self.view.pointer.delta == crate::backend::Vec2::ZERO => {
+                *at
+            }
             Some((k, at)) if *k == key => *at,
             _ => {
                 self.view.tooltip_since = Some((key, now));
@@ -902,8 +930,12 @@ impl Gui {
             fx.out.repaint_after(DELAY - now.duration_since(since));
             return;
         }
-        let Some(p) = self.view.pointer.pos else { return };
-        let fg = self.group("Normal", false).unwrap_or(Rgba(0xee, 0xee, 0xee, 0xff));
+        let Some(p) = self.view.pointer.pos else {
+            return;
+        };
+        let fg = self
+            .group("Normal", false)
+            .unwrap_or(Rgba(0xee, 0xee, 0xee, 0xff));
         let bg = (self.group("Panel", true))
             .or_else(|| self.group("Normal", true))
             .unwrap_or(Rgba(0x26, 0x26, 0x26, 0xff));

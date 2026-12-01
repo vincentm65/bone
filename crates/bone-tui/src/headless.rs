@@ -1,8 +1,8 @@
 use std::io;
 use std::time::{Duration, Instant};
 
-use bone_proto::client::EventStream;
 use bone_proto::Connection;
+use bone_proto::client::EventStream;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use tokio::sync::mpsc;

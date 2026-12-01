@@ -7,8 +7,8 @@ mod popups;
 mod shapes;
 
 pub(crate) use list::{ChatMove, ListState};
-pub(crate) use popups::cell_size;
 pub(crate) use ops::{dispatch, window_spec};
+pub(crate) use popups::cell_size;
 
 use crate::node::Sink;
 use list::{Windows, set_totals};
@@ -25,9 +25,7 @@ use crate::backend::{FrameOutput, Rect as Area, Shape, pos};
 
 use crate::Gui;
 use crate::flex::{self, Metrics, Placed, Rect, Size};
-use crate::node::{
-    self, Colors, GroupStyle, Input, Kind, Node, Overflow, Rgba, Text, TextStyle,
-};
+use crate::node::{self, Colors, GroupStyle, Input, Kind, Node, Overflow, Rgba, Text, TextStyle};
 use crate::view::color;
 use bone_ui::style::Modifier;
 
@@ -247,15 +245,8 @@ impl ViewState {
 pub(in crate::nodeview) enum Arg {
     Text(String),
     Bool(bool),
-    Pos {
-        x: f32,
-        y: f32,
-    },
-    Scroll {
-        dy: f32,
-        dx: f32,
-        mods: Modifiers,
-    },
+    Pos { x: f32, y: f32 },
+    Scroll { dy: f32, dx: f32, mods: Modifiers },
 }
 
 pub(crate) struct Fx<'a> {
@@ -273,7 +264,9 @@ impl Fx<'_> {
             self.out.draw.push(shape, clip, self.opacity);
         } else {
             let by = self.offset;
-            self.out.draw.push(shape.translate(by), clip.translate(by), self.opacity);
+            self.out
+                .draw
+                .push(shape.translate(by), clip.translate(by), self.opacity);
         }
     }
 }
@@ -467,7 +460,10 @@ impl Metrics for Fonts<'_> {
                 self.texts.get(&t.id).map_or("", |s| s.as_ref())
             };
             let (rows, line) = self.rows(text, &t.text, max_width);
-            (rows.clamp(t.min_rows.max(1), t.max_rows.max(t.min_rows).max(1)), line)
+            (
+                rows.clamp(t.min_rows.max(1), t.max_rows.max(t.min_rows).max(1)),
+                line,
+            )
         } else {
             let st = self.field_style(&t.text);
             (1, self.shaper.row_height(&st.family, st.size))
@@ -563,7 +559,11 @@ pub(in crate::nodeview) struct Frame {
     pub(in crate::nodeview) trap: Option<usize>,
     pub(in crate::nodeview) press_focus: Option<String>,
     pub(in crate::nodeview) tooltip: Option<(String, String)>,
-    pub(in crate::nodeview) texts: Vec<(String, crate::backend::Pos, std::sync::Arc<crate::backend::Shaped>)>,
+    pub(in crate::nodeview) texts: Vec<(
+        String,
+        crate::backend::Pos,
+        std::sync::Arc<crate::backend::Shaped>,
+    )>,
 }
 
 impl Gui {
@@ -843,7 +843,9 @@ impl Gui {
             Some(e) => format!("The view failed: {e}"),
             None => "No view: set one with bone.gui.view(fn).".to_owned(),
         };
-        let color = self.group("Normal", false).unwrap_or(TextStyle::default().color);
+        let color = self
+            .group("Normal", false)
+            .unwrap_or(TextStyle::default().color);
         let job = Job::simple(why, RunStyle::plain(Family::Sans, 14.0, color), None);
         let text = fx.shaper.shape(job);
         let screen = fx.input.screen;

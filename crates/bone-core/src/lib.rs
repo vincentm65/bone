@@ -7,10 +7,10 @@ mod index;
 pub mod mcp;
 pub mod provider;
 mod runtime;
-mod sha256;
 pub mod scripting;
 pub mod session;
 pub mod settings;
+mod sha256;
 pub mod tools;
 mod transcript;
 
@@ -22,13 +22,13 @@ use bone_proto::methods::{
     CoreReload, Echo, EchoParams, Echoed, HealthCheck, LuaCall, LuaCallParams, McpAuth,
     McpAuthCode, McpAuthCodeParams, McpList, McpReconnect, McpRef, McpSignOut, ModelCancel,
     ModelComplete, ModelCompleteParams, ModelCompleted, ModelCompletedParams, ModelDeltaEvent,
-    ModelDeltaParams, ModelList, ModelRequest, ModelUse, ModelUseParams, PluginList, PluginLoad, PluginRef, PluginReload,
-    PluginUnload, ProcessCancel, ProcessOutput, ProcessRead, ProcessRef, ProcessResize,
-    ProcessSnapshot, ProcessState, ProcessesGet, ProcessesList, ProcessesResult, QueueAdd,
-    QueueAddParams, QueueAddResult, QueueChanged, QueueChangedParams, QueueClear, QueueMode,
-    QueueMove, QueueRemove, QueueResume, QueueUpdate, SecretSet, SecretsList, SecretsSet,
-    SessionActive, SessionCd, SessionChanged, SessionCompact, SessionCompactParams, SessionCreate,
-    SessionCreateParams, SessionCreated, SessionDelete, SessionDeleted, SessionList,
+    ModelDeltaParams, ModelList, ModelRequest, ModelUse, ModelUseParams, PluginList, PluginLoad,
+    PluginRef, PluginReload, PluginUnload, ProcessCancel, ProcessOutput, ProcessRead, ProcessRef,
+    ProcessResize, ProcessSnapshot, ProcessState, ProcessesGet, ProcessesList, ProcessesResult,
+    QueueAdd, QueueAddParams, QueueAddResult, QueueChanged, QueueChangedParams, QueueClear,
+    QueueMode, QueueMove, QueueRemove, QueueResume, QueueUpdate, SecretSet, SecretsList,
+    SecretsSet, SessionActive, SessionCd, SessionChanged, SessionCompact, SessionCompactParams,
+    SessionCreate, SessionCreateParams, SessionCreated, SessionDelete, SessionDeleted, SessionList,
     SessionMessages, SessionMessagesParams, SessionMessagesResult, SessionRef, SessionSet,
     SessionSetParams, SessionUpdated, SessionUpdatedParams, SettingPath, SettingSet,
     SettingsChanged, SettingsChangedParams, SettingsGet, SettingsReset, SettingsSet, StoreQuery,
@@ -479,7 +479,11 @@ impl Core {
         let source = self.inner.source.as_ref().ok_or_else(|| {
             RpcError::invalid_params("this core has no config dir to save settings in")
         })?;
-        for name in changes.iter().filter(|(p, _)| p == "provider").filter_map(|(_, v)| v.as_str()) {
+        for name in changes
+            .iter()
+            .filter(|(p, _)| p == "provider")
+            .filter_map(|(_, v)| v.as_str())
+        {
             let known = self.inner.runtime().model_list(None);
             if !known.iter().any(|m| m.name == name) {
                 let names: Vec<&str> = known.iter().map(|m| m.name.as_str()).collect();
@@ -496,7 +500,8 @@ impl Core {
             })?;
             let before = current.clone();
             for (path, value) in &changes {
-                settings::set(&mut current, path, value.clone()).map_err(RpcError::invalid_params)?;
+                settings::set(&mut current, path, value.clone())
+                    .map_err(RpcError::invalid_params)?;
                 if let Some(name) = path.strip_prefix("providers.")
                     && value.is_object()
                     && settings::get(&current, "provider").is_none()
@@ -520,9 +525,11 @@ impl Core {
             let default = rt.model_of(None, &Value::Null);
             if changes.iter().any(|(p, _)| p == "provider") {
                 s.pin(default).map_err(RpcError::internal)?;
-            } else if let Some(e) = (s.model.clone().unwrap_or(default).0)
-                .filter(|e| changes.iter().any(|(p, _)| *p == format!("providers.{e}.model")))
-                && let Some(p) = rt.models.get(&e)
+            } else if let Some(e) = (s.model.clone().unwrap_or(default).0).filter(|e| {
+                changes
+                    .iter()
+                    .any(|(p, _)| *p == format!("providers.{e}.model"))
+            }) && let Some(p) = rt.models.get(&e)
             {
                 s.pin((Some(e), p.model.clone()))
                     .map_err(RpcError::internal)?;
@@ -552,8 +559,11 @@ impl Core {
             let pin = (p.session_id.as_ref())
                 .and_then(|id| self.inner.session(id).ok())
                 .and_then(|s| s.lock().unwrap().model.clone());
-            let name = (p.provider.or(pin.and_then(|(e, _)| e)).or(rt.selected.clone()))
-                .ok_or_else(|| RpcError::invalid_params("no model provider is configured"))?;
+            let name = (p
+                .provider
+                .or(pin.and_then(|(e, _)| e))
+                .or(rt.selected.clone()))
+            .ok_or_else(|| RpcError::invalid_params("no model provider is configured"))?;
             let entry = (rt.models.get(&name))
                 .ok_or_else(|| RpcError::invalid_params(format!("no provider {name:?}")))?;
             if model.is_empty() {
@@ -561,7 +571,10 @@ impl Core {
             }
             let mut changes = vec![];
             if entry.model != model {
-                changes.push((format!("providers.{name}.model"), Value::from(model.as_str())));
+                changes.push((
+                    format!("providers.{name}.model"),
+                    Value::from(model.as_str()),
+                ));
             }
             let mut models = runtime::model_choices(&entry.models, &[&entry.model]);
             if !models.contains(&model) {
@@ -798,11 +811,13 @@ impl Core {
             }
             SettingsSet::METHOD => {
                 let p: SettingSet = decode::<SettingsSet>(params)?;
-                self.change_settings(vec![(p.path, p.value)], p.session_id).await
+                self.change_settings(vec![(p.path, p.value)], p.session_id)
+                    .await
             }
             SettingsReset::METHOD => {
                 let p: SettingPath = decode::<SettingsReset>(params)?;
-                self.change_settings(vec![(p.path, Value::Null)], None).await
+                self.change_settings(vec![(p.path, Value::Null)], None)
+                    .await
             }
             SecretsSet::METHOD => {
                 let p: SecretSet = decode::<SecretsSet>(params)?;
@@ -984,7 +999,13 @@ impl Core {
                 });
             };
             let r = inner.model_call(call, &mut on_delta).await;
-            if inner.model_requests.lock().unwrap().remove(&request_id).is_none() {
+            if inner
+                .model_requests
+                .lock()
+                .unwrap()
+                .remove(&request_id)
+                .is_none()
+            {
                 return;
             }
             let done = match r {
@@ -1070,7 +1091,14 @@ impl Core {
         let session = self
             .inner
             .sessions
-            .create_with(cwd.to_string_lossy().into(), None, &[], None, None, params.incognito)
+            .create_with(
+                cwd.to_string_lossy().into(),
+                None,
+                &[],
+                None,
+                None,
+                params.incognito,
+            )
             .map_err(session_error)?;
         let info = session.lock().unwrap().info.clone();
         self.inner.created_session(&info);
@@ -1171,9 +1199,9 @@ impl Core {
             .inner
             .session(&params.session_id)
             .map_err(session_error)?;
-        let turn_id = self
-            .inner
-            .begin_turn_with_images(session, params.text, params.images, None)?;
+        let turn_id =
+            self.inner
+                .begin_turn_with_images(session, params.text, params.images, None)?;
         Ok(TurnStartResult { turn_id })
     }
 

@@ -687,7 +687,10 @@ async fn slash_menu_scrolls_when_it_overflows() {
         picked.starts_with('/') && picked.ends_with(' ') && picked != "/? ",
         "{picked:?}"
     );
-    assert!(screen.contains(&format!("  {} ", picked.trim_end())), "{picked:?} {screen}");
+    assert!(
+        screen.contains(&format!("  {} ", picked.trim_end())),
+        "{picked:?} {screen}"
+    );
     for i in 1..=32 {
         h.lua(&format!("bone.cmd.del('zz{}')", i)).await;
     }
@@ -808,9 +811,7 @@ async fn session_picker_filters_and_opens() {
     );
     let screen = h.screen(80, 24);
     assert!(
-        screen.contains("second")
-            && screen.contains("first")
-            && screen.contains("Nov 14 2023"),
+        screen.contains("second") && screen.contains("first") && screen.contains("Nov 14 2023"),
         "{screen}"
     );
     h.input("firs").await;
@@ -867,7 +868,8 @@ async fn prompt_grows_and_history_recalls() {
     let screen = h.screen(40, 12);
     assert!(screen.contains(" › one\n   two\n   three"), "{screen}");
     h.input("{enter}").await;
-    h.emit::<TurnStarted>(started("s-new", "one\ntwo\nthree")).await;
+    h.emit::<TurnStarted>(started("s-new", "one\ntwo\nthree"))
+        .await;
     h.emit::<TurnFinished>(finished("s-new", TurnOutcome::Completed))
         .await;
     h.input("{up}").await;
@@ -3411,11 +3413,22 @@ async fn a_summary_counts_calls_whose_view_gives_a_many_phrase() {
     let note = ("note", json!({}), "", false);
     for (calls, want) in [
         (
-            vec![skill("money", false), skill("pdf", false), note.clone(), skill("docx", false)],
+            vec![
+                skill("money", false),
+                skill("pdf", false),
+                note.clone(),
+                skill("docx", false),
+            ],
             "    Loaded 3 skills, took a note",
         ),
         (
-            vec![skill("money", false), skill("pdf", false), skill("money", false), note.clone(), note.clone()],
+            vec![
+                skill("money", false),
+                skill("pdf", false),
+                skill("money", false),
+                note.clone(),
+                note.clone(),
+            ],
             "    Loaded 2 skills, took a note 2 times",
         ),
         (vec![skill("money", false)], "    Loaded the money skill"),
@@ -3424,7 +3437,11 @@ async fn a_summary_counts_calls_whose_view_gives_a_many_phrase() {
             "    Loaded the money skill 2 times",
         ),
         (
-            vec![skill("money", false), skill("nope", true), skill("pdf", false)],
+            vec![
+                skill("money", false),
+                skill("nope", true),
+                skill("pdf", false),
+            ],
             "    Loaded 2 skills, looked for a nope skill, 1 failed",
         ),
     ] {
@@ -3444,10 +3461,19 @@ async fn subagent_reports_have_a_task_header_and_a_markdown_preview() {
         false,
     )];
     let text = std_tool_screen(&calls, 80, 0).await.join("\n");
-    assert!(text.contains("✓ Expose active sessions · implementer"), "{text}");
-    assert!(!text.contains("Implemented") && !text.contains('│'), "{text}");
+    assert!(
+        text.contains("✓ Expose active sessions · implementer"),
+        "{text}"
+    );
+    assert!(
+        !text.contains("Implemented") && !text.contains('│'),
+        "{text}"
+    );
     let text = std_tool_screen(&calls, 80, 1).await.join("\n");
-    assert!(text.contains("✓ Expose active sessions · implementer"), "{text}");
+    assert!(
+        text.contains("✓ Expose active sessions · implementer"),
+        "{text}"
+    );
     assert!(
         text.contains("│ Implemented session/active in bone-proto and bone-core."),
         "{text}"
@@ -4299,7 +4325,11 @@ async fn a_library_module_can_extend_the_builtin() {
     std::fs::create_dir_all(&ui).unwrap();
     std::fs::write(dir.path().join("library"), "mine\n").unwrap();
     std::fs::create_dir_all(lib.join("tui")).unwrap();
-    std::fs::write(lib.join("tui/defaults.lua"), bone_lua::library_entry("tui", "")).unwrap();
+    std::fs::write(
+        lib.join("tui/defaults.lua"),
+        bone_lua::library_entry("tui", ""),
+    )
+    .unwrap();
     std::fs::write(
         ui.join("layout.lua"),
         r#"
@@ -4960,7 +4990,8 @@ async fn setup_adds_a_provider_its_key_and_packages() {
         screen.contains("http://localhost:8080/v1") && screen.contains("› Model"),
         "{screen}"
     );
-    h.input("{up}{enter}{ctrl+u}http://127.0.0.1:1/v1{enter}{down}").await;
+    h.input("{up}{enter}{ctrl+u}http://127.0.0.1:1/v1{enter}{down}")
+        .await;
     screen_until(&mut h, "not reachable").await;
     h.input("{down}{down}{down}{enter}").await;
     screen_until(&mut h, "nothing answered at 127.0.0.1:1").await;
@@ -5713,11 +5744,12 @@ async fn reconnect_times_out_a_stalled_ask_snapshot_and_retries() {
         );
         (stalled, task)
     };
-    let ((_, _, settings, asks), (_, task)) = tokio::time::timeout(Duration::from_secs(20), async {
-        tokio::join!(reconnect(path), server)
-    })
-    .await
-    .expect("reconnect attempt did not time out");
+    let ((_, _, settings, asks), (_, task)) =
+        tokio::time::timeout(Duration::from_secs(20), async {
+            tokio::join!(reconnect(path), server)
+        })
+        .await
+        .expect("reconnect attempt did not time out");
     assert_eq!(settings, json!({"complete": true}));
     assert!(asks.is_empty());
     task.abort();
@@ -5780,11 +5812,26 @@ async fn model_command_picks_and_adds_models() {
     let last_use = |h: &Harness| h.requests("model/use").last().cloned().unwrap_or_default();
     h.input("/model{enter}").await;
     let screen = h.screen(100, 34);
-    let at = |row: &str| screen.find(row).unwrap_or_else(|| panic!("{row} in {screen}"));
-    let rows = ["│ qwen", "● q1", "│ Other providers", "  ds · d1", "  extra · e1", "Edit providers…"];
+    let at = |row: &str| {
+        screen
+            .find(row)
+            .unwrap_or_else(|| panic!("{row} in {screen}"))
+    };
+    let rows = [
+        "│ qwen",
+        "● q1",
+        "│ Other providers",
+        "  ds · d1",
+        "  extra · e1",
+        "Edit providers…",
+    ];
     assert!(rows.windows(2).all(|w| at(w[0]) < at(w[1])), "{screen}");
     h.input("q9").await;
-    assert!(h.screen(100, 34).contains("+ add q9"), "{}", h.screen(100, 34));
+    assert!(
+        h.screen(100, 34).contains("+ add q9"),
+        "{}",
+        h.screen(100, 34)
+    );
     h.input("{enter}").await;
     assert_eq!(last_use(&h), json!({ "provider": "qwen", "model": "q9" }));
     h.input("/model{enter}").await;

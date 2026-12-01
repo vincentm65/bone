@@ -7,13 +7,13 @@ use std::time::{Duration, Instant};
 use bone_proto::Connection;
 use gpui::{
     App, AppContext, Application, Bounds, ClipboardItem, ContentMask, Context, CursorStyle,
-    ElementInputHandler, Entity, EntityInputHandler, ExternalPaths, FocusHandle, Focusable,
-    Hitbox, HitboxBehavior, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent,
+    ElementInputHandler, Entity, EntityInputHandler, ExternalPaths, FocusHandle, Focusable, Hitbox,
+    HitboxBehavior, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent,
     ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
     MouseUpEvent, NavigationDirection, ParentElement, PathBuilder, Pixels, Render, RenderImage,
     ScrollDelta, ScrollWheelEvent, Styled, Subscription, Task, TitlebarOptions, UTF16Selection,
-    Window, WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowHandle, WindowOptions,
-    canvas, div, point, px, size,
+    Window, WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowHandle,
+    WindowOptions, canvas, div, point, px, size,
 };
 
 use crate::backend::draw::{DrawList, Shape};
@@ -21,8 +21,8 @@ use crate::backend::gpui::{FontNames, GpuiShaper, Laid, hsla};
 use crate::backend::input::{Button, Event, FrameInput, Key, Modifiers, WheelUnit};
 use crate::backend::text::{FontSet, FontsApplied, Shaper};
 use crate::backend::{Backend, Cursor, Rect, WindowCmd, pos, vec2};
-use crate::node::{Corners, Gradient, Rgba};
 use crate::node::WindowControl;
+use crate::node::{Corners, Gradient, Rgba};
 use crate::{Gui, GuiOptions, Titlebar};
 
 struct GpuiBackend {
@@ -203,7 +203,13 @@ impl Root {
         cx.notify();
     }
 
-    fn frame(&mut self, bounds: Bounds<Pixels>, hitbox: &Hitbox, window: &mut Window, cx: &mut Context<Self>) {
+    fn frame(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        hitbox: &Hitbox,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let z = self.gui.zoom();
         self.zoom = z;
         let screen = Rect::from_xywh(
@@ -213,7 +219,10 @@ impl Root {
             f32::from(bounds.size.height) / z,
         );
         let mut input = FrameInput::new(screen);
-        input.events = std::mem::take(&mut self.events).into_iter().map(|e| unzoom(e, z)).collect();
+        input.events = std::mem::take(&mut self.events)
+            .into_iter()
+            .map(|e| unzoom(e, z))
+            .collect();
         input.focused = window.is_window_active();
         input.fullscreen = window.is_fullscreen();
         input.maximized = window.is_maximized();
@@ -251,7 +260,9 @@ impl Root {
             }
         }
         if self.gui.titlebar == Some(Titlebar::Windows) {
-            let controls: Vec<_> = (out.controls.iter()).map(|(a, r)| (*a, zoomed(*r, z))).collect();
+            let controls: Vec<_> = (out.controls.iter())
+                .map(|(a, r)| (*a, zoomed(*r, z)))
+                .collect();
             if self.controls != controls {
                 self.controls = controls;
                 window.request_animation_frame();
@@ -262,12 +273,20 @@ impl Root {
             return;
         }
         if let Some(after) = out.repaint_after {
-            let after = if window.is_window_active() { after } else { after.max(BACKGROUND_BEAT) };
+            let after = if window.is_window_active() {
+                after
+            } else {
+                after.max(BACKGROUND_BEAT)
+            };
             if after.is_zero() {
                 window.request_animation_frame();
             } else {
                 let at = Instant::now() + after;
-                if self.timer.as_ref().is_none_or(|(t, _)| at < *t || *t <= Instant::now()) {
+                if self
+                    .timer
+                    .as_ref()
+                    .is_none_or(|(t, _)| at < *t || *t <= Instant::now())
+                {
                     let task = cx.spawn_in(window, async move |this, cx| {
                         cx.background_executor().timer(after).await;
                         let _ = this.update(cx, |_, cx| cx.notify());
@@ -304,7 +323,9 @@ impl Root {
                     rect,
                     corners: c,
                     fill,
-                } => window.paint_quad(gpui::fill(bounds(*rect), hsla(faded(*fill, o))).corner_radii(radii(*c))),
+                } => window.paint_quad(
+                    gpui::fill(bounds(*rect), hsla(faded(*fill, o))).corner_radii(radii(*c)),
+                ),
                 Shape::Stroke {
                     rect,
                     corners: c,
@@ -517,7 +538,8 @@ impl Render for Root {
                 canvas(
                     move |bounds, window, cx| {
                         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
-                        let controls = control_hitboxes(&prepaint.read(cx).controls, bounds, window);
+                        let controls =
+                            control_hitboxes(&prepaint.read(cx).controls, bounds, window);
                         (hitbox, controls)
                     },
                     move |bounds, (hitbox, controls), window, cx| {
@@ -525,7 +547,11 @@ impl Render for Root {
                             window.insert_window_control_hitbox(area, hit);
                         }
                         listen(&this, window);
-                        window.handle_input(&focus, ElementInputHandler::new(bounds, this.clone()), cx);
+                        window.handle_input(
+                            &focus,
+                            ElementInputHandler::new(bounds, this.clone()),
+                            cx,
+                        );
                         this.update(cx, |root, cx| root.frame(bounds, &hitbox, window, cx));
                     },
                 )
@@ -619,7 +645,11 @@ impl EntityInputHandler for Root {
         })
     }
 
-    fn marked_text_range(&self, _window: &mut Window, _cx: &mut Context<Self>) -> Option<std::ops::Range<usize>> {
+    fn marked_text_range(
+        &self,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<std::ops::Range<usize>> {
         let n = self.gui.view.preedit.encode_utf16().count();
         (n > 0).then_some(0..n)
     }
@@ -762,10 +792,30 @@ fn paint_gradient(window: &mut Window, r: Rect, c: Corners, g: &Gradient, o: f32
             continue;
         }
         let slab = match angle as u32 {
-            180 => Rect::from_xywh(r.min.x, r.min.y + r.height() * a.0, r.width(), r.height() * (b.0 - a.0)),
-            0 => Rect::from_xywh(r.min.x, r.max.y - r.height() * b.0, r.width(), r.height() * (b.0 - a.0)),
-            90 => Rect::from_xywh(r.min.x + r.width() * a.0, r.min.y, r.width() * (b.0 - a.0), r.height()),
-            _ => Rect::from_xywh(r.max.x - r.width() * b.0, r.min.y, r.width() * (b.0 - a.0), r.height()),
+            180 => Rect::from_xywh(
+                r.min.x,
+                r.min.y + r.height() * a.0,
+                r.width(),
+                r.height() * (b.0 - a.0),
+            ),
+            0 => Rect::from_xywh(
+                r.min.x,
+                r.max.y - r.height() * b.0,
+                r.width(),
+                r.height() * (b.0 - a.0),
+            ),
+            90 => Rect::from_xywh(
+                r.min.x + r.width() * a.0,
+                r.min.y,
+                r.width() * (b.0 - a.0),
+                r.height(),
+            ),
+            _ => Rect::from_xywh(
+                r.max.x - r.width() * b.0,
+                r.min.y,
+                r.width() * (b.0 - a.0),
+                r.height(),
+            ),
         };
         let bg = gpui::linear_gradient(angle, stop((0.0, a.1)), stop((1.0, b.1)));
         window.paint_quad(gpui::fill(bounds(slab), bg));
@@ -825,7 +875,12 @@ fn key_of(k: &str) -> Option<Key> {
 fn cursor(c: Cursor) -> CursorStyle {
     use CursorStyle as S;
     match c {
-        Cursor::Default | Cursor::Wait | Cursor::Progress | Cursor::Help | Cursor::ZoomIn | Cursor::ZoomOut => S::Arrow,
+        Cursor::Default
+        | Cursor::Wait
+        | Cursor::Progress
+        | Cursor::Help
+        | Cursor::ZoomIn
+        | Cursor::ZoomOut => S::Arrow,
         Cursor::None => S::None,
         Cursor::PointingHand => S::PointingHand,
         Cursor::Text => S::IBeam,
@@ -855,7 +910,11 @@ fn control_hitboxes(
     if parts.is_empty() {
         return Vec::new();
     }
-    let edge = if window.is_maximized() || window.is_fullscreen() { 0.0 } else { RESIZE_EDGE };
+    let edge = if window.is_maximized() || window.is_fullscreen() {
+        0.0
+    } else {
+        RESIZE_EDGE
+    };
     if edge > 0.0 {
         let strip = Rect::from_xywh(
             f32::from(bounds.origin.x),
@@ -984,8 +1043,10 @@ fn present(cx: &mut App, mut gui: Gui) -> Result<WindowHandle<Root>, String> {
         app_id: Some("bone".into()),
         ..Default::default()
     };
-    cx.open_window(options, |window, cx| cx.new(|cx| Root::new(gui, window, cx)))
-        .map_err(|e| e.to_string())
+    cx.open_window(options, |window, cx| {
+        cx.new(|cx| Root::new(gui, window, cx))
+    })
+    .map_err(|e| e.to_string())
 }
 
 fn show_window(cx: &mut App) -> String {
@@ -1028,7 +1089,7 @@ pub fn request_window() -> bool {
         }
         let mut buf = [0u8; 64];
         let n = stream.read(&mut buf).unwrap_or(0);
-        return buf[..n].starts_with(b"ok");
+        buf[..n].starts_with(b"ok")
     }
     #[cfg(not(unix))]
     false
@@ -1056,9 +1117,7 @@ fn bind_gui_socket() -> Option<std::os::unix::net::UnixListener> {
     }
 }
 
-fn start_resident(
-    resident: bool,
-) -> Option<(Unlink, tokio::sync::mpsc::UnboundedReceiver<Ask>)> {
+fn start_resident(resident: bool) -> Option<(Unlink, tokio::sync::mpsc::UnboundedReceiver<Ask>)> {
     if !resident {
         return None;
     }
@@ -1104,7 +1163,6 @@ fn serve_gui_socket(
         });
     }
 }
-
 
 #[cfg(target_os = "macos")]
 fn dock_icon() {

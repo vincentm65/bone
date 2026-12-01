@@ -194,7 +194,11 @@ impl Theme {
 pub fn parse_hex(s: &str) -> Option<(u8, u8, u8, u8)> {
     let h = s.strip_prefix('#')?;
     let byte = |i: usize| u8::from_str_radix(h.get(i..i + 2)?, 16).ok();
-    let nib = |i: usize| u8::from_str_radix(h.get(i..i + 1)?, 16).ok().map(|n| n * 17);
+    let nib = |i: usize| {
+        u8::from_str_radix(h.get(i..i + 1)?, 16)
+            .ok()
+            .map(|n| n * 17)
+    };
     match h.len() {
         3 => Some((nib(0)?, nib(1)?, nib(2)?, 0xff)),
         4 => Some((nib(0)?, nib(1)?, nib(2)?, nib(3)?)),

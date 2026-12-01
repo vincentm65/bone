@@ -28,8 +28,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use bone_proto::client::{Client, EventStream as ServerEvents};
 use bone_proto::Connection;
+use bone_proto::client::{Client, EventStream as ServerEvents};
 use bone_proto::methods::{Empty, SettingsGet};
 use crossterm::event::{Event, EventStream, KeyEventKind, MouseButton, MouseEventKind};
 use futures_util::StreamExt;
