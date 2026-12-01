@@ -17,6 +17,10 @@ local clock = marker ~= "" and os.date("%X", probe):find(marker, 1, true) and "%
 --- at (the clock time it ended, "9:17 PM") }; else nil.
 function M.finished(item, ctx)
   if not ctx or ctx.region ~= "chat" then return end
+  -- An item still streaming or running cannot end a finished turn. Returning
+  -- before any bone.chat read keeps the view from depending on its own item,
+  -- whose every delta would otherwise throw its drawing away.
+  if item.streaming or (item.kind == "tool" and item.done == false) then return end
   local data = bone.chat.item(item.index)
   local user = data and bone.chat.items({ turn = data.turn, kind = "user", first = 1 })[1]
   if not user or not user.duration_ms then return end
