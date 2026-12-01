@@ -42,6 +42,16 @@ tokio flavor.
 
 ### Rules
 
+- A test is one of two kinds. A **scenario**: what a user or a client sees
+  (the screen, what the model was sent, files, the protocol on the wire),
+  driven from outside through `bone-testkit` or the binary. Or a **table
+  test** of one pure function: inputs and expected outputs in a list, for
+  edge cases a scenario would need a setup each for (clipping, parsing,
+  validation). Tests of internals that are neither are rewritten as one of
+  these or deleted.
+- Delete an old test only when the tests that replace it catch the same
+  breakages: run `cargo mutants` on the files it covers before and after,
+  and the number caught must not drop.
 - Never sleep a fixed time. Wait for what the user would see: `wait_text`,
   `wait_gone`, `wait_until`, `wait_lua`, or `eventually` for anything else.
   They poll for up to `WAIT` (10 s) and panic with the screen on timeout.
