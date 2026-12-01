@@ -23,3 +23,6 @@ windows-sys = { version = "0.61", features = [
 bone-lua.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "time", "net", "io-util"] }
+
+[lints]
+workspace = true

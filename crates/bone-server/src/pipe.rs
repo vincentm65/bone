@@ -87,7 +87,10 @@ impl Listener {
 
 struct Access(*mut c_void);
 
+// SAFETY: the descriptor Access points to is only read after it is built and
+// is freed once, in Drop, so other threads may hold and use it.
 unsafe impl Send for Access {}
+// SAFETY: as for Send: shared use only reads the descriptor.
 unsafe impl Sync for Access {}
 
 impl Access {
@@ -99,6 +102,8 @@ impl Access {
         let sddl = format!("D:P(A;;GA;;;{sid})(A;;GA;;;SY)S:(ML;;NW;;;ME)");
         let wide: Vec<u16> = sddl.encode_utf16().chain([0]).collect();
         let mut sd = std::ptr::null_mut();
+        // SAFETY: wide is NUL-terminated UTF-16 that outlives the call, and sd is a
+        // live out pointer; the optional size pointer may be null.
         let ok = unsafe {
             ConvertStringSecurityDescriptorToSecurityDescriptorW(
                 wide.as_ptr(),
@@ -120,6 +125,8 @@ impl Access {
             lpSecurityDescriptor: self.0,
             bInheritHandle: 0,
         };
+        // SAFETY: attrs is a valid SECURITY_ATTRIBUTES that outlives the call, and
+        // the descriptor it points to is owned by self.
         unsafe {
             options.create_with_security_attributes_raw(path, (&raw mut attrs).cast::<c_void>())
         }
@@ -128,6 +135,8 @@ impl Access {
 
 impl Drop for Access {
     fn drop(&mut self) {
+        // SAFETY: self.0 came from ConvertStringSecurityDescriptorToSecurityDescriptorW,
+        // which is freed with LocalFree, and Drop runs once.
         unsafe { windows_sys::Win32::Foundation::LocalFree(self.0) };
     }
 }
@@ -137,6 +146,10 @@ fn user_sid() -> io::Result<String> {
     use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
     use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    // SAFETY: every pointer passed is a live local or buf, sized by the first
+    // GetTokenInformation call and 8-byte aligned for TOKEN_USER; the token is
+    // closed once; wide is NUL-terminated by ConvertSidToStringSidW, copied, then
+    // freed once with LocalFree.
     unsafe {
         let mut token = std::ptr::null_mut();
         if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {

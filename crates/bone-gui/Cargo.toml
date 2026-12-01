@@ -30,3 +30,6 @@ bone-server.workspace = true
 bone-tui.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "net", "io-util"] }
+
+[lints]
+workspace = true

@@ -415,6 +415,8 @@ mod live {
 
     impl Term {
         fn spawn(bone: &Bone, args: &[&str]) -> Term {
+            // SAFETY: fd is checked before use and owned by the File from here on;
+            // size outlives the ioctl.
             let master = unsafe {
                 let fd = libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY);
                 assert!(fd >= 0, "no pty");
@@ -430,6 +432,8 @@ mod live {
                 libc::ioctl(fd, libc::TIOCSWINSZ, &size);
                 File::from_raw_fd(fd)
             };
+            // SAFETY: buf is a live 128-byte buffer, and ptsname_r NUL-terminates what
+            // it writes when it returns 0, as asserted.
             let name = unsafe {
                 let mut buf = [0 as libc::c_char; 128];
                 assert_eq!(
@@ -457,6 +461,7 @@ mod live {
                 .stdin(Stdio::from(slave.try_clone().unwrap()))
                 .stdout(Stdio::from(slave.try_clone().unwrap()))
                 .stderr(Stdio::from(log));
+            // SAFETY: the child runs only setsid and ioctl, async-signal-safe, before exec.
             unsafe {
                 cmd.pre_exec(|| {
                     libc::setsid();

@@ -18,6 +18,8 @@ fn files(dir: &Path, suffix: &str) -> Vec<std::path::PathBuf> {
 #[test]
 fn bone_debug_http_saves_each_request_and_its_raw_response() {
     let dir = tempfile::tempdir().unwrap();
+    // SAFETY: the only test in this binary, and no runtime thread exists yet, so
+    // nothing reads the environment while it changes.
     unsafe { std::env::set_var("BONE_DEBUG_HTTP", dir.path()) };
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()

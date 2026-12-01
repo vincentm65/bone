@@ -93,6 +93,7 @@ pub fn new_group(cmd: &mut Command) {
 
 pub fn terminate_tree(pid: u32, hangup: bool) {
     #[cfg(unix)]
+    // SAFETY: kill takes plain integers and touches none of our memory.
     unsafe {
         libc::kill(
             -(pid as i32),
@@ -107,6 +108,7 @@ pub fn terminate_tree(pid: u32, hangup: bool) {
 
 pub fn kill_tree(pid: u32) {
     #[cfg(unix)]
+    // SAFETY: kill takes plain integers and touches none of our memory.
     unsafe {
         libc::kill(-(pid as i32), libc::SIGKILL);
     }
@@ -127,6 +129,7 @@ pub fn kill_tree(pid: u32) {
 pub fn tree_alive(pid: u32) -> bool {
     #[cfg(unix)]
     {
+        // SAFETY: kill takes plain integers; signal 0 only checks that the group exists.
         let result = unsafe { libc::kill(-(pid as i32), 0) };
         result == 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
     }
@@ -145,6 +148,8 @@ pub fn open_pty(
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     let (mut master, mut slave) = (-1, -1);
     let ws = winsize(rows, cols);
+    // SAFETY: master and slave are live out locals, the name and termios pointers
+    // may be null, and openpty only reads ws, which outlives the call.
     let r = unsafe {
         libc::openpty(
             &mut master,
@@ -157,8 +162,10 @@ pub fn open_pty(
     if r != 0 {
         return Err(std::io::Error::last_os_error());
     }
+    // SAFETY: openpty succeeded, so both are open descriptors that nothing else owns.
     let (master, slave) = unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
     for fd in [&master, &slave] {
+        // SAFETY: fd is open for as long as it is borrowed here.
         unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) };
     }
     Ok((master, slave))
@@ -171,6 +178,7 @@ pub fn set_winsize(
     cols: u16,
 ) -> std::io::Result<()> {
     let ws = winsize(rows, cols);
+    // SAFETY: the descriptor is open while master is borrowed, and ws outlives the call.
     if unsafe { libc::ioctl(master.as_raw_fd(), libc::TIOCSWINSZ, &ws) } != 0 {
         return Err(std::io::Error::last_os_error());
     }
@@ -189,6 +197,8 @@ fn winsize(rows: u16, cols: u16) -> libc::winsize {
 
 #[cfg(unix)]
 pub fn controlling_tty(cmd: &mut Command) {
+    // SAFETY: the child runs only setsid and ioctl, async-signal-safe system calls,
+    // between fork and exec.
     unsafe {
         std::os::unix::process::CommandExt::pre_exec(cmd, || {
             if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY as _, 0) < 0 {
@@ -213,7 +223,9 @@ pub fn exit_signal(status: &ExitStatus) -> Option<i32> {
 
 #[cfg(unix)]
 pub fn signal_ignored(signal: i32) -> bool {
+    // SAFETY: all zeros is a valid libc::sigaction.
     let mut old: libc::sigaction = unsafe { std::mem::zeroed() };
+    // SAFETY: a null new action only reads the current one into old, a live local.
     unsafe {
         libc::sigaction(signal, std::ptr::null(), &mut old) == 0
             && old.sa_sigaction == libc::SIG_IGN

@@ -1471,6 +1471,7 @@ impl App {
 
 fn trim_heap() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: malloc_trim takes an integer and may be called at any time.
     unsafe {
         libc::malloc_trim(0);
     }

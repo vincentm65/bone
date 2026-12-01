@@ -134,6 +134,7 @@ fn tune_malloc() {
         ("MALLOC_TRIM_THRESHOLD_", libc::M_TRIM_THRESHOLD, 128 << 10),
     ] {
         if std::env::var_os(var).is_none() {
+            // SAFETY: mallopt takes integers, and main calls this before any thread starts.
             unsafe { libc::mallopt(param, value) };
         }
     }
@@ -147,6 +148,7 @@ fn default_home() {
         && std::env::var_os("HOME").is_none_or(|h| h.is_empty())
         && let Some(profile) = std::env::var_os("USERPROFILE").filter(|p| !p.is_empty())
     {
+        // SAFETY: main calls this first, before any thread exists to read the environment.
         unsafe { std::env::set_var("HOME", profile) };
     }
 }
@@ -160,6 +162,7 @@ fn npm_install_kind() {
         .and_then(|exe| exe.canonicalize().ok())
         .is_some_and(|exe| exe.components().any(|c| c.as_os_str() == "node_modules"));
     if in_npm {
+        // SAFETY: main calls this before any thread exists to read the environment.
         unsafe { std::env::set_var("BONE_INSTALL_KIND", "npm") };
     }
 }

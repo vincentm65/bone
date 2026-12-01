@@ -172,6 +172,7 @@ mod tests {
             .trim()
             .parse()
             .unwrap();
+        // SAFETY: kill takes plain integers; signal 0 only checks that pid exists.
         assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
         assert_eq!(
             std::io::Error::last_os_error().raw_os_error(),

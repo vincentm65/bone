@@ -1,0 +1,12 @@
+#!/bin/sh
+set -e
+cd "$(git rev-parse --show-toplevel)"
+echo "pre-push: the gate (git push --no-verify skips it)"
+cargo fmt --check
+scripts/check-test-sleeps.sh
+cargo clippy -q --workspace --all-targets --locked -- -D warnings
+if command -v setsid >/dev/null 2>&1; then
+  setsid -w cargo test -q --workspace --locked < /dev/null
+else
+  cargo test -q --workspace --locked < /dev/null
+fi

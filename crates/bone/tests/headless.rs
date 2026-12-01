@@ -35,6 +35,7 @@ impl Drop for Reaper<'_> {
     fn drop(&mut self) {
         for p in self.0 {
             if let Ok(pid) = p.parse::<i32>() {
+                // SAFETY: kill takes plain integers and touches none of our memory.
                 unsafe { libc::kill(-pid, libc::SIGKILL) };
             }
         }
@@ -128,6 +129,7 @@ async fn socket_serves_many_clients_and_cleans_up() {
     assert!(!second.success());
     assert!(sock.exists());
 
+    // SAFETY: kill takes plain integers and touches none of our memory.
     unsafe { libc::kill(server.id().unwrap() as i32, libc::SIGTERM) };
     let status = timeout(Duration::from_secs(5), server.wait())
         .await
@@ -202,6 +204,7 @@ async fn attaching_skips_core_config_even_with_empty_overrides() {
         cmd.env("HOME", home.path())
             .env("XDG_RUNTIME_DIR", runtime.path())
             .stdin(Stdio::null());
+        // SAFETY: the child runs only setsid, an async-signal-safe call, before exec.
         unsafe {
             cmd.pre_exec(|| {
                 libc::setsid();
@@ -273,6 +276,7 @@ async fn signals_end_the_shell_jobs_too() {
         std::fs::write(data.path().join("core.lua"), lua).unwrap();
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_bone"));
         cmd.env("BONE_CONFIG_DIR", data.path()).arg("--headless");
+        // SAFETY: the child runs only signal, async-signal-safe, before exec.
         unsafe {
             cmd.pre_exec(|| {
                 for s in [libc::SIGHUP, libc::SIGINT, libc::SIGTERM] {
@@ -306,6 +310,7 @@ async fn signals_end_the_shell_jobs_too() {
         })
         .await;
         let pids = [pid("bg"), pid("fg")];
+        // SAFETY: kill takes plain integers and touches none of our memory.
         unsafe { libc::kill(child.id().unwrap() as i32, signal) };
         timeout(Duration::from_secs(5), child.wait())
             .await
@@ -326,6 +331,7 @@ async fn nohup_still_keeps_a_core_running() {
     let data = tempfile::tempdir().unwrap();
     let mut cmd = bone(data.path());
     cmd.arg("--headless");
+    // SAFETY: the child runs only signal, async-signal-safe, before exec.
     unsafe {
         cmd.pre_exec(|| {
             (libc::signal(libc::SIGHUP, libc::SIG_IGN) != libc::SIG_ERR)
@@ -336,6 +342,7 @@ async fn nohup_still_keeps_a_core_running() {
     let (conn, mut child) = spawn(cmd).unwrap();
     let (client, _events) = Client::new(conn);
     client.initialize("test").await.unwrap();
+    // SAFETY: kill takes plain integers and touches none of our memory.
     unsafe { libc::kill(child.id().unwrap() as i32, libc::SIGHUP) };
     let echoed = timeout(
         Duration::from_secs(5),

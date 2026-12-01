@@ -967,7 +967,9 @@ fn today() -> String {
     #[cfg(unix)]
     let secs = {
         let t = secs as libc::time_t;
+        // SAFETY: all zeros is a valid libc::tm (integers and a null zone pointer).
         let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+        // SAFETY: t and tm are live locals; localtime_r writes only into tm.
         let local = unsafe { !libc::localtime_r(&t, &mut tm).is_null() };
         secs + if local { tm.tm_gmtoff as i64 } else { 0 }
     };

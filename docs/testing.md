@@ -13,6 +13,29 @@ Run the tests with no controlling terminal (`setsid -w cargo test ... < /dev/nul
 as CI does. Format with `cargo fmt` or `cargo fmt -p <crate>`, never `--all` (it
 reformats the vendored gpui).
 
+### Where the gate runs
+
+- **Before every push**, locally: `scripts/hooks/pre-push` runs the gate.
+  Turn it on once per clone with `git config core.hooksPath scripts/hooks`.
+  It takes a minute or two; `git push --no-verify` skips it.
+- **On pushes to `main` and on pull requests**, on Linux:
+  `.github/workflows/test.yml`.
+- **Before a release**: `npm-release.yml` and `gui-build.yml` call
+  `test.yml` first, and build only when it passes.
+- **Weekly, on macOS and Windows**: `.github/workflows/platforms.yml` runs
+  `cargo test --workspace` on Mondays (or by hand, `workflow_dispatch`). The
+  code behind `#[cfg(windows)]` and `#[cfg(target_os = "macos")]` is only
+  compiled there.
+
+### `unsafe` needs a `SAFETY:` comment
+
+Rust code has no comments, with one exception: every `unsafe` block or
+`unsafe impl` has a `// SAFETY:` comment just above it saying why it is
+sound. Clippy's `undocumented_unsafe_blocks` lint is set in the workspace
+`Cargo.toml` (`[workspace.lints.clippy]`), turned on in every crate with
+`[lints] workspace = true`, and `-D warnings` makes a missing comment fail
+the gate. A new crate adds those two lines to its `Cargo.toml`.
+
 ## Scenarios: `bone-testkit`
 
 New tests of what a user sees are scenarios on `crates/bone-testkit`: a real

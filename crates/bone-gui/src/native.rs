@@ -1170,6 +1170,8 @@ fn dock_icon() {
     use cocoa::base::nil;
     use cocoa::foundation::NSData;
     const PNG: &[u8] = include_bytes!("../assets/icon-512.png");
+    // SAFETY: this runs on the main thread inside the app's launch callback; PNG is
+    // static and NSData copies it; the image is checked for nil before AppKit gets it.
     unsafe {
         let data = NSData::dataWithBytes_length_(nil, PNG.as_ptr().cast(), PNG.len() as u64);
         let image = NSImage::initWithData_(NSImage::alloc(nil), data);

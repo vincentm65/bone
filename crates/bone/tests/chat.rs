@@ -270,7 +270,6 @@ async fn rapid_streaming_deltas_are_not_drawn_one_by_one() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "bug: the turn footer (runtime/lua/bone/ui/turn_timing.lua) reads the item it draws, so every delta invalidates the streaming item's cache and the standard UI redraws it for every token"]
 async fn the_standard_ui_does_not_draw_every_token_either() {
     let (renders, windows, deltas) = streamed_draws(COUNTED_VIEWS).await;
     assert!(renders > 0);

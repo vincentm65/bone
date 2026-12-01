@@ -37,3 +37,6 @@ libc.workspace = true
 
 [target.'cfg(any(target_os = "macos", windows))'.dev-dependencies]
 arboard = "3.6"
+
+[lints]
+workspace = true

@@ -379,6 +379,7 @@ impl ProcessRegistry {
         {
             bone_lua::sys::set_winsize(master, rows, cols).map_err(|e| e.to_string())?;
             if let Some(pid) = process.snapshot.lock().unwrap().pid {
+                // SAFETY: kill takes plain integers and touches none of our memory.
                 unsafe { libc::kill(-(pid as i32), libc::SIGWINCH) };
             }
             Ok(())

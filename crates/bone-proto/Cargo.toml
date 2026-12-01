@@ -13,3 +13,6 @@ tokio = { workspace = true, features = ["io-util", "net", "process", "time"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["io-util", "rt-multi-thread", "time"] }
+
+[lints]
+workspace = true

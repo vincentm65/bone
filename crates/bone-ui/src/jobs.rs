@@ -342,6 +342,7 @@ fn attach_pty(cmd: &mut tokio::process::Command, rows: u16, cols: u16) -> std::i
         .env("TERM", "xterm-256color");
     bone_lua::sys::controlling_tty(cmd.as_std_mut());
     let fd = master.as_raw_fd();
+    // SAFETY: fd is master's descriptor, open while master lives.
     unsafe {
         libc::fcntl(
             fd,

@@ -8,6 +8,9 @@ version = "3.0.13"
 edition = "2024"
 rust-version = "1.88"
 
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "warn"
+
 [workspace.dependencies]
 bone-proto = { path = "crates/bone-proto" }
 bone-core = { path = "crates/bone-core" }

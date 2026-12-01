@@ -17,3 +17,6 @@ bone-gui = { workspace = true, optional = true }
 serde_json.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "net", "time", "io-util"] }
+
+[lints]
+workspace = true
