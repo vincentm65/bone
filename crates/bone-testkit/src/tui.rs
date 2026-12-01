@@ -132,6 +132,19 @@ impl Tui {
         self.ui.context()
     }
 
+    pub fn title(&mut self) -> Option<String> {
+        self.ui.title()
+    }
+
+    pub fn cursor(&mut self) -> Option<(u16, u16)> {
+        self.ui.cursor()
+    }
+
+    pub fn clipboard(&mut self) -> Option<String> {
+        self.ui.screen();
+        self.ui.take_clipboard()
+    }
+
     pub fn quit(&self) -> Option<Option<String>> {
         self.ui.quit()
     }
@@ -234,5 +247,57 @@ impl Tui {
 
     pub fn click_at(&mut self, x: u16, y: u16) {
         self.ui.click(x, y);
+    }
+
+    pub fn drag(&mut self, from: (u16, u16), to: (u16, u16)) {
+        self.ui.drag(from, to);
+    }
+
+    pub fn wheel(&mut self, (x, y): (u16, u16), up: bool) {
+        self.ui.wheel(x, y, up);
+    }
+
+    pub fn colors(&mut self, x: u16, y: u16) -> (String, String) {
+        self.ui.colors(x, y)
+    }
+
+    pub fn modifiers(&mut self, x: u16, y: u16) -> String {
+        self.ui.modifiers(x, y)
+    }
+
+    pub fn cells(&mut self) -> Vec<Vec<(String, String)>> {
+        self.ui.cells()
+    }
+
+    pub fn reload(&mut self) -> bool {
+        self.ui.reload()
+    }
+
+    pub fn shutdown(&mut self) {
+        self.ui.shutdown();
+    }
+
+    pub fn eval_err(&mut self, expr: &str) -> String {
+        match self.ui.eval(expr) {
+            Ok(v) => panic!("eval {expr:?} should fail but gave {v:?}"),
+            Err(e) => e,
+        }
+    }
+
+    pub async fn wait_requests(&mut self, bone: &Bone, count: usize) -> Vec<serde_json::Value> {
+        let deadline = tokio::time::Instant::now() + WAIT;
+        loop {
+            let requests = bone.model.requests();
+            if requests.len() >= count {
+                return requests;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "timed out waiting for {count} model requests, got {}; the screen was:\n{}",
+                requests.len(),
+                self.ui.screen()
+            );
+            self.settle().await;
+        }
     }
 }

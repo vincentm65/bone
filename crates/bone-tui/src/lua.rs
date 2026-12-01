@@ -108,10 +108,7 @@ impl App {
             errors.push((context.to_owned(), short_error(e)));
         }
         self.log.push(format!("{context}: {e}"));
-        self.lua_errors.push(format!("{context}: {e}"));
-        if self.lua_errors.len() > 3 {
-            self.lua_errors.remove(0);
-        }
+        self.last_lua_error = Some(format!("{context}: {e}"));
         self.error(format!("{context}: {}", short_error(e)));
     }
 
@@ -230,11 +227,7 @@ impl App {
             self.retire_lua_side(new);
             self.options = options;
             let (context, message) = fresh.unwrap_or_else(|| ("lua".into(), "cannot start".into()));
-            self.lua_errors
-                .push(format!("reload: {context}: {message}"));
-            if self.lua_errors.len() > 3 {
-                self.lua_errors.remove(0);
-            }
+            self.last_lua_error = Some(format!("reload: {context}: {message}"));
             self.error(format!(
                 "Lua reload failed, kept the previous configuration. {context}: {message}"
             ));

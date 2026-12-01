@@ -16,11 +16,6 @@ impl App {
         shared::load_plugin(self, name, dir, kind);
     }
 
-    #[cfg(test)]
-    pub fn unload_plugin(&mut self, name: &str) -> Result<(), String> {
-        shared::unload_plugin(self, name)
-    }
-
     pub fn run_shutdown(&mut self, owner: Option<&str>) {
         shared::run_shutdown(self, owner);
     }

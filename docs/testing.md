@@ -38,7 +38,18 @@ async fn a_tool_call_shows_its_output() {
 
 Scenarios live in `crates/bone/tests/` (TUI, dev-dependency `bone-testkit`)
 and `crates/bone-gui/tests/` (desktop, feature `gui`). Use the multi-thread
-tokio flavor.
+tokio flavor. The TUI ones are grouped by feature:
+
+| File | Covers |
+|---|---|
+| `chat.rs` | turns, streaming, approvals, ctrl+c, queueing, compaction, selection |
+| `tools.rs` | tool views and summaries, sub-agent reports, jobs, the tray |
+| `prompt.rs` | the prompt, slash menu, popups, help, health, spinner, `/model` |
+| `panels.rs` | the sessions sidebar, panels and docks, layout |
+| `lua_api.rs` | the TUI Lua API: keys, commands, options, events, chat items |
+| `views.rs` | libraries, colorschemes, plugins, views, project config, reload state |
+| `settings.rs` | settings, the config page, catalog, setup |
+| `reload.rs` | reloads, autoreload and reconnect (the last two run the binary in a pty) |
 
 ### Rules
 
@@ -124,6 +135,7 @@ request, in order. When the script runs out it answers 500 with
 | `Reply::error(status, message)` | an HTTP error |
 | `.thinking(s)` | reasoning before the answer |
 | `.usage(prompt, completion)` | token usage |
+| `.held_by(&gate)` | waits until `gate.open()`, to see a turn while it runs |
 
 `model.push(reply)` adds a reply mid-test, `model.requests()` returns the
 JSON bodies bone sent, and `model.left()` counts the replies not used yet.
@@ -142,6 +154,12 @@ JSON bodies bone sent, and `model.left()` counts the replies not used yet.
 | `context()` (TUI) | the key context: `main`, `popup`, a panel's |
 | `areas()`, `area(name)`, `click(name)` (TUI) | the named areas above |
 | `find_text`, `click_text`, `click_at` | by painted text, or by coordinates |
+| `drag(from, to)`, `wheel(at, up)` (TUI) | the mouse, through the same path as terminal events |
+| `cells()`, `colors(x, y)` (TUI) | `(fg, bg)` of every cell or one, as `#rrggbb` or a color name |
+| `title()`, `clipboard()` (TUI) | the terminal title, and the text a selection copied |
+| `reload()`, `shutdown()` (TUI) | what a changed `tui.lua` and quitting do |
+| `eval_err(expr)` (TUI) | the Lua error of an expression that must fail |
+| `wait_requests(&bone, n)` (TUI) | waits for `n` model requests, running the TUI meanwhile |
 | `resize(w, h)`, `quit()` (TUI), `inner()` | the underlying headless app |
 
 `eventually(what, check)` waits for any condition outside the screen, such
@@ -149,8 +167,10 @@ as a file appearing.
 
 ## Other tests
 
-- `crates/bone-tui/src/tests.rs`: TUI unit tests on a fake-RPC `Harness`
-  (bone-tui cannot depend on the testkit, which depends on it).
+- `crates/bone-tui/src/tests.rs`: table tests of the file watcher (which
+  side a file reloads, the snapshot, the debounce).
+- `crates/bone-proto/tests/client.rs`: the client, including the reconnect
+  handshake against a server scripted frame by frame.
 - `crates/bone/tests/headless.rs`: the core process over stdio and sockets,
   signals, nohup.
 - `crates/bone-fake-provider` (not in the workspace): a strict stand-in for

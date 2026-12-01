@@ -559,3 +559,210 @@ async fn reconnect_retries_after_a_server_that_fails_the_handshake() {
     assert!(got.asks.is_empty());
     let _keep = server.await.unwrap();
 }
+
+#[cfg(unix)]
+async fn accept(listener: &tokio::net::UnixListener) -> Connection {
+    let (stream, _) = tokio::time::timeout(Duration::from_secs(15), listener.accept())
+        .await
+        .expect("reconnect did not attempt a connection")
+        .unwrap();
+    let (r, w) = stream.into_split();
+    framed(r, w)
+}
+
+#[cfg(unix)]
+async fn serve_snapshot(
+    conn: &mut Connection,
+    settings: Value,
+    asks: Value,
+    buffered: Vec<(&str, Value)>,
+) -> Vec<String> {
+    let mut methods = Vec::new();
+    for _ in 0..3 {
+        let (id, method, _) = next_request(conn).await;
+        let result = match method.as_str() {
+            "initialize" => init_result(PROTOCOL_VERSION),
+            "settings/get" => settings.clone(),
+            "ask/list" => {
+                for (name, params) in &buffered {
+                    notify(conn, name, Some(params.clone())).await;
+                }
+                asks.clone()
+            }
+            other => panic!("unexpected request {other}"),
+        };
+        reply(conn, id, result).await;
+        methods.push(method);
+    }
+    methods
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn reconnect_waits_out_an_absent_socket_and_delivers_the_snapshot_before_buffered_events() {
+    let path = socket_path("snapshot");
+    let mut waiting = Box::pin(reconnect(path.clone(), "reconnector"));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(350), &mut waiting)
+            .await
+            .is_err()
+    );
+    let listener = tokio::net::UnixListener::bind(&path).unwrap();
+    let ask = json!({
+        "ask_id": 17,
+        "session_id": "s-new",
+        "question": {"kind": "approval", "title": "Allow shell?"}
+    });
+    let resolved = json!({"ask_id": 17, "answer": "allow"});
+    let settings = json!({"marker": "snapshot", "tui": {"prompt_max_height": 6}});
+    let server = async {
+        let mut conn = accept(&listener).await;
+        let methods = serve_snapshot(
+            &mut conn,
+            settings.clone(),
+            json!([ask]),
+            vec![
+                ("ask/requested", ask.clone()),
+                ("ask/resolved", resolved.clone()),
+            ],
+        )
+        .await;
+        (conn, methods)
+    };
+    let (mut got, (_conn, methods)) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(waiting, server)
+    })
+    .await
+    .expect("reconnect failed after the socket appeared");
+    assert_eq!(methods, ["initialize", "settings/get", "ask/list"]);
+    assert_eq!(got.settings, settings);
+    assert_eq!(serde_json::to_value(&got.asks).unwrap(), json!([ask]));
+    for (method, params) in [("ask/requested", ask), ("ask/resolved", resolved)] {
+        let event = tokio::time::timeout(Duration::from_secs(10), got.events.recv())
+            .await
+            .expect("a buffered notification never arrived")
+            .unwrap();
+        assert_eq!(event.method, method);
+        assert_eq!(event.params, Some(params));
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn reconnect_retries_a_failed_initialize_or_snapshot_without_returning_partial_state() {
+    for failed in ["initialize", "settings/get", "ask/list"] {
+        let path = socket_path("partial");
+        let listener = tokio::net::UnixListener::bind(&path).unwrap();
+        let server = async {
+            let mut bad = accept(&listener).await;
+            for method in ["initialize", "settings/get", "ask/list"] {
+                let (id, got, _) = next_request(&mut bad).await;
+                assert_eq!(got, method);
+                if method == failed {
+                    reply_error(&bad, id, RpcError::new(1, "retry me")).await;
+                    break;
+                }
+                let result = match method {
+                    "initialize" => init_result(PROTOCOL_VERSION),
+                    _ => json!({"partial": true}),
+                };
+                reply(&bad, id, result).await;
+            }
+            let mut good = accept(&listener).await;
+            let methods =
+                serve_snapshot(&mut good, json!({"complete": true}), json!([]), vec![]).await;
+            (bad, good, methods)
+        };
+        let (got, (_bad, _good, methods)) = tokio::time::timeout(Duration::from_secs(20), async {
+            tokio::join!(reconnect(path, "reconnector"), server)
+        })
+        .await
+        .expect("failed handshake was not retried");
+        assert_eq!(
+            got.settings,
+            json!({"complete": true}),
+            "failure at {failed}"
+        );
+        assert!(got.asks.is_empty(), "failure at {failed}");
+        assert_eq!(methods, ["initialize", "settings/get", "ask/list"]);
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn reconnect_times_out_a_stalled_ask_snapshot_and_retries() {
+    let path = socket_path("stalled");
+    let listener = tokio::net::UnixListener::bind(&path).unwrap();
+    let server = async {
+        let mut stalled = accept(&listener).await;
+        for (expected, result) in [
+            ("initialize", init_result(PROTOCOL_VERSION)),
+            ("settings/get", json!({"partial": true})),
+        ] {
+            let (id, method, _) = next_request(&mut stalled).await;
+            assert_eq!(method, expected);
+            reply(&stalled, id, result).await;
+        }
+        let (_, method, _) = next_request(&mut stalled).await;
+        assert_eq!(method, "ask/list");
+        let mut good = accept(&listener).await;
+        let methods = serve_snapshot(&mut good, json!({"complete": true}), json!([]), vec![]).await;
+        (stalled, good, methods)
+    };
+    let (got, (_stalled, _good, methods)) = tokio::time::timeout(Duration::from_secs(25), async {
+        tokio::join!(reconnect(path, "reconnector"), server)
+    })
+    .await
+    .expect("the stalled snapshot was never abandoned");
+    assert_eq!(got.settings, json!({"complete": true}));
+    assert!(got.asks.is_empty());
+    assert_eq!(methods, ["initialize", "settings/get", "ask/list"]);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn reconnect_dropping_the_future_closes_the_pending_handshake_and_stops_trying() {
+    let path = socket_path("drop-handshake");
+    let listener = tokio::net::UnixListener::bind(&path).unwrap();
+    let mut waiting = Box::pin(reconnect(path, "reconnector"));
+    let mut conn = tokio::select! {
+        conn = accept(&listener) => conn,
+        _ = &mut waiting => panic!("reconnect returned without a handshake"),
+    };
+    let (_, method, _) = tokio::select! {
+        request = next_request(&mut conn) => request,
+        _ = &mut waiting => panic!("reconnect returned without an initialize reply"),
+    };
+    assert_eq!(method, "initialize");
+    drop(waiting);
+    let closed = tokio::time::timeout(Duration::from_secs(10), conn.rx.recv())
+        .await
+        .expect("dropping reconnect left the pending connection open");
+    assert!(closed.is_none());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(800), listener.accept())
+            .await
+            .is_err(),
+        "dropping reconnect left another attempt running"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn reconnect_dropping_the_future_during_backoff_stops_trying() {
+    let path = socket_path("drop-backoff");
+    let mut waiting = Box::pin(reconnect(path.clone(), "reconnector"));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(350), &mut waiting)
+            .await
+            .is_err()
+    );
+    drop(waiting);
+    let listener = tokio::net::UnixListener::bind(&path).unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_millis(800), listener.accept())
+            .await
+            .is_err(),
+        "a cancelled reconnect still attempted a connection"
+    );
+}

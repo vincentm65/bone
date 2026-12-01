@@ -105,13 +105,7 @@ pub async fn run(conn: Connection, opts: RunOptions) -> io::Result<Option<String
     let mut last_draw = Instant::now() - FRAME;
 
     while app.quit.is_none() {
-        if std::mem::take(&mut app.reload_requested) {
-            let prev = app.library_prev.take();
-            if !app.reload_user_config()
-                && let (Some(prev), Some(dir)) = (prev, app.config_dir.clone())
-            {
-                let _ = bone_lua::set_tui_library(&dir, &prev);
-            }
+        if apply_reload(&mut app) {
             lua_pending = None;
             lua_state = lua_snapshot(app.config_dir.as_deref(), watched_project.as_deref());
         }
@@ -357,6 +351,19 @@ fn button_name(b: MouseButton) -> &'static str {
         MouseButton::Right => "right",
         MouseButton::Middle => "middle",
     }
+}
+
+fn apply_reload(app: &mut App) -> bool {
+    if !std::mem::take(&mut app.reload_requested) {
+        return false;
+    }
+    let prev = app.library_prev.take();
+    if !app.reload_user_config()
+        && let (Some(prev), Some(dir)) = (prev, app.config_dir.clone())
+    {
+        let _ = bone_lua::set_tui_library(&dir, &prev);
+    }
+    true
 }
 
 fn handle_terminal(app: &mut App, ev: Event) {

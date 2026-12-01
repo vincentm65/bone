@@ -67,7 +67,7 @@ pub(crate) struct LuaSide {
     theme: Theme,
     colors_name: Option<String>,
     ui_broken: HashSet<String>,
-    lua_errors: Vec<String>,
+    last_lua_error: Option<String>,
     spinner: crate::ui::Spinner,
 }
 
@@ -135,7 +135,7 @@ pub struct App {
     pub carry_hooks: Vec<bone_ui::lua::handover::CarryHook>,
     pub handover: bone_ui::lua::handover::Handover,
     pub settings: serde_json::Value,
-    pub lua_errors: Vec<String>,
+    pub last_lua_error: Option<String>,
     pub carried_options: HashMap<String, crate::options::DynamicValue>,
     pub load_errors: Option<Vec<(String, String)>>,
     pub load_failures: Vec<String>,
@@ -218,7 +218,7 @@ impl App {
             carry_hooks: Vec::new(),
             handover: Default::default(),
             carried_options: HashMap::new(),
-            lua_errors: Vec::new(),
+            last_lua_error: None,
             settings: serde_json::Value::Null,
             load_errors: Some(Vec::new()),
             load_failures: Vec::new(),
@@ -254,7 +254,7 @@ impl App {
         swap(&mut self.theme, &mut side.theme);
         swap(&mut self.colors_name, &mut side.colors_name);
         swap(&mut self.ui_broken, &mut side.ui_broken);
-        swap(&mut self.lua_errors, &mut side.lua_errors);
+        swap(&mut self.last_lua_error, &mut side.last_lua_error);
         swap(&mut self.spinner, &mut side.spinner);
         self.views_rev += 1;
         self.opts_rev += 1;
@@ -1120,14 +1120,14 @@ impl App {
             }
         }
         let last = self
-            .lua_errors
-            .last()
+            .last_lua_error
+            .as_ref()
             .map(|e| format!("\nlast error:\n{e}"))
             .unwrap_or_default();
         if self.ui_broken.is_empty() {
             out.push(item(
                 "tui lua",
-                if self.lua_errors.is_empty() {
+                if self.last_lua_error.is_none() {
                     "ok"
                 } else {
                     "warn"

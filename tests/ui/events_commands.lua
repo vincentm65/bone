@@ -37,6 +37,9 @@ eq(ran[1], "hi/2", "typed arguments with a default")
 
 return {
   function()
+    __wait = function() return heard[1] ~= nil end
+  end,
+  function()
     eq(heard[1], "conformance.flag", "settings/changed reached the handler")
     eq(#heard, 1, "once, and not the removed one")
     bone.off(id)
