@@ -542,3 +542,642 @@ async fn shell_stdin_cannot_block_output_and_old_jobs_go_first() {
     .await;
     assert!(status.unwrap().contains("kept"));
 }
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64
+}
+
+fn ctx_as(base: &ToolContext, session: &str) -> ToolContext {
+    ToolContext {
+        call_id: String::new(),
+        cwd: base.cwd.clone(),
+        session_id: session.into(),
+        cancel: CancellationToken::new(),
+        jobs: base.jobs.clone(),
+        output: None,
+        processes: None,
+    }
+}
+
+async fn start(ctx: &ToolContext, mut args: Value) -> String {
+    args["mode"] = json!("start");
+    call(ctx, "shell", args)
+        .await
+        .unwrap()
+        .strip_prefix("background process started: ")
+        .unwrap()
+        .to_owned()
+}
+
+async fn until<T>(what: &str, mut probe: impl FnMut() -> Option<T>) -> T {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut tick = tokio::time::interval(Duration::from_millis(10));
+    loop {
+        if let Some(found) = probe() {
+            return found;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        tick.tick().await;
+    }
+}
+
+fn raw(ctx: &ToolContext, id: &str) -> String {
+    ctx.jobs.read(&ctx.session_id, id, 0).unwrap().1
+}
+
+fn view_of(ctx: &ToolContext, id: &str) -> ProcessView {
+    ctx.jobs
+        .views(&ctx.session_id)
+        .into_iter()
+        .find(|v| v.id == id)
+        .unwrap()
+}
+
+async fn status(ctx: &ToolContext, id: &str) -> Value {
+    let out = call(ctx, "shell", json!({"action": "status", "id": id}))
+        .await
+        .unwrap();
+    serde_json::from_str(&out).unwrap()
+}
+
+fn alive(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+        stat.rsplit(')')
+            .next()
+            .and_then(|rest| rest.trim_start().chars().next())
+            != Some('Z')
+    })
+}
+
+fn pids_in(text: &str) -> Option<(u32, u32)> {
+    text.lines().find_map(|line| {
+        let mut words = line.split_whitespace();
+        (words.next()? == "pids").then_some(())?;
+        Some((words.next()?.parse().ok()?, words.next()?.parse().ok()?))
+    })
+}
+
+#[tokio::test]
+async fn background_jobs_end_in_the_state_that_describes_how_they_ended() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = ctx(&dir);
+    let mut missing = ctx_as(&ctx, "test");
+    missing.cwd = dir.path().join("missing");
+    let before = now_ms();
+    let exited = start(
+        &ctx,
+        json!({"command": "printf '\\033[31mred\\033[0m\\nbar 1\\rbar 2\\n'"}),
+    )
+    .await;
+    let timed_out = start(&ctx, json!({"command": "sleep 30", "timeout_secs": 1})).await;
+    let cancelled = start(&ctx, json!({"command": "sleep 30"})).await;
+    let running = start(&ctx, json!({"command": "sleep 30"})).await;
+    let failed = start(&missing, json!({"command": "true"})).await;
+
+    let out = call(&ctx, "shell", json!({"action": "kill", "id": cancelled}))
+        .await
+        .unwrap();
+    assert_eq!(out, format!("cancel requested: {cancelled}"));
+
+    let waited = |id: &str| call(&ctx, "shell", json!({"action": "wait", "id": id}));
+    assert_eq!(waited(&exited).await.unwrap(), "red\nbar 2\n[exit code: 0]");
+    let err = waited(&timed_out).await.unwrap_err();
+    assert!(
+        err.ends_with("[timed out after 1s; process killed]"),
+        "{err}"
+    );
+    let err = waited(&cancelled).await.unwrap_err();
+    assert!(err.ends_with("[cancelled; process killed]"), "{err}");
+    let err = waited(&failed).await.unwrap_err();
+    assert!(err.contains("[failed: "), "{err}");
+    let after = now_ms();
+
+    let table = [
+        (&exited, "exited", false),
+        (&timed_out, "timed_out", false),
+        (&cancelled, "cancelled", false),
+        (&failed, "failed", false),
+        (&running, "running", true),
+    ];
+    for (id, state, live) in table {
+        let s = status(&ctx, id).await;
+        assert_eq!(s["state"], state, "{id}");
+        assert_eq!(s["running"], live, "{id}");
+        let started = s["started_at_ms"].as_u64().unwrap();
+        assert!(before <= started && started <= after, "{id}: {started}");
+        if live {
+            assert!(s["finished_at_ms"].is_null(), "{id}");
+        } else {
+            let finished = s["finished_at_ms"].as_u64().unwrap();
+            assert!(started <= finished && finished <= after, "{id}: {finished}");
+        }
+    }
+    let s = status(&ctx, &exited).await;
+    assert_eq!(s["output"], "red\nbar 2");
+    assert_eq!(s["code"], 0);
+    assert!(s["output_bytes"].as_u64().unwrap() > 0);
+    assert!(raw(&ctx, &exited).contains('\u{1b}'));
+    let s = status(&ctx, &failed).await;
+    assert!(s["pid"].is_null());
+    assert!(s["error"].as_str().unwrap().contains("No such file"), "{s}");
+
+    call(&ctx, "shell", json!({"action": "kill", "id": running}))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn cancel_terminates_then_kills_the_whole_process_group() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = ctx(&dir);
+    let polite = start(
+        &ctx,
+        json!({"command": "trap 'echo got-term; exit 0' TERM; echo ready; sleep 30 & wait"}),
+    )
+    .await;
+    let stubborn = start(
+        &ctx,
+        json!({"command": "trap '' TERM; sleep 30 & echo \"pids $$ $!\"; wait"}),
+    )
+    .await;
+    until("the polite job to be ready", || {
+        raw(&ctx, &polite).contains("ready").then_some(())
+    })
+    .await;
+    let (shell_pid, sleep_pid) =
+        until("the stubborn job's pids", || pids_in(&raw(&ctx, &stubborn))).await;
+    assert!(alive(shell_pid) && alive(sleep_pid));
+
+    for id in [&polite, &stubborn] {
+        let out = call(&ctx, "shell", json!({"action": "kill", "id": id}))
+            .await
+            .unwrap();
+        assert_eq!(out, format!("cancel requested: {id}"));
+    }
+    for id in [&polite, &stubborn] {
+        let err = call(&ctx, "shell", json!({"action": "wait", "id": id}))
+            .await
+            .unwrap_err();
+        assert!(err.ends_with("[cancelled; process killed]"), "{err}");
+    }
+    assert!(
+        raw(&ctx, &polite).contains("got-term"),
+        "{}",
+        raw(&ctx, &polite)
+    );
+    until("the stubborn group to die", || {
+        (!alive(shell_pid) && !alive(sleep_pid)).then_some(())
+    })
+    .await;
+
+    assert_eq!(
+        ctx.jobs.cancel("test", &polite),
+        Err("job is no longer running".into())
+    );
+    assert!(
+        ctx.jobs
+            .cancel("test", "shell-99")
+            .unwrap_err()
+            .contains("unknown shell job")
+    );
+    assert!(
+        ctx.jobs
+            .cancel("other", &polite)
+            .unwrap_err()
+            .contains("unknown shell job")
+    );
+}
+
+#[tokio::test]
+async fn jobs_are_listed_viewed_and_cancelled_per_owner() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = ctx(&dir);
+    let a = ctx_as(&base, "a");
+    let b = ctx_as(&base, "b");
+    call(&a, "shell", json!({"command": "true"})).await.unwrap();
+    let a1 = start(&a, json!({"command": "sleep 30"})).await;
+    let a2 = start(&a, json!({"command": "sleep 30"})).await;
+    let b1 = start(&b, json!({"command": "sleep 30"})).await;
+
+    for (ctx, expected) in [(&a, vec![&a1, &a2]), (&b, vec![&b1])] {
+        let out = call(ctx, "shell", json!({"action": "list"})).await.unwrap();
+        let listed: Vec<Value> = serde_json::from_str(&out).unwrap();
+        let ids: Vec<&str> = listed.iter().map(|j| j["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, expected);
+        assert!(listed.iter().all(|j| j["state"] == "running"));
+    }
+    for ctx in [&a, &b] {
+        let other = if ctx.session_id == "a" { &b1 } else { &a1 };
+        assert!(
+            call(ctx, "shell", json!({"action": "status", "id": other}))
+                .await
+                .is_err()
+        );
+        assert!(
+            call(ctx, "shell", json!({"action": "kill", "id": other}))
+                .await
+                .is_err()
+        );
+    }
+
+    let own: Vec<_> = a
+        .jobs
+        .views("a")
+        .into_iter()
+        .map(|v| (v.id, v.running))
+        .collect();
+    assert_eq!(
+        own,
+        [
+            ("shell-1".to_owned(), false),
+            (a1.clone(), true),
+            (a2.clone(), true)
+        ]
+    );
+    assert_eq!(a.jobs.views("a")[0].ending, Some(String::new()));
+    assert!(a.jobs.views("a")[1].ending.is_none());
+    let all: Vec<_> = a
+        .jobs
+        .owned_views(None)
+        .into_iter()
+        .map(|(owner, v)| (owner, v.id))
+        .collect();
+    assert_eq!(
+        all,
+        [
+            ("a".to_owned(), "shell-1".to_owned()),
+            ("a".to_owned(), a1.clone()),
+            ("a".to_owned(), a2.clone()),
+            ("b".to_owned(), b1.clone())
+        ]
+    );
+    let only_b: Vec<_> = a
+        .jobs
+        .owned_views(Some("b"))
+        .into_iter()
+        .map(|(owner, v)| (owner, v.id))
+        .collect();
+    assert_eq!(only_b, [("b".to_owned(), b1.clone())]);
+    assert!(a.jobs.views("nobody").is_empty());
+
+    a.jobs.cancel_owner("a");
+    for id in [&a1, &a2] {
+        let err = call(&a, "shell", json!({"action": "wait", "id": id}))
+            .await
+            .unwrap_err();
+        assert!(err.ends_with("[cancelled; process killed]"), "{err}");
+    }
+    assert!(view_of(&b, &b1).running);
+
+    a.jobs.cancel_all();
+    let err = call(&b, "shell", json!({"action": "wait", "id": b1}))
+        .await
+        .unwrap_err();
+    assert!(err.ends_with("[cancelled; process killed]"), "{err}");
+}
+
+#[tokio::test]
+async fn written_data_reaches_a_jobs_stdin_until_it_is_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = ctx(&dir);
+    let id = start(&ctx, json!({"command": "cat", "stdin": "pipe"})).await;
+    for word in ["hello", "world"] {
+        let out = call(
+            &ctx,
+            "shell",
+            json!({"action": "write", "id": id, "data": format!("{word}\n")}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(out, format!("wrote to {id}"));
+        until(word, || raw(&ctx, &id).contains(word).then_some(())).await;
+    }
+    let out = call(&ctx, "shell", json!({"action": "close_stdin", "id": id}))
+        .await
+        .unwrap();
+    assert_eq!(out, format!("closed stdin: {id}"));
+    let out = call(&ctx, "shell", json!({"action": "wait", "id": id}))
+        .await
+        .unwrap();
+    assert_eq!(out, "hello\nworld\n[exit code: 0]");
+    let err = call(
+        &ctx,
+        "shell",
+        json!({"action": "write", "id": id, "data": "x"}),
+    )
+    .await
+    .unwrap_err();
+    assert!(err.contains("no open stdin"), "{err}");
+
+    let plain = start(&ctx, json!({"command": "sleep 30"})).await;
+    let err = call(
+        &ctx,
+        "shell",
+        json!({"action": "write", "id": plain, "data": "x"}),
+    )
+    .await
+    .unwrap_err();
+    assert!(err.contains("no open stdin"), "{err}");
+    call(&ctx, "shell", json!({"action": "kill", "id": plain}))
+        .await
+        .unwrap();
+
+    let gone = start(&ctx, json!({"command": "true", "stdin": "pipe"})).await;
+    call(&ctx, "shell", json!({"action": "wait", "id": gone}))
+        .await
+        .unwrap();
+    for action in ["write", "close_stdin"] {
+        let err = call(
+            &ctx,
+            "shell",
+            json!({"action": action, "id": gone, "data": "x"}),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err, "job is no longer running", "{action}");
+    }
+
+    let out = call(&ctx, "shell", json!({"command": "cat", "stdin": "text"}))
+        .await
+        .unwrap();
+    assert_eq!(out, "text\n[exit code: 0]");
+}
+
+#[tokio::test]
+async fn read_resumes_from_byte_offsets_on_char_boundaries() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = ctx(&dir);
+    call(&ctx, "shell", json!({"command": "printf 'héllo wörld'"}))
+        .await
+        .unwrap();
+    let table = [
+        (0, 0, "héllo wörld"),
+        (1, 1, "éllo wörld"),
+        (2, 3, "llo wörld"),
+        (8, 8, "örld"),
+        (9, 10, "rld"),
+        (13, 13, ""),
+        (999, 13, ""),
+    ];
+    for (from, start, text) in table {
+        assert_eq!(
+            ctx.jobs.read("test", "shell-1", from).unwrap(),
+            (start, text.to_owned(), 13),
+            "from {from}"
+        );
+    }
+    assert!(ctx.jobs.read("other", "shell-1", 0).is_err());
+    assert!(
+        ctx.jobs
+            .read("test", "shell-9", 0)
+            .unwrap_err()
+            .contains("unknown shell job")
+    );
+}
+
+#[tokio::test]
+async fn huge_output_keeps_exact_counts_and_a_bounded_replayable_tail() {
+    tokio::time::timeout(Duration::from_secs(60), async {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx(&dir);
+        let out = call(
+            &ctx,
+            "shell",
+            json!({"command": "yes abcdefghi | head -c 6000000"}),
+        )
+        .await
+        .unwrap();
+        assert!(out.contains("bytes omitted"), "{}", out.len());
+        assert!(out.ends_with("[exit code: 0]"));
+        let v = view_of(&ctx, "shell-1");
+        assert!(v.truncated);
+        assert_eq!(v.output_bytes, 6_000_000);
+
+        let (start, text, total) = ctx.jobs.read("test", "shell-1", 0).unwrap();
+        assert_eq!(total, 6_000_000);
+        assert_eq!(start + text.len() as u64, total);
+        assert!(start > 0);
+        assert!(text.len() >= 1 << 20 && text.len() <= (1 << 20) + (1 << 18));
+        assert!(
+            text.bytes()
+                .enumerate()
+                .all(|(i, b)| b"abcdefghi\n"[(start as usize + i) % 10] == b)
+        );
+        assert_eq!(
+            ctx.jobs.read("test", "shell-1", start - 5).unwrap(),
+            (start, text.clone(), total)
+        );
+        assert_eq!(
+            ctx.jobs.read("test", "shell-1", total - 10).unwrap(),
+            (total - 10, text[text.len() - 10..].to_owned(), total)
+        );
+
+        call(&ctx, "shell", json!({"command": "printf small"}))
+            .await
+            .unwrap();
+        let v = view_of(&ctx, "shell-2");
+        assert!(!v.truncated);
+        assert_eq!(v.output_bytes, 5);
+    })
+    .await
+    .expect("huge output stalled the job");
+}
+
+#[tokio::test]
+async fn views_show_the_last_line_and_the_ending_of_the_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = ctx(&dir);
+    let thirty: Vec<String> = (11..=30).map(|n| n.to_string()).collect();
+    let cases = [
+        ("seq 1 30", "30".to_owned(), thirty.join("\n")),
+        ("printf 'a\\n\\n  \\n'", "a".to_owned(), "a".to_owned()),
+        (
+            "printf a; yes é | head -n 150 | tr -d '\\n'",
+            format!("a{}", "é".repeat(99)),
+            format!("a{}", "é".repeat(150)),
+        ),
+        (
+            "yes é | head -n 1500 | tr -d '\\n'; printf z",
+            "é".repeat(100),
+            format!("{}z", "é".repeat(999)),
+        ),
+    ];
+    for (i, (command, tail, ending)) in cases.into_iter().enumerate() {
+        call(&ctx, "shell", json!({"command": command}))
+            .await
+            .unwrap();
+        let v = view_of(&ctx, &format!("shell-{}", i + 1));
+        assert_eq!(v.tail, tail, "{command}");
+        assert_eq!(v.ending, Some(ending), "{command}");
+    }
+}
+
+#[tokio::test]
+async fn process_updates_carry_increasing_versions_state_and_streamed_chunks() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ctx = ctx(&dir);
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(ProcessView, u64)>::new()));
+    let sink = seen.clone();
+    ctx.processes = Some(std::sync::Arc::new(move |view, version| {
+        sink.lock().unwrap().push((view, version))
+    }));
+    let id = start(&ctx, json!({"command": "printf 'one\\ntwo\\n'"})).await;
+    let events = until("the exit update", || {
+        let seen = seen.lock().unwrap();
+        seen.last()
+            .filter(|(view, _)| view.state == ProcessState::Exited)
+            .map(|_| seen.clone())
+    })
+    .await;
+
+    let mut versions: Vec<u64> = events.iter().map(|(_, n)| *n).collect();
+    versions.sort();
+    assert_eq!(versions, (1..=versions.len() as u64).collect::<Vec<_>>());
+    assert_eq!(ctx.jobs.version(), versions.len() as u64);
+
+    let first = &events[0].0;
+    assert!(first.running && first.state == ProcessState::Running);
+    assert!(first.ending.is_none() && first.chunk.is_none() && first.terminal);
+    assert!(events.iter().any(|(view, _)| view.pid.is_some()));
+    let last = &events.last().unwrap().0;
+    assert!(!last.running && last.state == ProcessState::Exited);
+    assert_eq!(last.code, Some(0));
+    assert_eq!(last.tail, "two");
+    assert_eq!(last.ending.as_deref(), Some("one\ntwo"));
+    assert_eq!(last.output_bytes, 10);
+    assert!(last.finished_at_ms.is_some());
+
+    let mut at = 0;
+    let mut joined = String::new();
+    for (view, _) in &events {
+        if let Some((offset, text)) = &view.chunk {
+            assert_eq!(*offset, at);
+            at += text.len() as u64;
+            joined.push_str(text);
+        }
+    }
+    assert_eq!(joined, "one\r\ntwo\r\n");
+    assert_eq!(joined, raw(&ctx, &id));
+}
+
+#[tokio::test]
+async fn only_the_newest_finished_jobs_are_kept_and_running_ones_never_pruned() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = ctx(&dir);
+    let running = start(&ctx, json!({"command": "sleep 30"})).await;
+    for _ in 0..70 {
+        call(&ctx, "shell", json!({"command": "true"}))
+            .await
+            .unwrap();
+    }
+    let mut kept: Vec<u64> = ctx
+        .jobs
+        .views("test")
+        .into_iter()
+        .map(|v| v.id.trim_start_matches("shell-").parse().unwrap())
+        .collect();
+    kept.sort();
+    let mut expected = vec![1];
+    expected.extend(8..=71);
+    assert_eq!(kept, expected);
+    assert!(view_of(&ctx, &running).running);
+    ctx.jobs.cancel_all();
+}
+
+#[tokio::test]
+async fn a_job_killed_by_a_signal_reports_the_signal() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = call(&ctx(&dir), "shell", json!({"command": "kill -KILL $$"}))
+        .await
+        .unwrap();
+    assert_eq!(out, "(no output)\n[killed by signal 9]");
+}
+
+#[test]
+fn the_cleaner_ends_osc_at_string_terminators_and_drops_control_characters() {
+    let table = [
+        ("a\u{1b}]0;title\u{1b}\\b", "ab"),
+        ("a\u{1b}]0;title\u{7}b", "ab"),
+        ("a\u{7}b\u{0}c\u{7f}d\n", "abcd\n"),
+        ("a\tb\n", "a\tb\n"),
+    ];
+    for (input, expected) in table {
+        let mut out = String::new();
+        shell::Cleaner::default().apply(input, &mut out);
+        assert_eq!(out, expected, "{input:?}");
+    }
+}
+
+#[tokio::test]
+async fn resizing_a_terminal_job_changes_its_window_and_signals_its_group() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = ctx(&dir);
+    let id = start(
+        &ctx,
+        json!({"command": "( trap 'echo winch $(stty size <&2)' WINCH; echo ready; while :; do sleep 30 & wait $!; done ) & wait"}),
+    )
+    .await;
+    until("the job to be ready", || {
+        raw(&ctx, &id).contains("ready").then_some(())
+    })
+    .await;
+    ctx.jobs.resize("test", &id, 100, 40).unwrap();
+    until("the resize to reach the job", || {
+        raw(&ctx, &id).contains("winch 40 100").then_some(())
+    })
+    .await;
+    assert!(ctx.jobs.resize("test", "shell-99", 10, 10).is_err());
+    assert!(ctx.jobs.resize("other", &id, 10, 10).is_err());
+
+    call(&ctx, "shell", json!({"action": "kill", "id": id}))
+        .await
+        .unwrap();
+    call(&ctx, "shell", json!({"action": "wait", "id": id}))
+        .await
+        .unwrap_err();
+    let err = ctx.jobs.resize("test", &id, 10, 10).unwrap_err();
+    assert!(err.contains("no terminal"), "{err}");
+}
+
+#[tokio::test]
+async fn kill_all_jobs_kills_every_live_job() {
+    if std::env::var_os("BONE_KILL_ALL_WORKER").is_some() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx(&dir);
+        let id = start(
+            &ctx,
+            json!({"command": "trap '' TERM; sleep 30 & echo \"pids $$ $!\"; wait"}),
+        )
+        .await;
+        let (shell_pid, sleep_pid) = until("the job's pids", || pids_in(&raw(&ctx, &id))).await;
+        call(&ctx, "shell", json!({"command": "true"}))
+            .await
+            .unwrap();
+        assert!(alive(shell_pid) && alive(sleep_pid));
+        shell::kill_all_jobs();
+        until("the job to die", || {
+            (!alive(shell_pid) && !alive(sleep_pid)).then_some(())
+        })
+        .await;
+        return;
+    }
+    let name = format!(
+        "{}::kill_all_jobs_kills_every_live_job",
+        module_path!().trim_start_matches("bone_core::")
+    );
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", &name, "--nocapture", "--test-threads=1"])
+        .env("BONE_KILL_ALL_WORKER", "1")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
