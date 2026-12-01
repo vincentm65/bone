@@ -17,7 +17,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
       - uses: Swatinem/rust-cache@v2
+      - name: lint
+        shell: bash
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: test
+        if: ${{ !cancelled() }}
         shell: bash
         run: cargo test --workspace --locked --no-fail-fast
