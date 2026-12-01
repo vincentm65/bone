@@ -608,6 +608,8 @@ bone.on("mouse", function(ev)
   if state.resizing then return true end
   if ev.panel ~= "sessions" then return end
   state.initial = nil
+  -- A click in the sidebar gives it the keys (opening a chat gives them back).
+  if bone.ui.panel.focused() ~= "sessions" then panel:focus() end
   -- A click on one of the selected chat's icons runs it; elsewhere on the
   -- line, it opens the chat.
   if (state.descriptors[ev.panel_line] or {})[1] == "meta" then
