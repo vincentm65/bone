@@ -17,7 +17,7 @@ use crate::{Core, Event};
 
 enum Step {
     Reply(Completion),
-    Delay(u64, Completion),
+    Gate(Arc<tokio::sync::Notify>, Completion),
     Hang(String),
     Fail(String),
 }
@@ -58,8 +58,8 @@ impl Provider for Scripted {
                     }
                     Ok(c)
                 }
-                Step::Delay(ms, c) => {
-                    tokio::time::sleep(Duration::from_millis(ms)).await;
+                Step::Gate(gate, c) => {
+                    gate.notified().await;
                     if !c.content.is_empty() {
                         on_delta(Delta::Text(c.content.clone()));
                     }
@@ -80,6 +80,37 @@ fn text(s: &str) -> Step {
         content: s.into(),
         ..Default::default()
     })
+}
+
+fn gated(s: &str) -> (Arc<tokio::sync::Notify>, Step) {
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let step = Step::Gate(
+        gate.clone(),
+        Completion {
+            content: s.into(),
+            ..Default::default()
+        },
+    );
+    (gate, step)
+}
+
+struct FileGate(tempfile::TempDir);
+
+impl FileGate {
+    fn new() -> Self {
+        Self(tempfile::tempdir().unwrap())
+    }
+
+    fn lua_wait(&self) -> String {
+        format!(
+            "for _ = 1, 1000 do local f = io.open([[{}]]) if f then f:close() break end bone.sleep(10) end",
+            self.0.path().join("open").display()
+        )
+    }
+
+    fn open(&self) {
+        std::fs::write(self.0.path().join("open"), "").unwrap();
+    }
 }
 
 fn calls(calls: &[(&str, &str, Value)]) -> Step {
@@ -237,6 +268,16 @@ impl Harness {
         })
         .await
         .unwrap();
+    }
+
+    async fn requests_reach(&self, n: usize) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while self.provider.seen.lock().unwrap().len() < n {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("model requests");
     }
 }
 
@@ -755,8 +796,12 @@ impl Harness {
 
 #[tokio::test]
 async fn reload_switches_config_but_running_turns_keep_theirs() {
+    let gate = FileGate::new();
     let mut h = Harness::with_lua(
-        r#"bone.tool.register { name = "probe", run = function() bone.sleep(300) return "old" end }"#,
+        &format!(
+            r#"bone.tool.register {{ name = "probe", run = function() {} return "old" end }}"#,
+            gate.lua_wait()
+        ),
         vec![
             calls(&[("c1", "probe", json!({}))]),
             text("one"),
@@ -776,6 +821,7 @@ async fn reload_switches_config_but_running_turns_keep_theirs() {
     assert!(h.tool_names().contains(&"extra".to_owned()));
     let reloaded = h.until::<CoreReloaded>().await;
     assert_eq!(reloaded, r);
+    gate.open();
     h.until::<TurnFinished>().await;
     h.start("second").await;
     h.until::<TurnFinished>().await;
@@ -976,14 +1022,15 @@ async fn request_override_case(
     pin: Option<(&str, &str)>,
     expected_entry: &str,
     expected_model: &str,
+    expected_effort: &str,
 ) {
     let lua = format!(
         r#"
         bone.provider.register("echo", {{ complete = function(req)
-          return {{ content = req.options.tag .. ":" .. req.options.model,
+          return {{ content = req.options.tag .. ":" .. req.options.model .. "/" .. tostring(req.options.reasoning_effort),
                     usage = {{ input_tokens = 7, output_tokens = 2 }} }}
         end }})
-        bone.config.providers.x = {{ type = "echo", model = "x-default", tag = "x" }}
+        bone.config.providers.x = {{ type = "echo", model = "x-default", tag = "x", reasoning_effort = "high" }}
         bone.config.providers.y = {{ type = "echo", model = "y-default", tag = "y" }}
         bone.config.provider = "x"
         local count = 0
@@ -1014,7 +1061,7 @@ async fn request_override_case(
     );
     assert!(
         matches!(h.transcript().await.last(), Some(ChatMessage::Assistant { content, .. })
-        if content == &format!("{expected_entry}:{expected_model}"))
+        if content == &format!("{expected_entry}:{expected_model}/{expected_effort}"))
     );
     let out = h
         .call::<StoreQuery>(StoreQueryParams {
@@ -1041,7 +1088,9 @@ async fn request_override_case(
         TurnOutcome::Completed
     );
     let expected = if pin.is_some() {
-        format!("{}:{}", original.0.unwrap(), original.1)
+        let entry = original.0.unwrap();
+        let configured = if entry == "x" { "high" } else { "nil" };
+        format!("{entry}:{}/{configured}", original.1)
     } else {
         "runtime-default".into()
     };
@@ -1052,42 +1101,34 @@ async fn request_override_case(
 }
 
 #[tokio::test]
-async fn request_hook_overrides_provider_and_model() {
-    for (hook, pin, entry, model) in [
-        ("provider = 'y', model = 'custom'", None, "y", "custom"),
-        ("provider = 'y'", None, "y", "y-default"),
-        ("model = 'custom'", None, "x", "custom"),
+async fn request_hook_overrides_provider_model_and_effort() {
+    for (hook, pin, entry, model, effort) in [
+        (
+            "provider = 'y', model = 'custom'",
+            None,
+            "y",
+            "custom",
+            "nil",
+        ),
+        ("provider = 'y'", None, "y", "y-default", "nil"),
+        ("model = 'custom'", None, "x", "custom", "high"),
         (
             "model = 'custom'",
             Some(("y", "session-model")),
             "y",
             "custom",
+            "nil",
+        ),
+        (
+            "reasoning_effort = 'low'",
+            Some(("x", "pinned")),
+            "x",
+            "pinned",
+            "low",
         ),
     ] {
-        request_override_case(hook, pin, entry, model).await;
+        request_override_case(hook, pin, entry, model, effort).await;
     }
-}
-
-#[tokio::test]
-async fn request_hook_overrides_reasoning_effort() {
-    let lua = r#"
-        bone.provider.register("echo", { complete = function(req)
-          return { content = req.options.model .. "/" .. tostring(req.options.reasoning_effort) }
-        end })
-        bone.config.providers.x = { type = "echo", model = "x-default", reasoning_effort = "high" }
-        bone.config.provider = "x"
-        bone.hook("request", function() return { reasoning_effort = "low" } end)
-    "#;
-    let mut h = Harness::with_lua(lua, vec![text("runtime-default")]).await;
-    let session = h.core.inner.session(&h.session_id).unwrap();
-    let pin = (Some("x".into()), "pinned".into());
-    session.lock().unwrap().pin(pin).unwrap();
-    h.start("first").await;
-    h.until::<TurnFinished>().await;
-    assert!(
-        matches!(h.transcript().await.last(), Some(ChatMessage::Assistant { content, .. })
-        if content == "pinned/low")
-    );
 }
 
 #[tokio::test]
@@ -1172,8 +1213,14 @@ async fn hooks_can_add_to_and_compact_the_transcript() {
     )
     .await;
     let first = h.start("go").await;
-    assert_eq!(h.until::<SessionUpdated>().await.reason, "append");
-    assert_eq!(h.until::<SessionUpdated>().await.reason, "compact");
+    let mut reasons = Vec::new();
+    while reasons.len() < 2 {
+        let reason = h.until::<SessionUpdated>().await.reason;
+        if reason != "indexed" {
+            reasons.push(reason);
+        }
+    }
+    assert_eq!(reasons, ["append", "compact"]);
     h.until::<TurnFinished>().await;
     let seen = h.provider.seen.lock().unwrap().clone();
     let poke = seen[1].iter().find_map(|m| match m {
@@ -1294,7 +1341,7 @@ async fn cancelling_a_turn_stops_its_model_calls() {
     .await;
     h.start("go").await;
     h.until::<ToolStarted>().await;
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    h.requests_reach(2).await;
     h.cancel().await;
     let finished = tokio::time::timeout(Duration::from_secs(3), h.until::<TurnFinished>())
         .await
@@ -1431,7 +1478,7 @@ async fn clients_call_the_model_over_the_protocol() {
         })
         .await
         .unwrap();
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    h.requests_reach(2).await;
     h.call::<ModelCancel>(req).await.unwrap();
     let done = h.until::<ModelCompleted>().await;
     assert_eq!(done.error.as_deref(), Some("cancelled"));
@@ -1824,9 +1871,22 @@ async fn the_limit_compacts_before_the_call() {
     h.start("q2").await;
     assert_eq!(h.until::<SessionCompacted>().await.reason, "limit");
     h.until::<TurnFinished>().await;
-    let seen = h.last_seen();
-    assert_handoff(&seen[0], "SUM");
-    assert_eq!(&seen[1..], &[user("q2")]);
+    let seen = h.provider.seen.lock().unwrap().clone();
+    let tools = h.provider.tools.lock().unwrap().clone();
+    let systems = h.provider.systems.lock().unwrap().clone();
+    assert_eq!(seen.len(), 3, "{seen:#?}");
+    assert_eq!(&seen[1][..3], &[user("q1"), assistant("a1"), user("q2")]);
+    assert_eq!(seen[1].len(), 4, "{:#?}", seen[1]);
+    let ChatMessage::User { content, .. } = &seen[1][3] else {
+        panic!("no instruction: {:?}", seen[1]);
+    };
+    assert!(content.starts_with("Stop the task here."), "{content}");
+    assert!(content.contains("containing \"q2\""), "{content}");
+    assert!(!tools[0].is_empty());
+    assert_eq!(tools[1], tools[0]);
+    assert_eq!(systems[1], systems[0]);
+    assert_handoff(&seen[2][0], "SUM");
+    assert_eq!(&seen[2][1..], &[user("q2")]);
     h.provider.steps.lock().unwrap().extend([
         Step::Fail("summary unavailable".into()),
         Step::Fail("summary unavailable".into()),
@@ -1847,36 +1907,6 @@ async fn the_limit_compacts_before_the_call() {
     let call = seen.iter().rev().nth(1).unwrap();
     assert_handoff(&call[0], "SUM");
     assert_eq!(&call[1..], &[user("q2"), assistant("a2"), user("q3")]);
-}
-
-#[tokio::test]
-async fn the_limit_summarizes_in_place_with_the_previous_request_as_prefix() {
-    let mut h = Harness::with_lua(
-        "bone.config.compact = { keep = 1, limit = 1 }",
-        vec![text("a1"), text("SUM"), text("a2")],
-    )
-    .await;
-    h.start("q1").await;
-    h.until::<TurnFinished>().await;
-    h.start("q2").await;
-    assert_eq!(h.until::<SessionCompacted>().await.reason, "limit");
-    h.until::<TurnFinished>().await;
-    let seen = h.provider.seen.lock().unwrap().clone();
-    let tools = h.provider.tools.lock().unwrap().clone();
-    let systems = h.provider.systems.lock().unwrap().clone();
-    assert_eq!(seen.len(), 3, "{seen:#?}");
-    assert_eq!(&seen[1][..3], &[user("q1"), assistant("a1"), user("q2")]);
-    assert_eq!(seen[1].len(), 4, "{:#?}", seen[1]);
-    let ChatMessage::User { content, .. } = &seen[1][3] else {
-        panic!("no instruction: {:?}", seen[1]);
-    };
-    assert!(content.starts_with("Stop the task here."), "{content}");
-    assert!(content.contains("containing \"q2\""), "{content}");
-    assert!(!tools[0].is_empty());
-    assert_eq!(tools[1], tools[0]);
-    assert_eq!(systems[1], systems[0]);
-    assert_handoff(&seen[2][0], "SUM");
-    assert_eq!(&seen[2][1..], &[user("q2")]);
 }
 
 #[tokio::test]
@@ -2056,9 +2086,15 @@ async fn a_long_tool_loop_compacts_again_without_a_new_user_message() {
 
 const PARALLEL_TOOLS: &str = r#"
 log = {}
+started = {}
 local function slow(name, parallel)
-  bone.tool.register { name = name, parallel = parallel, run = function()
+  bone.tool.register { name = name, parallel = parallel, run = function(args)
     log[#log + 1] = "start " .. name
+    started[name] = true
+    for _ = 1, 1000 do
+      if not args.with or started[args.with] then break end
+      bone.sleep(10)
+    end
     bone.sleep(100)
     log[#log + 1] = "end " .. name
     return name .. " done"
@@ -2071,11 +2107,18 @@ slow("w", false)
 bone.tool.register { name = "log", run = function() return table.concat(log, ", ") end }
 "#;
 
-fn parallel_steps() -> Vec<Step> {
+fn parallel_steps(together: bool) -> Vec<Step> {
+    let with = |other: &str| {
+        if together {
+            json!({ "with": other })
+        } else {
+            json!({})
+        }
+    };
     vec![
         calls(&[
-            ("c1", "p1", json!({})),
-            ("c2", "p2", json!({})),
+            ("c1", "p1", with("p2")),
+            ("c2", "p2", with("p1")),
             ("c3", "w", json!({})),
             ("c4", "p3", json!({})),
         ]),
@@ -2086,7 +2129,7 @@ fn parallel_steps() -> Vec<Step> {
 
 #[tokio::test]
 async fn read_only_calls_run_together_in_order() {
-    let mut h = Harness::with_lua(PARALLEL_TOOLS, parallel_steps()).await;
+    let mut h = Harness::with_lua(PARALLEL_TOOLS, parallel_steps(true)).await;
     h.start("go").await;
     let mut seen = Vec::new();
     while seen.len() < 3 {
@@ -2114,7 +2157,7 @@ async fn read_only_calls_run_together_in_order() {
 async fn parallel_calls_can_be_switched_off() {
     let mut h = Harness::with_lua(
         &format!("{PARALLEL_TOOLS}\nbone.config.parallel_tools = false"),
-        parallel_steps(),
+        parallel_steps(false),
     )
     .await;
     h.start("go").await;
@@ -2230,23 +2273,18 @@ async fn session_active_tracks_all_running_turns_without_disk_access() {
     assert!(h.call::<SessionActive>(Empty {}).await.unwrap().is_empty());
 }
 
-fn later(ms: u64, s: &str) -> Step {
-    Step::Delay(
-        ms,
-        Completion {
-            content: s.into(),
-            ..Default::default()
-        },
-    )
-}
-
 #[tokio::test]
 async fn a_message_steered_during_the_last_answer_still_gets_one() {
+    let tool_gate = FileGate::new();
+    let (answer_gate, first_answer) = gated("first answer");
     let mut h = Harness::with_lua(
-        r#"bone.tool.register { name = "slow", run = function() bone.sleep(200) return "slow done" end }"#,
+        &format!(
+            r#"bone.tool.register {{ name = "slow", run = function() {} return "slow done" end }}"#,
+            tool_gate.lua_wait()
+        ),
         vec![
             calls(&[("c1", "slow", json!({}))]),
-            later(200, "first answer"),
+            first_answer,
             text("second answer"),
         ],
     )
@@ -2260,9 +2298,10 @@ async fn a_message_steered_during_the_last_answer_still_gets_one() {
     })
     .await
     .unwrap();
+    tool_gate.open();
     let steered = h.until::<TurnSteered>().await;
     assert_eq!(steered.text, "also check the README");
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    h.requests_reach(2).await;
     h.call::<TurnSteer>(TurnSteerParams {
         session_id: h.session_id.clone(),
         text: "and one more thing".into(),
@@ -2270,6 +2309,7 @@ async fn a_message_steered_during_the_last_answer_still_gets_one() {
     })
     .await
     .unwrap();
+    answer_gate.notify_one();
     h.until::<TurnFinished>().await;
     let t = h.transcript().await;
     let texts: Vec<String> = t
@@ -2348,8 +2388,9 @@ impl Harness {
 
 #[tokio::test]
 async fn queued_messages_run_one_turn_each_in_order() {
+    let (gate, a1) = gated("a1");
     let mut h = Harness::new(vec![
-        later(200, "a1"),
+        a1,
         text("a2"),
         Step::Fail("boom".into()),
         text("a4"),
@@ -2361,6 +2402,7 @@ async fn queued_messages_run_one_turn_each_in_order() {
     assert!(second.id.is_some());
     h.queue("three", QueueMode::Next).await;
     h.queue("four", QueueMode::Next).await;
+    gate.notify_one();
     let changed = h.until::<QueueChanged>().await;
     assert_eq!(changed.items.len(), 1);
     let turns = h.turns(4).await;

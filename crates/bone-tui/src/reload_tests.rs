@@ -12,65 +12,62 @@ fn last_log(h: &Harness) -> String {
 }
 
 #[tokio::test]
-async fn a_syntax_error_keeps_the_previous_config() {
-    let dir = tempfile::tempdir().unwrap();
-    let tui = dir.path().join("tui.lua");
-    std::fs::write(
-        &tui,
-        r#"MARK = "old"
-           bone.keymap.set("ctrl+g", "quit")"#,
-    )
-    .unwrap();
-    let mut h = Harness::build(Some(dir.path().to_owned())).await;
-    h.app.load_user_config();
+async fn a_broken_reload_keeps_the_previous_config() {
+    for broken in [
+        "MARK = = 'half-typed'",
+        "MARK = 'half'\nerror('boom')",
+        "MARK = 'half'\nbone.o.mouse = false\nerror('broken')",
+        "MARK = 'new'\nbone.on('ready', function() error('in ready') end)",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let tui = dir.path().join("tui.lua");
+        std::fs::write(
+            &tui,
+            r#"MARK = "old"
+               bone.keymap.set("ctrl+g", "quit")"#,
+        )
+        .unwrap();
+        let mut h = Harness::build(Some(dir.path().to_owned())).await;
+        h.app.load_user_config();
+        assert!(h.app.options.mouse);
 
-    std::fs::write(&tui, "MARK = = 'half-typed'").unwrap();
-    h.app.reload_user_config();
-    let log = last_log(&h);
-    assert!(
-        log.starts_with("Lua reload failed, kept the previous configuration."),
-        "{log}"
-    );
-    assert_eq!(eval(&mut h, "return MARK"), "old");
-    let ctrl_g = vec![keys::parse("ctrl+g").unwrap()];
-    assert!(
-        h.app
-            .keymaps
-            .lookup(&Context::Main, &ctrl_g)
-            .action
-            .is_some()
-    );
-    assert!(h.app.lua_errors.iter().any(|e| e.starts_with("reload: ")));
+        std::fs::write(&tui, broken).unwrap();
+        h.app.reload_user_config();
+        let log = last_log(&h);
+        assert!(
+            log.starts_with("Lua reload failed, kept the previous configuration."),
+            "{broken}: {log}"
+        );
+        assert_eq!(eval(&mut h, "return MARK"), "old", "{broken}");
+        assert!(h.app.options.mouse, "{broken}");
+        let ctrl_g = vec![keys::parse("ctrl+g").unwrap()];
+        assert!(
+            h.app
+                .keymaps
+                .lookup(&Context::Main, &ctrl_g)
+                .action
+                .is_some(),
+            "{broken}"
+        );
+        assert!(
+            h.app.lua_errors.iter().any(|e| e.starts_with("reload: ")),
+            "{broken}: {:?}",
+            h.app.lua_errors
+        );
 
-    std::fs::write(&tui, r#"MARK = "new""#).unwrap();
-    h.app.reload_user_config();
-    assert_eq!(last_log(&h), "Lua configuration reloaded");
-    assert_eq!(eval(&mut h, "return MARK"), "new");
-    assert!(
-        h.app
-            .keymaps
-            .lookup(&Context::Main, &ctrl_g)
-            .action
-            .is_none()
-    );
-}
-
-#[tokio::test]
-async fn an_error_partway_through_keeps_the_previous_config() {
-    let dir = tempfile::tempdir().unwrap();
-    let tui = dir.path().join("tui.lua");
-    std::fs::write(&tui, r#"MARK = "old""#).unwrap();
-    let mut h = Harness::build(Some(dir.path().to_owned())).await;
-    h.app.load_user_config();
-
-    std::fs::write(
-        &tui,
-        r#"MARK = "half"
-           error("boom")"#,
-    )
-    .unwrap();
-    h.app.reload_user_config();
-    assert_eq!(eval(&mut h, "return MARK"), "old");
+        std::fs::write(&tui, r#"MARK = "new""#).unwrap();
+        h.app.reload_user_config();
+        assert_eq!(last_log(&h), "Lua configuration reloaded", "{broken}");
+        assert_eq!(eval(&mut h, "return MARK"), "new", "{broken}");
+        assert!(
+            h.app
+                .keymaps
+                .lookup(&Context::Main, &ctrl_g)
+                .action
+                .is_none(),
+            "{broken}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -214,25 +211,6 @@ async fn replies_to_a_rejected_load_are_ignored() {
 }
 
 #[tokio::test]
-async fn a_rejected_load_leaves_built_in_options_alone() {
-    let dir = tempfile::tempdir().unwrap();
-    let tui = dir.path().join("tui.lua");
-    std::fs::write(&tui, "").unwrap();
-    let mut h = Harness::build(Some(dir.path().to_owned())).await;
-    h.app.load_user_config();
-    assert!(h.app.options.mouse);
-
-    std::fs::write(
-        &tui,
-        r#"bone.o.mouse = false
-           error("broken")"#,
-    )
-    .unwrap();
-    h.app.reload_user_config();
-    assert!(h.app.options.mouse);
-}
-
-#[tokio::test]
 async fn a_new_error_in_a_file_that_already_failed_is_rejected() {
     let dir = tempfile::tempdir().unwrap();
     let tui = dir.path().join("tui.lua");
@@ -252,24 +230,6 @@ async fn a_new_error_in_a_file_that_already_failed_is_rejected() {
     std::fs::write(&tui, "MARK = 'new'\n\nerror('late')").unwrap();
     h.app.reload_user_config();
     assert_eq!(eval(&mut h, "return MARK"), "new");
-}
-
-#[tokio::test]
-async fn an_error_in_a_ready_handler_rejects_the_reload() {
-    let dir = tempfile::tempdir().unwrap();
-    let tui = dir.path().join("tui.lua");
-    std::fs::write(&tui, r#"MARK = "old""#).unwrap();
-    let mut h = Harness::build(Some(dir.path().to_owned())).await;
-    h.app.load_user_config();
-
-    std::fs::write(
-        &tui,
-        r#"MARK = "new"
-           bone.on("ready", function() error("in ready") end)"#,
-    )
-    .unwrap();
-    h.app.reload_user_config();
-    assert_eq!(eval(&mut h, "return MARK"), "old");
 }
 
 #[tokio::test]

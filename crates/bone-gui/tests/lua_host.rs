@@ -28,6 +28,21 @@ async fn gui(config: &Path, work: &Path) -> Headless {
         .unwrap()
 }
 
+async fn until(g: &mut Headless, mut done: impl FnMut(&mut Headless) -> bool) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        g.frame();
+        if done(g) || tokio::time::Instant::now() >= deadline {
+            return;
+        }
+        g.settle(Duration::from_millis(20)).await;
+    }
+}
+
+fn shows(g: &Headless, text: &str) -> bool {
+    g.painted.iter().any(|(t, _)| t == text)
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn plugins_then_the_user_ui_lua_then_gui_lua() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -125,11 +140,7 @@ async fn a_reload_with_a_new_error_keeps_the_config_in_use() {
     g.set_focused(false);
     g.frame();
     g.set_focused(true);
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    while g.gui.eval("marker").unwrap() != "third" {
-        assert!(tokio::time::Instant::now() < deadline, "edit not noticed");
-        g.settle(Duration::from_millis(50)).await;
-    }
+    until(&mut g, |g| g.gui.eval("marker").unwrap() == "third").await;
     g.gui
         .run_lua("t", "assert(marker == 'third', marker)")
         .unwrap();
@@ -242,8 +253,7 @@ async fn the_sidebar_has_the_tui_sections_and_pins_in_the_core() {
     .await
     .unwrap();
     g.gui.run_lua("t", "bone.ui.sessions()").unwrap();
-    g.settle(Duration::from_millis(300)).await;
-    g.frame();
+    until(&mut g, |g| shows(g, "Active") && !shows(g, "Pinned")).await;
     let painted: Vec<_> = g.painted.iter().map(|(t, _)| t.clone()).collect();
     assert!(
         painted.iter().any(|t| t == "Active")
@@ -251,9 +261,12 @@ async fn the_sidebar_has_the_tui_sections_and_pins_in_the_core() {
         "the new chat is not active; painted {painted:?}"
     );
     g.key(Key::Char('t'), Modifiers::CTRL);
-    g.frame();
-    g.settle(Duration::from_millis(300)).await;
-    g.frame();
+    until(&mut g, |g| {
+        shows(g, "Pinned")
+            && !shows(g, "Active")
+            && g.gui.eval("tostring(bone.chat.session().pinned)").unwrap() == "true"
+    })
+    .await;
     let painted: Vec<_> = g.painted.iter().map(|(t, _)| t.clone()).collect();
     assert!(
         painted.iter().any(|t| t == "Pinned") && !painted.iter().any(|t| t == "Active"),
@@ -330,7 +343,10 @@ async fn health_shows_the_guis_checks() {
         .unwrap();
     assert_eq!(names, "renderer,connection,lua,plugins,font");
     g.gui.run_lua("t", "bone.cmd('/health')").unwrap();
-    g.settle(std::time::Duration::from_millis(100)).await;
+    until(&mut g, |g| {
+        !g.gui.lua.popups.is_empty() || !g.gui.lua.panels.is_empty()
+    })
+    .await;
     let open = !g.gui.lua.popups.is_empty() || !g.gui.lua.panels.is_empty();
     assert!(open, "a page opened");
     assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
@@ -1318,7 +1334,7 @@ async fn rename_command_updates_the_session_title() {
     g.wait_for(Duration::from_secs(5), |gui| gui.title() == "First Title")
         .await
         .unwrap();
-    g.settle(Duration::from_millis(300)).await;
+    until(&mut g, |g| shows(g, "First Title")).await;
     assert!(
         g.painted.iter().any(|(t, _)| t == "First Title"),
         "first title missing: {:?}",
@@ -1330,7 +1346,10 @@ async fn rename_command_updates_the_session_title() {
     g.wait_for(Duration::from_secs(5), |gui| gui.title() == "Second Title")
         .await
         .unwrap();
-    g.settle(Duration::from_millis(400)).await;
+    until(&mut g, |g| {
+        shows(g, "Second Title") && !shows(g, "First Title")
+    })
+    .await;
     let painted: Vec<_> = g.painted.iter().map(|(t, _)| t.clone()).collect();
     assert!(
         painted.iter().any(|t| t == "Second Title"),
@@ -1368,7 +1387,7 @@ async fn sidebar_rename_ends_on_a_click_away() {
         .await
         .unwrap();
     g.gui.run_lua("t", "bone.ui.sessions()").unwrap();
-    g.settle(Duration::from_millis(300)).await;
+    until(&mut g, |g| shows(g, "Old Name")).await;
     let row = (g.painted.iter())
         .find(|(t, _)| t == "Old Name")
         .expect("the row")
@@ -1395,7 +1414,10 @@ async fn sidebar_rename_ends_on_a_click_away() {
     g.wait_for(Duration::from_secs(5), |gui| gui.title() == "New Name")
         .await
         .unwrap();
-    g.settle(Duration::from_millis(100)).await;
+    until(&mut g, |g| {
+        g.gui.eval("tostring(bone.gui.focused())").unwrap() != "sidebar-rename"
+    })
+    .await;
     assert_ne!(
         g.gui.eval("tostring(bone.gui.focused())").unwrap(),
         "sidebar-rename",

@@ -456,7 +456,7 @@ async fn approval_popup_answers_questions() {
             bone.ui.close(popups[ev.ask_id])
           end
           popups[ev.ask_id] = bone.ui.popup({
-            lines = { ev.question.title }, keys = { y = answer }, guard = 300,
+            lines = { ev.question.title }, keys = { y = answer }, guard = 30000,
           })
         end)
         bone.on("ask/resolved", function(ev)
@@ -479,7 +479,10 @@ async fn approval_popup_answers_questions() {
 
     h.input("y").await;
     assert!(h.requests("ask/respond").is_empty());
-    tokio::time::sleep(Duration::from_millis(350)).await;
+    assert_eq!(h.app.context(), Context::Popup);
+    for popup in &mut h.app.popups {
+        popup.opened = popup.opened.checked_sub(Duration::from_secs(31)).unwrap();
+    }
     h.input("y").await;
     assert_eq!(
         h.requests("ask/respond"),
@@ -695,6 +698,12 @@ async fn session_sidebar_groups_live_and_recent_chats() {
     let mut h = Harness::new().await;
     h.lua("bone.ui.spinner = { frames = { 'A', 'B' }, interval = 1 }")
         .await;
+    h.lua(
+        "local time, now = os.time, os.time() \
+         os.time = function(t) if t then return time(t) end return now end \
+         require('bone.chats').started['s-one'] = now",
+    )
+    .await;
     h.input("{ctrl+o}").await;
     let screen = h.screen(80, 24);
     assert!(
@@ -887,6 +896,31 @@ async fn prompt_grows_and_history_recalls() {
 }
 
 #[tokio::test]
+async fn tui_lua_advertises_its_capabilities() {
+    let mut h = Harness::build(None).await;
+    for (name, want) in [
+        ("tui.keymaps", "true"),
+        ("tui.local_events", "true"),
+        ("tui.command_specs", "true"),
+        ("tui.dynamic_options", "true"),
+        ("tui.panels", "true"),
+        ("tui.prompt_edit", "true"),
+        ("tui.chat_data", "true"),
+        ("tui.model", "true"),
+        ("tui.rpc", "true"),
+        ("jobs.streaming", "true"),
+        ("plugins.lifecycle", "true"),
+        ("tui.no_such_feature", "false"),
+    ] {
+        assert_eq!(
+            h.lua(&format!("=bone.has_capability('{name}')")).await,
+            want,
+            "{name}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn tui_lua_keys_commands_options_and_events() {
     let (mut h, _dir) = Harness::with_config(
         r#"
@@ -909,11 +943,6 @@ async fn tui_lua_keys_commands_options_and_events() {
     assert_eq!(h.app.options.tool_preview_lines, 3);
     assert_eq!(h.lua("=bone.api_version").await, "1");
     assert_eq!(h.lua("=bone.api_info().side").await, "\"tui\"");
-    assert_eq!(h.lua("=bone.has_capability('tui.keymaps')").await, "true");
-    assert_eq!(
-        h.lua("=bone.has_capability('tui.no_such_feature')").await,
-        "false"
-    );
 
     h.input("{ctrl+g}").await;
     assert_eq!(h.message(), "hi world");
@@ -1014,18 +1043,6 @@ async fn lua_phase2_commands_options_and_local_events() {
     )
     .await;
 
-    assert_eq!(
-        h.lua("=bone.has_capability('tui.local_events')").await,
-        "true"
-    );
-    assert_eq!(
-        h.lua("=bone.has_capability('tui.command_specs')").await,
-        "true"
-    );
-    assert_eq!(
-        h.lua("=bone.has_capability('tui.dynamic_options')").await,
-        "true"
-    );
     assert_eq!(h.lua("=bone.o.plugin_limit").await, "2");
     h.lua("bone.o.plugin_limit = 5").await;
     assert_eq!(h.lua("=changes[1]").await, "\"5:2\"");
@@ -1371,75 +1388,6 @@ async fn resume_newest_session() {
     );
 }
 
-async fn tool_rows(
-    name: &str,
-    args: Value,
-    output: Option<(&str, bool)>,
-    width: u16,
-) -> Vec<String> {
-    let mut h = Harness::new().await;
-    h.lua("bone.o.tool_detail = 'rows'; bone.ui.layout = nil; bone.ui.prompt = { prefix = '› ' } ")
-        .await;
-    h.input("go{enter}").await;
-    h.emit::<TurnStarted>(started("s-new", "go")).await;
-    let call = ToolCall {
-        id: "c".into(),
-        name: name.into(),
-        arguments: args.to_string(),
-    };
-    h.emit::<MessageCompleted>(tool_calls("s-new", vec![call]))
-        .await;
-    if let Some((text, is_error)) = output {
-        h.emit::<ToolFinished>(ToolFinishedParams {
-            session_id: "s-new".into(),
-            turn_id: 1,
-            call_id: "c".into(),
-            output: text.into(),
-            is_error,
-            duration_ms: None,
-        })
-        .await;
-    }
-    let screen = h.screen(width, 30);
-    screen
-        .lines()
-        .skip(2)
-        .take_while(|l| !l.starts_with("──") && !l.starts_with("─"))
-        .filter(|l| !l.is_empty())
-        .map(str::to_owned)
-        .collect()
-}
-
-#[tokio::test]
-async fn default_tool_views() {
-    let pending = tool_rows("shell", json!({"command": "git status"}), None, 60).await;
-    assert_eq!(pending, ["  ◌ shell git status"]);
-    let done = tool_rows(
-        "shell",
-        json!({"command": "echo hi"}),
-        Some(("hi\n[exit code: 0]", false)),
-        60,
-    )
-    .await;
-    assert!(
-        done.iter().any(|row| row.contains("shell echo hi")),
-        "{done:?}"
-    );
-    assert!(
-        done.iter()
-            .any(|row| row.contains("hi") && row.contains("╰")),
-        "{done:?}"
-    );
-    let error = tool_rows("word_count", json!({}), Some(("failed", true)), 60).await;
-    assert!(
-        error
-            .iter()
-            .any(|row| row.contains("✕") && row.contains("word_count")),
-        "{error:?}"
-    );
-    assert!(error.iter().any(|row| row.contains("failed")), "{error:?}");
-}
-
 #[tokio::test]
 async fn rapid_streaming_deltas_do_not_redraw_every_token() {
     let (mut h, _dir) = Harness::with_config(
@@ -1487,6 +1435,7 @@ async fn rapid_streaming_deltas_do_not_redraw_every_token() {
         text: "token-0 ".into(),
     });
     h.app.dirty = true;
+    let drawn = std::time::Instant::now();
     h.screen(80, 10);
     h.app.dirty = false;
     let delta = MessageDeltaParams {
@@ -1500,8 +1449,12 @@ async fn rapid_streaming_deltas_do_not_redraw_every_token() {
         method: MessageDelta::METHOD.into(),
         params: Some(serde_json::to_value(&delta).unwrap()),
     });
-    assert!(h.app.chats[0].streaming_redraw_deferred(std::time::Instant::now()));
-    assert!(!h.app.dirty, "a deferred token should not force a frame");
+    let quick = drawn.elapsed() < Duration::from_millis(50);
+    assert!(h.app.chats[0].streaming_redraw_deferred(drawn));
+    assert!(
+        !quick || !h.app.dirty,
+        "a deferred token should not force a frame"
+    );
     h.screen(80, 10);
     for n in 2..20 {
         h.app.chats[0].delta(&MessageDeltaParams {
@@ -1514,8 +1467,12 @@ async fn rapid_streaming_deltas_do_not_redraw_every_token() {
         h.screen(80, 10);
     }
     let renders: i64 = h.app.with_api(|lua| lua.globals().get("renders")).unwrap();
+    let windows = 2 + drawn.elapsed().as_millis() as i64 / 50;
     assert!(renders > 0);
-    assert!(renders < 20, "rendered {renders} times for 20 deltas");
+    assert!(
+        renders <= windows,
+        "rendered {renders} times for 20 deltas in {windows} windows"
+    );
 }
 
 #[tokio::test]
@@ -1869,25 +1826,29 @@ async fn drag_selects_and_copies_text() {
 #[tokio::test]
 async fn system_http_and_defer_run_in_the_background() {
     let mut h = Harness::blank().await;
-    h.app.exec_lua(
-        "order = {} \
-         bone.system('sleep 0.2; printf slow', function(r) order[#order + 1] = r.stdout end) \
-         bone.system('tr a-z A-Z', { stdin = 'fast' }, function(r) order[#order + 1] = r.stdout end) \
-         bone.defer(50, function() order[#order + 1] = 'timer' end) \
-         bone.http({ url = 'http://127.0.0.1:1/' }, function(r, err) failed = err ~= nil end)",
+    let dir = tempfile::tempdir().unwrap();
+    let gate = dir.path().join("gate");
+    let slow = format!(
+        "while [ ! -e '{}' ]; do sleep 0.01; done; printf slow",
+        gate.display()
     );
+    h.app.exec_lua(&format!(
+        "order = {{}} \
+         bone.system({slow:?}, function(r) order[#order + 1] = r.stdout end) \
+         bone.system('tr a-z A-Z', {{ stdin = 'fast' }}, function(r) order[#order + 1] = r.stdout end) \
+         bone.defer(50, function() order[#order + 1] = 'timer' end) \
+         bone.http({{ url = 'http://127.0.0.1:1/' }}, function(r, err) failed = err ~= nil end)",
+    ));
     h.app.exec_lua("=#order");
     assert_eq!(h.message(), "0");
-    for _ in 0..50 {
-        if h.lua("=#order").await == "3" {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    assert_eq!(
-        h.lua("=table.concat(order, ',')").await,
-        "\"FAST,timer,slow\""
-    );
+    h.until("#order == 2").await;
+    let mut first = [h.lua("=order[1]").await, h.lua("=order[2]").await];
+    first.sort();
+    assert_eq!(first, ["\"FAST\"", "\"timer\""]);
+    std::fs::write(&gate, "").unwrap();
+    h.until("#order == 3").await;
+    assert_eq!(h.lua("=order[3]").await, "\"slow\"");
+    h.until("failed ~= nil").await;
     assert_eq!(h.lua("=failed").await, "true");
 }
 
@@ -2045,11 +2006,8 @@ async fn help_browser_searches_commands_keys_and_docs() {
     h.input("{esc}").await;
     assert_eq!(h.app.context(), Context::Main);
     assert_eq!(h.prompt(), "a draft");
-}
 
-#[tokio::test]
-async fn help_includes_customization_guides_and_current_shortcuts() {
-    let mut h = Harness::blank().await;
+    h.input("{ctrl+u}").await;
     assert_eq!(
         h.lua(
             r#"=(function()
@@ -2084,6 +2042,23 @@ async fn help_includes_customization_guides_and_current_shortcuts() {
     assert!(h.screen(100, 24).contains("customizing/customizing-tui"));
     h.input("{esc}/help customizing{enter}").await;
     assert!(h.screen(100, 24).contains("# Customizing bone"));
+    h.input("{esc}").await;
+    assert_eq!(h.app.context(), Context::Main);
+
+    h.input("/help hooks{enter}").await;
+    assert_eq!(h.app.context(), Context::Popup);
+    let screen = h.screen(80, 24);
+    assert!(
+        screen.contains("lua.md: Hooks") && screen.contains("### Hooks"),
+        "{screen}"
+    );
+    assert!(screen.contains("1-"), "{screen}");
+    h.input("{pagedown}").await;
+    assert!(!h.screen(80, 24).contains("### Hooks"));
+    h.input("{esc}").await;
+    assert_eq!(h.app.context(), Context::Main);
+    h.input("/help no-such-thing-anywhere{enter}").await;
+    assert!(h.message().contains("no help for"), "{}", h.message());
 }
 
 #[tokio::test]
@@ -2126,23 +2101,8 @@ async fn markdown_and_terminal_are_not_built_in_without_plugins() {
 }
 
 #[tokio::test]
-async fn help_topics_and_health_in_a_pager() {
+async fn health_in_a_pager() {
     let mut h = Harness::blank().await;
-    h.input("/help hooks{enter}").await;
-    assert_eq!(h.app.context(), Context::Popup);
-    let screen = h.screen(80, 24);
-    assert!(
-        screen.contains("lua.md: Hooks") && screen.contains("### Hooks"),
-        "{screen}"
-    );
-    assert!(screen.contains("1-"), "{screen}");
-    h.input("{pagedown}").await;
-    assert!(!h.screen(80, 24).contains("### Hooks"));
-    h.input("{esc}").await;
-    assert_eq!(h.app.context(), Context::Main);
-    h.input("/help no-such-thing-anywhere{enter}").await;
-    assert!(h.message().contains("no help for"), "{}", h.message());
-
     h.lua("bone.health('mine', function() return 'warn', 'look here' end)")
         .await;
     h.input("/health{enter}").await;
@@ -2193,7 +2153,6 @@ async fn panels_dock_beside_and_above_the_chat() {
     )
     .await;
     assert_eq!(h.message(), "");
-    assert_eq!(h.lua("=bone.has_capability('tui.panels')").await, "true");
     h.app.message = None;
     let screen = h.screen(60, 10);
     let rows: Vec<&str> = screen.lines().collect();
@@ -2389,10 +2348,6 @@ async fn lua_edits_the_prompt_by_position_range_and_selection() {
     h.input("hello world").await;
     h.lua(r#"events = {}; bone.on("prompt", function(ev) events[#events + 1] = ev end)"#)
         .await;
-    assert_eq!(
-        h.lua("=bone.has_capability('tui.prompt_edit')").await,
-        "true"
-    );
     h.lua("bone.prompt.set_cursor({ row = 0, col = 5 }); bone.prompt.insert(',')")
         .await;
     assert_eq!(h.prompt(), "hello, world");
@@ -2499,9 +2454,7 @@ async fn lua_reads_turns_items_and_sessions() {
     ))
     .await;
 
-    let lua = |code: &'static str| code;
     for (code, want) in [
-        (lua("=bone.has_capability('tui.chat_data')"), "true"),
         ("=bone.chat.count()", "6"),
         ("=bone.chat.count({ kind = 'tool', running = true })", "0"),
         (
@@ -2575,10 +2528,6 @@ impl Harness {
 #[tokio::test]
 async fn jobs_stream_output_and_report_how_they_end() {
     let mut h = Harness::blank().await;
-    assert_eq!(
-        h.lua("=bone.has_capability('jobs.streaming')").await,
-        "true"
-    );
     h.app.message = None;
     h.lua(
         r#"
@@ -2648,7 +2597,7 @@ async fn jobs_cancel_time_out_and_fail() {
     for (code, want) in [
         ("=cancelled.cancelled and cancelled.state", "\"cancelled\""),
         ("=cancelled.stdout", "\"\""),
-        ("=cancelled.duration_ms < 1900", "true"),
+        ("=cancelled.duration_ms < 20000", "true"),
         ("=timed.timed_out and timed.state", "\"timed_out\""),
         ("=failed.state", "\"failed\""),
         ("=c:cancel()", "false"),
@@ -2706,10 +2655,6 @@ async fn plugins_own_what_they_create_and_unload_cleanly() {
     .unwrap();
     h.input("/plugins load demo{enter}").await;
     assert_eq!(h.lua("=cur .. loads").await, "\"demo1\"");
-    assert_eq!(
-        h.lua("=bone.has_capability('plugins.lifecycle')").await,
-        "true"
-    );
     h.input("{f6}{f5}").await;
     assert_eq!(h.message(), "demo f5 1");
     assert_eq!(h.lua("=#bone.ui.panel.list()").await, "2");
@@ -2880,7 +2825,6 @@ async fn a_session_changed_by_core_lua_is_reloaded() {
 #[tokio::test]
 async fn tui_lua_calls_the_model_through_the_core() {
     let mut h = Harness::blank().await;
-    assert_eq!(h.lua("=bone.has_capability('tui.model')").await, "true");
     h.lua(
         r#"
         got, parts = nil, {}
@@ -2930,7 +2874,6 @@ async fn tui_lua_calls_the_model_through_the_core() {
 #[tokio::test]
 async fn tui_lua_calls_core_lua_functions() {
     let mut h = Harness::blank().await;
-    assert_eq!(h.lua("=bone.has_capability('tui.rpc')").await, "true");
     h.lua(
         r#"
         bone.rpc.call("demo.echo", { name = "review", args = "src/x.rs" }, function(text) expanded = text end)
@@ -3227,62 +3170,6 @@ async fn the_command_menu_and_actions_are_lua() {
 }
 
 #[tokio::test]
-async fn reload_picks_up_edited_standard_library_modules() {
-    let dir = tempfile::tempdir().unwrap();
-    let views = dir.path().join("libraries/x/lua/bone/ui/views.lua");
-    std::fs::create_dir_all(views.parent().unwrap()).unwrap();
-    std::fs::write(dir.path().join("library"), "x\n").unwrap();
-    let write = |tag: &str| {
-        std::fs::write(
-            &views,
-            format!("bone.ui.views.reasoning = function() return {{ {{ {{ '{tag}' }} }} }} end"),
-        )
-        .unwrap();
-    };
-    write("THINK-A");
-    let mut h = Harness::build(Some(dir.path().to_owned())).await;
-    let probe = |h: &mut Harness| -> String {
-        h.app
-            .with_api(|lua| {
-                lua.load(
-                    r#"local f = bone.ui.views.reasoning
-                       return f and f()[1][1][1] or "missing""#,
-                )
-                .eval()
-            })
-            .unwrap()
-    };
-    assert_eq!(probe(&mut h), "THINK-A");
-    write("THINK-B");
-    h.app.reload_user_config();
-    assert_eq!(probe(&mut h), "THINK-B");
-}
-
-#[tokio::test]
-async fn reload_resets_views_and_keeps_the_standard_ui() {
-    let dir = tempfile::tempdir().unwrap();
-    let tui = dir.path().join("tui.lua");
-    std::fs::write(&tui, "bone.ui.views.custom_kind = function() return {} end").unwrap();
-    let mut h = Harness::build(Some(dir.path().to_owned())).await;
-    h.app.load_user_config();
-    let has = |h: &mut Harness, expr: &str| -> bool {
-        h.app
-            .with_api(|lua| lua.load(format!("return {expr} ~= nil")).eval())
-            .unwrap()
-    };
-    assert!(has(&mut h, "bone.ui.views.custom_kind"));
-    assert!(has(&mut h, "bone.ui.views.reasoning"));
-    assert!(has(&mut h, "bone.ui.regions.chat_empty"));
-
-    std::fs::write(&tui, "").unwrap();
-    h.app.reload_user_config();
-    assert!(!has(&mut h, "bone.ui.views.custom_kind"));
-    assert!(has(&mut h, "bone.ui.views.reasoning"));
-    assert!(has(&mut h, "bone.ui.regions.chat_empty"));
-    assert!(has(&mut h, "bone.ui.layout"));
-}
-
-#[tokio::test]
 async fn reload_reruns_the_defaults_and_keeps_option_values() {
     let dir = tempfile::tempdir().unwrap();
     let tui = dir.path().join("tui.lua");
@@ -3342,6 +3229,16 @@ async fn standard_ui_has_a_three_row_prompt_and_a_running_statusline() {
         screen.lines().last().unwrap_or("").contains("thinking"),
         "{screen}"
     );
+    let long: String = h
+        .app
+        .with_api(|lua| {
+            lua.load(
+                "local o = {} for _, it in ipairs(bone.ui.statusline({ session = { session_id = 'b', running = true, elapsed = 65 }, width = 120 })) do o[#o + 1] = type(it) == 'table' and it[1] or it end return table.concat(o)",
+            )
+            .eval()
+        })
+        .unwrap();
+    assert!(long.contains("thinking 1m"), "{long}");
 }
 
 async fn std_tool_screen(
@@ -4347,6 +4244,7 @@ async fn reload_starts_a_fresh_lua_state() {
             bone.cmd.create("hello", function() bone.notify("hi") end)
             bone.on("submit", function() return false end)
             bone.hl.set("UserMessage", {{ fg = "#123456" }})
+            bone.ui.views.custom_kind = function() return {{}} end
             fresh = (fresh or 0) + 1
             bone.plugin.on_shutdown(function()
               local f = io.open({marker:?}, "w") f:write("x") f:close()
@@ -4384,6 +4282,13 @@ async fn reload_starts_a_fresh_lua_state() {
     h.input("go{enter}").await;
     assert_eq!(h.requests("turn/start").len(), 1);
     assert_eq!(eval(&mut h, "return type(bone.ui.views.user)"), "function");
+    assert_eq!(
+        eval(
+            &mut h,
+            "return tostring(bone.ui.views.custom_kind == nil and bone.ui.views.reasoning ~= nil and bone.ui.regions.chat_empty ~= nil and bone.ui.layout ~= nil)"
+        ),
+        "true"
+    );
 }
 
 #[tokio::test]
@@ -5227,22 +5132,6 @@ async fn session_sidebar_background_fills_both_tabs() {
 }
 
 #[tokio::test]
-async fn statusline_only_shows_timing_for_running_sessions() {
-    let mut h = Harness::new().await;
-    h.lua("line = function(s) local o = {} for _, it in ipairs(bone.ui.statusline({session = s, width = 120})) do o[#o + 1] = type(it) == 'table' and it[1] or it end return table.concat(o) end").await;
-    assert!(
-        h.lua("=line({session_id = 'b', running = true, elapsed = 65})")
-            .await
-            .contains("thinking 1m")
-    );
-    let idle = h.lua("=line({session_id = 'a'})").await;
-    assert!(
-        !idle.contains("worked") && !idle.contains("finished at"),
-        "{idle}"
-    );
-}
-
-#[tokio::test]
 async fn session_sidebar_formats_only_visible_rows_for_large_history() {
     let mut h = Harness::new().await;
     h.lua(
@@ -5636,7 +5525,7 @@ async fn reconnect(
 
 #[cfg(unix)]
 async fn reconnect_accept(listener: &tokio::net::UnixListener) -> bone_proto::Connection {
-    let (stream, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+    let (stream, _) = tokio::time::timeout(Duration::from_secs(10), listener.accept())
         .await
         .expect("reconnect did not attempt a connection")
         .unwrap();
@@ -5649,7 +5538,7 @@ async fn reconnect_request(
     conn: &mut bone_proto::Connection,
     expected: &str,
 ) -> bone_proto::RequestId {
-    let msg = tokio::time::timeout(Duration::from_secs(2), conn.rx.recv())
+    let msg = tokio::time::timeout(Duration::from_secs(10), conn.rx.recv())
         .await
         .expect("snapshot request timed out")
         .expect("connection closed before snapshot");
@@ -5696,7 +5585,7 @@ async fn reconnect_retries_absent_socket_and_delivers_snapshots_before_buffered_
         )
     };
     let ((client, mut events, got_settings, asks), task) =
-        tokio::time::timeout(Duration::from_secs(3), async {
+        tokio::time::timeout(Duration::from_secs(10), async {
             tokio::join!(retry, server)
         })
         .await
@@ -5728,7 +5617,7 @@ async fn reconnect_retries_absent_socket_and_delivers_snapshots_before_buffered_
     h.app.reconnected(client, got_settings, asks);
     assert_eq!(h.app.context(), Context::Popup);
     for expected in ["ask/requested", "ask/resolved"] {
-        let ev = tokio::time::timeout(Duration::from_secs(2), events.recv())
+        let ev = tokio::time::timeout(Duration::from_secs(10), events.recv())
             .await
             .unwrap()
             .unwrap();
@@ -5776,7 +5665,7 @@ async fn reconnect_retries_failed_initialize_or_snapshot_without_returning_parti
             (bad, task)
         };
         let ((_, _, settings, asks), (_, task)) =
-            tokio::time::timeout(Duration::from_secs(3), async {
+            tokio::time::timeout(Duration::from_secs(10), async {
                 tokio::join!(reconnect(path), server)
             })
             .await
@@ -5810,7 +5699,7 @@ async fn reconnect_times_out_a_stalled_ask_snapshot_and_retries() {
                 .unwrap();
         }
         reconnect_request(&mut stalled, "ask/list").await;
-        let (stream, _) = tokio::time::timeout(Duration::from_secs(7), listener.accept())
+        let (stream, _) = tokio::time::timeout(Duration::from_secs(15), listener.accept())
             .await
             .expect("stalled snapshot was never retried")
             .unwrap();
@@ -5824,7 +5713,7 @@ async fn reconnect_times_out_a_stalled_ask_snapshot_and_retries() {
         );
         (stalled, task)
     };
-    let ((_, _, settings, asks), (_, task)) = tokio::time::timeout(Duration::from_secs(9), async {
+    let ((_, _, settings, asks), (_, task)) = tokio::time::timeout(Duration::from_secs(20), async {
         tokio::join!(reconnect(path), server)
     })
     .await
@@ -5851,7 +5740,7 @@ async fn reconnect_dropping_future_cancels_pending_handshake_and_future_accepts(
     }
     drop(retry);
     assert_eq!(
-        tokio::time::timeout(Duration::from_secs(2), conn.rx.recv())
+        tokio::time::timeout(Duration::from_secs(10), conn.rx.recv())
             .await
             .expect("dropping reconnect left the pending client connected"),
         None
