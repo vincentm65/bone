@@ -188,7 +188,7 @@ async fn full_turn_with_approval_then_resume() {
 
     again.press("ctrl+o").unwrap();
     let screen = again
-        .wait_for(WAIT, |s| s.contains("Active · "))
+        .wait_for(WAIT, |s| s.contains("Active 1"))
         .await
         .unwrap();
     assert!(screen.contains("run it"), "{screen}");

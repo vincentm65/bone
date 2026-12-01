@@ -195,6 +195,12 @@ async fn attaching_skips_core_config_even_with_empty_overrides() {
         cmd.env("HOME", home.path())
             .env("XDG_RUNTIME_DIR", runtime.path())
             .stdin(Stdio::null());
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::setsid();
+                Ok(())
+            })
+        };
         for name in [
             "BONE_CONFIG_DIR",
             "BONE_DATA_DIR",
