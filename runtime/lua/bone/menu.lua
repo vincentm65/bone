@@ -82,15 +82,16 @@ function M.all(text)
   for _, c in ipairs(bone.cmd.list()) do
     for _, name in ipairs({ c.name, unpack(c.aliases or {}) }) do
       if name:sub(1, #rest) == rest then
-        out[#out + 1] = { name = name, desc = c.desc or "" }
+        out[#out + 1] = { name = name, desc = c.desc or "", base = c.name }
       end
     end
   end
+  -- The name typed, when it is exactly a command, comes first; the rest keep
+  -- the help's order (alphabetical, destructive commands last).
   table.sort(out, function(a, b)
-    if a.name ~= b.name then
-      return a.name < b.name
-    end
-    return a.desc < b.desc
+    local ea, eb = a.name == rest, b.name == rest
+    if ea ~= eb then return ea end
+    return bone.util.command_less(a, b)
   end)
   local unique = {}
   for _, it in ipairs(out) do
@@ -101,11 +102,52 @@ function M.all(text)
   return unique, false
 end
 
---- tab: put the selected match in the prompt.
+--- The ghost suggestion the prompt shows for `text` (the suffix tab accepts),
+--- or nil.
+function M.ghost(text, session, running)
+  if type(bone.ui.prompt_highlight) ~= "function" then
+    return nil
+  end
+  local ok_l, lines = pcall(bone.prompt.lines)
+  local ok_c, cur = pcall(bone.prompt.cursor)
+  local ok_s, sel = pcall(bone.prompt.selection)
+  local ok, marks = pcall(bone.ui.prompt_highlight, {
+    text = text,
+    lines = ok_l and #lines or 1,
+    empty = text == "",
+    cursor = ok_c and cur or { row = 0, col = #text },
+    selection = ok_s and sel or nil,
+    focused = true,
+    running = running or false,
+    session = session,
+  })
+  if ok and type(marks) == "table" and type(marks.ghost) == "string" and marks.ghost ~= "" then
+    return marks.ghost
+  end
+  return nil
+end
+
+--- tab: put the selected match in the prompt, or accept the ghost
+--- suggestion when there is no match to complete.
 function M.complete()
   local text = bone.prompt.get()
   local items, argument = M.all(text)
   local item = items[M.selected]
+  if not item then
+    -- The ghost shows after the end of the text: only accepted with the
+    -- cursor there.
+    local ok_c, cur = pcall(bone.prompt.cursor)
+    local ok_l, lines = pcall(bone.prompt.lines)
+    if ok_c and ok_l and type(cur) == "table" and type(lines) == "table" and #lines > 0 then
+      local last = lines[#lines]
+      if cur.row ~= #lines - 1 or cur.col < #(type(last) == "string" and last or "") then return false end
+    end
+    local s = bone.chat and bone.chat.session and bone.chat.session() or nil
+    local ghost = M.ghost(text, s, s and s.running or false)
+    if not ghost then return false end
+    bone.prompt.set(text .. ghost)
+    return true
+  end
   if item then
     if argument then
       local split = 0

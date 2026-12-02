@@ -161,6 +161,8 @@ end
 
 local function normalize_path(path)
   if type(path) ~= "string" then return "" end
+  -- Only Windows paths use backslashes: elsewhere a backslash is part of a name.
+  if not is_windows() then return path end
   return (path:gsub("\\", "/"):gsub("^//%?/", ""))
 end
 
@@ -231,6 +233,19 @@ function M.short_path(path, max)
     i = i - 1
   end
   return lead .. segs[1] .. "/…/" .. table.concat(tail, "/")
+end
+
+local DESTRUCTIVE = { archive = true, delete = true, reset = true }
+
+--- The order of command lists (the help's and the / menu's): alphabetical,
+--- the destructive commands (archive, delete, reset) last. `a` and
+--- `b` are commands, or matches: `name` is what is listed, `base` the
+--- command it belongs to (an alias's own command).
+function M.command_less(a, b)
+  local da, db = DESTRUCTIVE[a.base or a.name] == true, DESTRUCTIVE[b.base or b.name] == true
+  if da ~= db then return not da end
+  if a.name ~= b.name then return a.name < b.name end
+  return (a.desc or "") < (b.desc or "")
 end
 
 return M

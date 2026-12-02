@@ -537,7 +537,8 @@ async fn the_command_menu_and_actions_are_lua() {
     tui.wait_text("New session.").await;
     tui.lua("bone.ui.suggestions = function(ctx) return { '/' .. ctx.items[1].name } end");
     tui.type_text("/");
-    let screen = tui.wait_text("/compact").await;
+    // The last row shown (destructive commands such as /archive sort last).
+    let screen = tui.wait_text("/config").await;
     assert!(!screen.contains("/clear"), "{screen}");
     tui.press("ctrl+u");
     tui.lua("bone.ui.suggestions = nil");
@@ -545,7 +546,7 @@ async fn the_command_menu_and_actions_are_lua() {
     tui.settle().await;
     let screen = tui.screen();
     assert!(
-        !screen.contains("/compact") && !screen.contains("/clear"),
+        !screen.contains("/config") && !screen.contains("/clear"),
         "{screen}"
     );
     tui.press("escape ctrl+u");

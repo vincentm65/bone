@@ -9,8 +9,6 @@ local M = {}
 
 local keylabel = require("bone.keylabel")
 
-local DESTRUCTIVE = { archive = true, clear = true, delete = true, reset = true }
-
 -- Help browser and topic lookup. A library of yours can have its own
 -- lua/bone/help.lua (starting from bone.builtin), or replace bone.ui.help.
 local function file(d) return d.plugin and d.name .. "/README.md" or d.name .. ".md" end
@@ -103,7 +101,8 @@ M.KEYS = {
   { "ctrl+o", "open an earlier session", "Sessions", action = "sessions" },
   { "ctrl+n", "start a new session", "Sessions", action = "new_chat" },
   { "f1", "open this help browser", "Sessions", action = "help" },
-  { "f6 / shift+f6", "move the keys to the next / previous area: the prompt, the sidebar, each panel (the lit bar shows where they are)", "Sessions" },
+  { "f6 / shift+f6", "move the keys to the next / previous area: the prompt, each panel (the lit bar shows where they are)", "Sessions", tui_only = true },
+  { "f6 / shift+f6", "move the keys to the next / previous area: the prompt, the sidebar, each panel (a ring marks the focused control)", "Sessions", gui_only = true },
   { "alt+f4", "quit the application", "Sessions", action = "quit", gui_only = true },
   { "pageup / pagedown", "scroll the conversation or command suggestions", "Reading" },
   { "shift+up / shift+down / wheel", "scroll the conversation or command suggestions", "Reading" },
@@ -212,11 +211,7 @@ function M.list(tab, query)
     if tab == 1 then
       local cmds = {}
       for _, c in ipairs(bone.cmd.list()) do cmds[#cmds + 1] = c end
-      table.sort(cmds, function(a, b)
-        local da, db = DESTRUCTIVE[a.name] == true, DESTRUCTIVE[b.name] == true
-        if da ~= db then return not da end
-        return a.name < b.name
-      end)
+      table.sort(cmds, bone.util.command_less)
       for _, c in ipairs(cmds) do
         local aliases = #c.aliases > 0 and ("aliases: " .. table.concat(c.aliases, ", ")) or "Slash command"
         all[#all + 1] = { label = "/" .. c.name, desc = c.desc or "", meta = aliases, command = c.name }

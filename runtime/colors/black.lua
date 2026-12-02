@@ -24,6 +24,7 @@ hl("Dim", { fg = p.subtle })
 -- A step above Dim: what is there but needs nothing (a sidebar title).
 hl("Muted", { fg = p.muted })
 hl("Accent", { fg = p.accent, bold = true })
+hl("PromptBorderFocus", { fg = p.accent })
 hl("UserPrompt", { fg = p.accent, bg = p.user_bg, bold = true })
 hl("UserMessage", { fg = p.fg, bg = p.user_bg })
 hl("InputBackground", { fg = p.fg, bg = p.user_bg })
