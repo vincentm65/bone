@@ -41,6 +41,7 @@ bone.gui.slots.add("composer.tools", {
     if ctx.width and ctx.width < 420 then return nil end
     local usage = require("bone.usage")
     local style = require("bone.nodes.style")
+    local keylabel = require("bone.keylabel")
     local draw = bone.gui.draw
     local session = ctx.session and ctx.session.session_id
     local provider = (usage.of(session) or {}).provider
@@ -79,8 +80,10 @@ bone.gui.slots.add("composer.tools", {
 
     local track = {
       id = "reasoning-track", width = TRACK_W, height = H, shrink = 0, cursor = "pointer",
+      focusable = true, radius = style.radius.sm,
       label = "Reasoning effort",
-      tooltip = "Reasoning effort: drag, click a stop, or scroll",
+      tooltip = "Reasoning effort: drag, click a stop, scroll, or use "
+        .. keylabel.format("left") .. "/" .. keylabel.format("right") .. " keys",
       canvas = { draw = function(c)
         local w, mid = c.width or TRACK_W, (c.height or H) / 2
         local fg = tone("Normal", nil, "fg", "#ededed")
@@ -90,7 +93,7 @@ bone.gui.slots.add("composer.tools", {
         local x0, span = INSET, w - 2 * INSET
         local step = span / (last - 1)
         local knob = x0 + (shown - 1) * step
-        local active = ui.hover or ui.drag ~= nil
+        local active = ui.hover or ui.drag ~= nil or bone.gui.focused() == "reasoning-track"
         local unset = EFFORTS[shown] == "default"
 
         local out = {
@@ -145,6 +148,22 @@ bone.gui.slots.add("composer.tools", {
         while ui.wheel >= notch do steps = steps + 1; ui.wheel = ui.wheel - notch end
         while ui.wheel <= -notch do steps = steps - 1; ui.wheel = ui.wheel + notch end
         if steps ~= 0 then commit(at + steps) end
+      end,
+      on_key = function(k)
+        if k == "left" or k == "h" then
+          commit(at - 1)
+          return true
+        elseif k == "right" or k == "l" then
+          commit(at + 1)
+          return true
+        elseif k == "home" then
+          commit(1)
+          return true
+        elseif k == "end" then
+          commit(last)
+          return true
+        end
+        return false
       end,
     }
 

@@ -15,38 +15,38 @@ if not pcall(bone.o.info, "queue_mode") then
   })
 end
 
+local keylabel = require("bone.keylabel")
+local gui = keylabel.is_gui()
+local os_name = keylabel.os()
+
 local function map(keys, context)
   for key, action in pairs(keys) do
     bone.keymap.set(key, action, { context = context })
   end
 end
 
+local function toggle_reasoning()
+  -- Toggle the model reasoning (live, in the chat, and in the transcript).
+  -- The same switch as bone.o.apply("show_reasoning!"); it redraws on its own.
+  bone.o.apply("show_reasoning!")
+  bone.settings.set(bone.api_info().side .. ".show_reasoning", bone.o.show_reasoning)
+end
+
 -- The prompt (the "main" context).
-map({
+local main = {
   ["f1"] = "/help",
   ["enter"] = "submit",
-  ["ctrl+v"] = "paste_clipboard",
-  ["super+v"] = "paste_clipboard",
-  -- Windows terminals keep ctrl+v for their own paste and send nothing
-  -- when the clipboard holds only an image.
-  ["alt+v"] = "paste_clipboard",
   ["alt+enter"] = "newline",
   ["shift+enter"] = "newline",
   ["ctrl+j"] = "newline",
   ["tab"] = "complete",
   ["esc"] = "dismiss",
   ["ctrl+c"] = "interrupt",
-  ["ctrl+o"] = "sessions",
-  ["ctrl+n"] = "new_session",
-  ["ctrl+p"] = "focus_next",
+  [gui and keylabel.binding("sessions") or "ctrl+o"] = "sessions",
+  [gui and keylabel.binding("new_chat") or "ctrl+n"] = "new_session",
   -- The next model of the chat's provider (its list: /model).
-  ["alt+m"] = function() require("bone.models").cycle(1) end,
-  ["ctrl+r"] = function()
-    -- Toggle the model reasoning (live, in the chat, and in the transcript).
-    -- The same switch as bone.o.apply("show_reasoning!"); it redraws on its own.
-    bone.o.apply("show_reasoning!")
-    bone.settings.set(bone.api_info().side .. ".show_reasoning", bone.o.show_reasoning)
-  end,
+  [gui and keylabel.binding("next_model") or "alt+m"] = function() require("bone.models").cycle(1) end,
+  [gui and keylabel.binding("reasoning") or "ctrl+r"] = toggle_reasoning,
 
   ["left"] = "left",
   ["right"] = "right",
@@ -63,7 +63,6 @@ map({
   ["backspace"] = "backspace",
   ["ctrl+h"] = "backspace",
   ["delete"] = "delete",
-  ["ctrl+w"] = "delete_word",
   ["alt+backspace"] = "delete_word",
   ["ctrl+u"] = "delete_to_start",
   ["ctrl+k"] = "delete_to_end",
@@ -76,7 +75,31 @@ map({
   ["shift+down"] = "scroll_down",
   ["ctrl+home"] = "scroll_top",
   ["ctrl+end"] = "scroll_bottom",
-})
+}
+
+if gui then
+  main[keylabel.binding("paste")] = "paste_clipboard"
+  main[keylabel.binding("quit")] = "quit"
+else
+  main["ctrl+v"] = "paste_clipboard"
+  main["super+v"] = "paste_clipboard"
+  -- Windows terminals keep ctrl+v for their own paste and send nothing
+  -- when the clipboard holds only an image.
+  main["alt+v"] = "paste_clipboard"
+  main["ctrl+p"] = "focus_next"
+  main["ctrl+w"] = "delete_word"
+end
+
+map(main)
+
+if gui then
+  -- Undo / Redo (native text field actions in Rust keymap).
+  pcall(bone.keymap.set, keylabel.binding("undo"), "undo")
+  pcall(bone.keymap.set, keylabel.binding("redo"), "redo")
+  if os_name ~= "macos" then
+    pcall(bone.keymap.set, "ctrl+y", "redo")
+  end
+end
 
 -- Moving between areas: the prompt, then each panel that takes the keyboard,
 -- in placement order (the sessions sidebar, the files panel, …), and round.
@@ -100,20 +123,28 @@ end
 -- The keys no panel takes (a terminal panel turns `global_keys` off and
 -- gets every key): they run before a focused panel's own.
 pcall(bone.keymap.context, "global", { fallback = {} })
-map({
+local global = {
   ["f6"] = cycle_area(1),
   ["shift+f6"] = cycle_area(-1),
   ["f1"] = "/help",
-}, "global")
+}
+if gui then
+  global[keylabel.binding("quit")] = "quit"
+end
+map(global, "global")
 map({
   ["f6"] = cycle_area(1),
   ["shift+f6"] = cycle_area(-1),
 })
 
 -- While a Lua popup is open (after the popup's own keys).
-map({
+local popup = {
   ["ctrl+c"] = "interrupt",
-}, "popup")
+}
+if gui then
+  popup[keylabel.binding("quit")] = "quit"
+end
+map(popup, "popup")
 
 -- While a panel has the keyboard (after the panel's own keys). Scrolling and
 -- dismiss act on the panel; text that is not mapped is ignored.

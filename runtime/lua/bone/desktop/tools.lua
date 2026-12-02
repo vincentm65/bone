@@ -16,6 +16,7 @@ local nodes = require("bone.nodes")
 local agents = require("bone.agents")
 local jobs = require("bone.jobs")
 local timing = require("bone.timing")
+local keylabel = require("bone.keylabel")
 local style = require("bone.nodes.style")
 local widgets = require("bone.nodes.widgets")
 
@@ -27,7 +28,7 @@ local PAD = { 5, 12 } -- a call's line, and a card's head
 
 if not pcall(bone.o.info, "tool_detail") or not bone.o.info("tool_detail") then
   bone.o.define("tool_detail", "summary", {
-    desc = "tool calls: summary, rows or full (ctrl+t)",
+    desc = "tool calls: summary, rows or full (" .. keylabel.for_action("tool_detail") .. ")",
     choices = { "summary", "rows", "full" },
     on_change = function() bone.ui.refresh() end,
   })
@@ -910,9 +911,9 @@ function M.expanded(item)
   return (detail() == "full") ~= (toggled[tool_key(item)] or false)
 end
 
--- ctrl+t: every call one step more (or less) detailed.
+-- tool_detail shortcut: every call one step more (or less) detailed.
 local next_detail = { summary = "rows", rows = "full", full = "summary" }
-bone.keymap.set("ctrl+t", function()
+bone.keymap.set(keylabel.binding("tool_detail"), function()
   bone.o.tool_detail = next_detail[bone.o.tool_detail] or "rows"
   bone.settings.set("gui.tool_detail", bone.o.tool_detail)
 end)

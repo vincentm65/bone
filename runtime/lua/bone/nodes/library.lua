@@ -44,11 +44,18 @@ function M.setup(opts)
   -- the built-in one), and its size in points.
   bone.o.define("font", "", { desc = "monospace font file for the GUI (empty: built in)" })
   bone.o.define("font_size", 14, { desc = "GUI font size in points", type = "number" })
-  -- The whole window's zoom, over the system's scale: ctrl+= and ctrl+-
-  -- step it, ctrl+0 puts it back (where a panel with the keys has no use
+  -- The whole window's zoom, over the system's scale: zoom in/out
+  -- step it, zoom reset puts it back (where a panel with the keys has no use
   -- for them).
   bone.o.define("zoom", 1, { desc = "GUI zoom, 0.5-3 (1: the system's size)", type = "number" })
-  for key, dir in pairs({ ["ctrl+="] = 1, ["ctrl++"] = 1, ["ctrl+-"] = -1, ["ctrl+0"] = 0 }) do
+  local keylabel = require("bone.keylabel")
+  local zoom_keys = {
+    [keylabel.binding("zoom_in")] = 1,
+    [keylabel.os() == "macos" and "super++" or "ctrl++"] = 1,
+    [keylabel.binding("zoom_out")] = -1,
+    [keylabel.binding("zoom_reset")] = 0,
+  }
+  for key, dir in pairs(zoom_keys) do
     bone.keymap.set(key, function() M.zoom(dir) end)
   end
   -- The proportional text's faces (font files; empty: the system's sans).

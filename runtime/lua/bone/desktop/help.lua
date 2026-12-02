@@ -7,6 +7,7 @@
 local M = {}
 
 local help = require("bone.help")
+local keylabel = require("bone.keylabel")
 local md = require("bone.desktop.markdown")
 local nodes = require("bone.nodes")
 local style = require("bone.nodes.style")
@@ -61,7 +62,15 @@ function M.open()
     if help.choose(list[i], M.read) then bone.ui.close(id) end
   end
   local function node()
-    list = help.list(st.tab, st.query)
+    local raw = help.list(st.tab, st.query)
+    if st.tab == 2 then
+      list = {}
+      for _, it in ipairs(raw) do
+        if not it.tui_only then list[#list + 1] = it end
+      end
+    else
+      list = raw
+    end
     st.sel = math.max(1, math.min(st.sel, math.max(1, #list)))
     -- As every dialog: the title with the sections and × at its right,
     -- the search under it (typing goes there), one line per entry, the keys.
@@ -97,11 +106,34 @@ function M.open()
             wrap = false, text_overflow = "ellipsis" },
           { text = it.meta or "", hl = "Dim", size = style.size.small, wrap = false, shrink = 0 },
         } }
+      elseif st.tab == 2 then
+        local caps = {
+          direction = "row", flex_wrap = true, gap = 4, row_gap = 4, align = "center",
+          width = 180, shrink = 0,
+        }
+        if it.keys then
+          for alt in (it.keys .. " / "):gmatch("(.-) / ") do
+            if alt ~= "" then caps[#caps + 1] = widgets.keycap(keylabel.format(alt)) end
+          end
+        else
+          for alt in (it.label .. " / "):gmatch("(.-) / ") do
+            if alt ~= "" then caps[#caps + 1] = widgets.keycap(alt) end
+          end
+        end
+        if it.context and it.context ~= "" then
+          caps[#caps + 1] = { text = it.context, hl = "Dim", size = style.size.small, wrap = false }
+        end
+        lines = { {
+          direction = "row", gap = 10, align = "center", min_height = 24,
+          caps,
+          { text = it.desc, hl = on and "Muted" or "Dim", size = style.size.body,
+            grow = 1, width = 0, wrap = true },
+        } }
       else
-        local name = st.tab == 2
-          and { direction = "row", width = 150, shrink = 0, widgets.keycap(it.label) }
-          or { text = it.label, hl = "Normal", size = style.size.body, width = 130, shrink = 0,
-            wrap = false, text_overflow = "ellipsis" }
+        local name = {
+          text = it.label, hl = "Normal", size = style.size.body, width = 130, shrink = 0,
+          wrap = false, text_overflow = "ellipsis",
+        }
         lines = { {
           direction = "row", gap = 10, align = "center", height = 24,
           name,
