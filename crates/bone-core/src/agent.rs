@@ -308,10 +308,11 @@ impl Turn<'_> {
             images: images.clone(),
             source: source.clone(),
         })?;
+        let started_at = unix_ms();
         if let Some(a) =
             (self.session.lock().unwrap().active.as_mut()).filter(|a| a.turn_id == self.turn_id)
         {
-            a.started_at = Some(unix_ms());
+            a.started_at = Some(started_at);
         }
         if !self.inner.mcp.is_empty() {
             self.inner.mcp.ensure_ready(MCP_WAIT).await;
@@ -322,6 +323,7 @@ impl Turn<'_> {
             text,
             images,
             source,
+            started_at: Some(started_at),
         });
 
         let dynamic = match &self.rt.scripting {
@@ -435,19 +437,29 @@ impl Turn<'_> {
                 writing_from = std::time::Instant::now();
                 let mut text = String::new();
                 let mut reasoning = String::new();
+                let mut last_step: Option<&'static str> = None;
                 let result = {
                     let mut on_delta = |d: Delta| {
-                        let (kind, chunk) = match d {
+                        let (kind, chunk, step) = match d {
                             Delta::Text(t) => {
                                 text.push_str(&t);
-                                (DeltaKind::Text, t)
+                                (DeltaKind::Text, t, "writing")
                             }
                             Delta::Reasoning(t) => {
                                 reasoning.push_str(&t);
                                 writing_from = std::time::Instant::now();
-                                (DeltaKind::Reasoning, t)
+                                (DeltaKind::Reasoning, t, "thinking")
                             }
                         };
+                        if last_step != Some(step) {
+                            last_step = Some(step);
+                            if let Some(a) = (self.session.lock().unwrap().active.as_mut())
+                                .filter(|a| a.turn_id == self.turn_id)
+                            {
+                                a.step = Some(step.to_owned());
+                                a.call = None;
+                            }
+                        }
                         if let Some(tx) = &self.stream {
                             let _ = tx.send((kind, chunk.clone()));
                         }
@@ -533,21 +545,26 @@ impl Turn<'_> {
                 .set_replays_reasoning(replays_reasoning);
             if let Some(u) = completion.usage {
                 let context_tokens = u.context_tokens.unwrap_or(u.input_tokens);
-                if context_tokens > 0 {
-                    self.session.lock().unwrap().chars_per_token =
-                        Some(sent_chars as f64 / context_tokens as f64);
+                {
+                    let mut s = self.session.lock().unwrap();
+                    if context_tokens > 0 {
+                        s.chars_per_token = Some(sent_chars as f64 / context_tokens as f64);
+                    }
+                    if let Some(a) = s.active.as_mut().filter(|a| a.turn_id == self.turn_id) {
+                        a.tokens = a.tokens.saturating_add(u.input_tokens + u.output_tokens);
+                    }
+                    let record = UsageRecord {
+                        turn_id: self.turn_id,
+                        provider: served.0.clone(),
+                        model: served.1.clone(),
+                        input_tokens: u.input_tokens,
+                        output_tokens: u.output_tokens,
+                        context_tokens: u.context_tokens,
+                        cached_tokens: u.cached_tokens,
+                        source: None,
+                    };
+                    let _ = s.usage(record);
                 }
-                let record = UsageRecord {
-                    turn_id: self.turn_id,
-                    provider: served.0.clone(),
-                    model: served.1.clone(),
-                    input_tokens: u.input_tokens,
-                    output_tokens: u.output_tokens,
-                    context_tokens: u.context_tokens,
-                    cached_tokens: u.cached_tokens,
-                    source: None,
-                };
-                let _ = self.session.lock().unwrap().usage(record);
             }
             let generation_ms = writing_from.elapsed().as_millis() as u64;
             let (mut content, mut reasoning, mut calls) = (
@@ -624,6 +641,17 @@ impl Turn<'_> {
                 let batch = &calls[i..end];
                 let started_at = unix_ms();
                 let generated = |n: usize| (i + n == 0).then_some(generation_ms);
+                if let Some(a) = (self.session.lock().unwrap().active.as_mut())
+                    .filter(|a| a.turn_id == self.turn_id)
+                {
+                    if let Some(last) = batch.last() {
+                        a.step = Some(last.name.clone());
+                        a.call = Some(last.clone());
+                    }
+                    for call in batch {
+                        a.active_tools.insert(call.id.clone(), started_at);
+                    }
+                }
                 for (n, call) in batch.iter().enumerate() {
                     self.inner.emit::<ToolStarted>(ToolStartedParams {
                         session_id: self.session_id.clone(),
@@ -637,6 +665,11 @@ impl Turn<'_> {
                     let began = std::time::Instant::now();
                     let (output, is_error, images) = self.run_tool(call).await;
                     let duration_ms = began.elapsed().as_millis() as u64;
+                    if let Some(a) = (self.session.lock().unwrap().active.as_mut())
+                        .filter(|a| a.turn_id == self.turn_id)
+                    {
+                        a.active_tools.remove(&call.id);
+                    }
                     self.inner.emit::<ToolFinished>(ToolFinishedParams {
                         session_id: self.session_id.clone(),
                         turn_id: self.turn_id,
@@ -648,6 +681,11 @@ impl Turn<'_> {
                     (output, is_error, images, duration_ms)
                 }))
                 .await;
+                if let Some(a) = (self.session.lock().unwrap().active.as_mut())
+                    .filter(|a| a.turn_id == self.turn_id)
+                {
+                    a.call = None;
+                }
                 for (n, (call, (output, is_error, images, duration_ms))) in
                     batch.iter().zip(results).enumerate()
                 {
@@ -697,6 +735,7 @@ impl Turn<'_> {
                 text: q.text,
                 images: q.images,
                 source: q.source,
+                started_at: None,
             });
         }
         Ok(())
@@ -985,7 +1024,7 @@ fn today() -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-fn unix_ms() -> u64 {
+pub(crate) fn unix_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64)

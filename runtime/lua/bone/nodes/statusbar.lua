@@ -25,6 +25,9 @@ function M.elapsed(session)
     return nil
   end
   bone.gui.invalidate(1000)
+  if session.turn and session.turn.elapsed_ms then
+    return math.floor(session.turn.elapsed_ms / 1000)
+  end
   if not id then return nil end
   started[id] = started[id] or os.time()
   return os.time() - started[id]

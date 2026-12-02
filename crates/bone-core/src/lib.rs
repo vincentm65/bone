@@ -130,7 +130,12 @@ impl Inner {
                 cancel: cancel.clone(),
                 closing: false,
                 after_cancel: 0,
+                began_at: agent::unix_ms(),
                 started_at: None,
+                step: None,
+                call: None,
+                tokens: 0,
+                active_tools: Default::default(),
             });
             if s.set(None, None, Some(false)).unwrap_or(false) {
                 self.emit::<SessionChanged>(s.info.clone());
@@ -1185,12 +1190,17 @@ impl Core {
         Ok(SessionMessagesResult {
             queue: s.queue.clone(),
             queue_paused: s.queue_paused,
-            info: s.info.clone(),
+            info: s.info_with_active(),
             messages: s.messages[from..].to_vec(),
             active_turn: s.active.as_ref().map(|a| a.turn_id),
             omitted_turns,
             tool_times,
             turn_times,
+            active_tools: s
+                .active
+                .as_ref()
+                .map(|a| a.active_tools.clone())
+                .unwrap_or_default(),
         })
     }
 

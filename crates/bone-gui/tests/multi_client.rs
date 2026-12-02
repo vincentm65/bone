@@ -3,7 +3,7 @@ use std::path::Path;
 #[cfg(unix)]
 use std::sync::{Arc, Mutex};
 
-use bone_testkit::{Bone, Gui, Reply, Setup, json};
+use bone_testkit::{Bone, Gate, Gui, Reply, Setup, json};
 
 const ASK_FIRST: &str = r#"
 bone.hook("tool_call", function(ev)
@@ -367,4 +367,91 @@ async fn a_restarted_server_gives_back_the_session() {
     let sent = bone.model.requests();
     assert_eq!(sent.len(), 2);
     assert!(sent[1].to_string().contains("before the restart"));
+}
+
+const ASYNC_SUBAGENT_TOOL: &str = r#"
+bone.tool.register { name = "subagent", run = function(args, ctx)
+  local info = assert(bone.session.create({
+    title = args.task,
+    owner = { session_id = ctx.session_id, call_id = ctx.call_id, name = args.name },
+  }))
+  assert(bone.queue.add(info.session_id, args.task, "steer"))
+  return "started " .. info.session_id
+end }
+"#;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn running_subagents_and_timers_survive_gui_reload_and_reopen() {
+    let gate = Gate::new();
+    let bone = base()
+        .core_lua(ASYNC_SUBAGENT_TOOL)
+        .reply(
+            Reply::call("subagent", json!({"task": "Audit auth", "name": "alpha"}))
+                .and_call("subagent", json!({"task": "Check billing", "name": "beta"}))
+                .and_call("subagent", json!({"task": "Inspect logs", "name": "gamma"})),
+        )
+        .reply(Reply::text("Reply one.").held_by(&gate))
+        .reply(Reply::text("Reply two.").held_by(&gate))
+        .reply(Reply::text("Reply three.").held_by(&gate))
+        .reply(Reply::text("Reply four.").held_by(&gate))
+        .start()
+        .await;
+
+    let mut gui1 = bone.gui().await;
+    gui1.send("launch three");
+    gui1.wait_lua(
+        "(function() local n = 0 for _, a in ipairs(require('bone.background').rows('agents')) do if a.status == 'running' and a.started_at then n = n + 1 end end return n == 3 end)()",
+    )
+    .await;
+    let parent = session_of(&gui1);
+    let parent_started = gui1.eval("tostring(bone.chat.session().turn.started_at)");
+    let starts_expr = "(function() local t = {} for _, a in ipairs(require('bone.background').rows('agents')) do t[#t + 1] = a.name .. '=' .. tostring(a.started_at) .. ':' .. tostring(a.status) end table.sort(t) return table.concat(t, ',') end)()";
+    let before_starts = gui1.eval(starts_expr);
+    let screen = gui1.screen();
+    assert!(screen.contains("Agents 3"), "{screen}");
+
+    assert!(gui1.inner().gui.reload_lua());
+    gui1.wait_lua(&format!("{starts_expr} == '{before_starts}'"))
+        .await;
+    assert_eq!(
+        gui1.eval("tostring(bone.chat.session().turn.started_at)"),
+        parent_started
+    );
+    let reloaded = gui1.screen();
+    assert!(reloaded.contains("Agents 3"), "{reloaded}");
+
+    drop(gui1);
+
+    let mut gui2 = bone.gui().await;
+    gui2.wait_lua("#require('bone.chats').jobs() == 3").await;
+    gui2.inner().gui.open_session(parent.clone(), true);
+    gui2.wait_lua(&format!("{starts_expr} == '{before_starts}'"))
+        .await;
+    let reopened = gui2
+        .wait_until("the GUI tray to paint all three agents", |s| {
+            s.contains("Agents 3")
+                && s.contains("alpha")
+                && s.contains("beta")
+                && s.contains("gamma")
+        })
+        .await;
+    assert!(reopened.contains("Agents 3"), "{reopened}");
+    assert_eq!(
+        gui2.eval("tostring(bone.chat.session().turn.started_at)"),
+        parent_started
+    );
+    assert_eq!(
+        gui2.eval(
+            "(function() local n = 0 for _, it in ipairs(bone.chat.items({ kind = 'tool' })) do if it.name == 'subagent' then local _, st = require('bone.agents').call_state(it) if st == 'running' then n = n + 1 end end end return n end)()"
+        ),
+        "3"
+    );
+
+    for _ in 0..4 {
+        gate.open();
+    }
+    gui2.wait_lua(
+        "(function() local n = 0 for _, a in ipairs(require('bone.background').rows('agents')) do if a.status == 'done' then n = n + 1 end end return n == 3 end)()",
+    )
+    .await;
 }

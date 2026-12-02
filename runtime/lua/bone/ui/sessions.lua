@@ -590,6 +590,13 @@ chats.watch(function(kind, ev)
   end
 end)
 
+bone.on("server/reconnected", function()
+  if panel and panel:is_open() and state then
+    refresh_list(state, panel)
+    refresh_stats(state, panel)
+  end
+end)
+
 bone.on("mouse", function(ev)
   if not panel or not panel:is_open() then return end
   local info = panel:info()

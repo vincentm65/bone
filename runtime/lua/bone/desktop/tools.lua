@@ -387,7 +387,7 @@ local ticking = {}
 -- draws it) is drawn again in a second, once however many calls it holds.
 local function running_for(t, line)
   local key = tool_key(t)
-  started[key] = started[key] or bone.now()
+  started[key] = t.started_at or started[key] or bone.now()
   local line_key = tool_key(line)
   if line.index and not ticking[line_key] then
     ticking[line_key] = true
@@ -398,7 +398,7 @@ local function running_for(t, line)
       if now and tool_key(now) == line_key then bone.chat.redraw(index) end
     end)
   end
-  return (bone.now() - started[key]) / 1000
+  return math.max(0, (bone.now() - started[key]) / 1000)
 end
 
 -- A call's line: `lead` (its dot), what it did (`spans`), and `meta` at the

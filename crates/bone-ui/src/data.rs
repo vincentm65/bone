@@ -197,10 +197,13 @@ pub fn session<L>(chat: &ChatBuffer<L>, buf: Option<usize>, current: bool) -> Js
     v["running"] = json!(chat.turn.is_some() || chat.starting);
     v["starting"] = json!(chat.starting);
     v["queue_paused"] = json!(chat.queue_paused);
-    v["turn"] = chat.turn.map_or(
-        Json::Null,
-        |t| json!({ "id": t.turn_id, "elapsed_ms": t.started.elapsed().as_millis() as u64 }),
-    );
+    v["turn"] = chat.turn.map_or(Json::Null, |t| {
+        json!({
+            "id": t.turn_id,
+            "elapsed_ms": t.elapsed().as_millis() as u64,
+            "started_at": t.started_at,
+        })
+    });
     v["items"] = json!(items.len());
     v["turns"] = json!(
         turns_of(&items, chat.omitted_turns)
@@ -223,6 +226,7 @@ pub fn sessions<L>(chats: &[ChatBuffer<L>], current: usize) -> Vec<Json> {
                 "new": c.session.is_none(),
                 "current": b == current,
                 "running": c.turn.is_some() || c.starting,
+                "started_at": c.turn.map(|t| t.started_at),
             })
         })
         .collect()

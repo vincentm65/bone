@@ -303,6 +303,8 @@ pub struct SessionMessagesResult {
     pub tool_times: BTreeMap<String, ToolTiming>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub turn_times: BTreeMap<usize, TurnTiming>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub active_tools: BTreeMap<String, u64>,
 }
 
 method!(
@@ -832,6 +834,8 @@ pub struct TurnStartedParams {
     pub images: Vec<crate::types::ImageAttachment>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

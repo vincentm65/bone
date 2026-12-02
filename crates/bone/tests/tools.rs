@@ -1114,3 +1114,154 @@ async fn the_standard_ui_shows_what_waits_for_you() {
     tui.wait_until("nothing new", |s| !statusline(s).contains("new"))
         .await;
 }
+
+const ASYNC_SUBAGENT_TOOL: &str = r#"
+bone.tool.register { name = "subagent", run = function(args, ctx)
+  local info = assert(bone.session.create({
+    title = args.task,
+    owner = { session_id = ctx.session_id, call_id = ctx.call_id, name = args.name },
+  }))
+  assert(bone.queue.add(info.session_id, args.task, "steer"))
+  return "started " .. info.session_id
+end }
+"#;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn running_subagents_and_timers_survive_reload_and_reopen() {
+    let gate = Gate::new();
+    let bone = Bone::setup()
+        .core_lua(ASYNC_SUBAGENT_TOOL)
+        .reply(
+            Reply::call("subagent", json!({"task": "Audit auth", "name": "alpha"}))
+                .and_call("subagent", json!({"task": "Check billing", "name": "beta"}))
+                .and_call("subagent", json!({"task": "Inspect logs", "name": "gamma"})),
+        )
+        .reply(Reply::text("Reply one.").held_by(&gate))
+        .reply(Reply::text("Reply two.").held_by(&gate))
+        .reply(Reply::text("Reply three.").held_by(&gate))
+        .reply(Reply::text("Reply four.").held_by(&gate))
+        .start()
+        .await;
+
+    let mut tui1 = bone.tui_sized(100, 30).await;
+    tui1.send("launch three");
+    tui1.wait_text("Agents 3").await;
+    tui1.wait_lua(
+        "(function() local n = 0 for _, a in ipairs(require('bone.background').rows('agents')) do if a.status == 'running' and a.started_at then n = n + 1 end end return n == 3 end)()",
+    )
+    .await;
+    let parent = tui1.eval("bone.chat.session().session_id");
+    let parent_started = tui1.eval("tostring(bone.chat.session().turn.started_at)");
+    let starts_expr = "(function() local t = {} for _, a in ipairs(require('bone.background').rows('agents')) do t[#t + 1] = a.name .. '=' .. tostring(a.started_at) .. ':' .. tostring(a.status) end table.sort(t) return table.concat(t, ',') end)()";
+    let before_starts = tui1.eval(starts_expr);
+
+    tui1.reload();
+    tui1.wait_text("Agents 3").await;
+    tui1.wait_lua(&format!("{starts_expr} == '{before_starts}'"))
+        .await;
+    assert_eq!(
+        tui1.eval("tostring(bone.chat.session().turn.started_at)"),
+        parent_started
+    );
+    assert_eq!(
+        tui1.eval(
+            "(function() local n = 0 for _, it in ipairs(bone.chat.items({ kind = 'tool' })) do if it.name == 'subagent' then local _, st = require('bone.agents').call_state(it) if st == 'running' then n = n + 1 end end end return n end)()"
+        ),
+        "3"
+    );
+
+    drop(tui1);
+
+    let mut tui2 = bone.tui_sized(100, 30).await;
+    tui2.press("ctrl+o");
+    tui2.wait_lua("bone.ui.panel.focused() == 'sessions'").await;
+    tui2.wait_lua("#require('bone.chats').jobs() == 3").await;
+    tui2.press("tab");
+    let sidebar = tui2
+        .wait_until("all three subagents in Processes", |s| {
+            s.contains("alpha") && s.contains("beta") && s.contains("gamma")
+        })
+        .await;
+    assert!(sidebar.contains("Processes 3"), "{sidebar}");
+    tui2.press("ctrl+o");
+
+    tui2.inner().open_session(parent.clone());
+    let screen = tui2
+        .wait_until("all three subagents in the reopened tray", |s| {
+            s.contains("Agents 3")
+                && s.contains("alpha")
+                && s.contains("beta")
+                && s.contains("gamma")
+        })
+        .await;
+    assert!(screen.contains("Agents 3"), "{screen}");
+    assert_eq!(
+        tui2.eval("tostring(bone.chat.session().turn.started_at)"),
+        parent_started
+    );
+    assert_eq!(tui2.eval(starts_expr), before_starts);
+    assert_eq!(
+        tui2.eval(
+            "(function() local n = 0 for _, it in ipairs(bone.chat.items({ kind = 'tool' })) do if it.name == 'subagent' then local _, st = require('bone.agents').call_state(it) if st == 'running' then n = n + 1 end end end return n end)()"
+        ),
+        "3"
+    );
+
+    for _ in 0..4 {
+        gate.open();
+    }
+    tui2.wait_lua(
+        "(function() local n = 0 for _, a in ipairs(require('bone.background').rows('agents')) do if a.status == 'done' then n = n + 1 end end return n == 3 end)()",
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn running_turn_and_tool_timers_survive_reopen() {
+    let bone = Bone::setup()
+        .reply(Reply::call(
+            "shell",
+            json!({"mode": "start", "command": hold("bg_done")}),
+        ))
+        .reply(Reply::call("shell", json!({"command": hold("fg_done")})))
+        .reply(Reply::text("All finished."))
+        .start()
+        .await;
+
+    let mut tui1 = bone.tui_sized(100, 24).await;
+    tui1.send("start work");
+    tui1.wait_text("Shells 1").await;
+    tui1.wait_lua(
+        "(function() for _, it in ipairs(bone.chat.items({ kind = 'tool' })) do if it.name == 'shell' and not it.done and it.started_at then return true end end return false end)()",
+    )
+    .await;
+    let parent = tui1.eval("bone.chat.session().session_id");
+    let turn_started = tui1.eval("tostring(bone.chat.session().turn.started_at)");
+    let tool_started = tui1.eval(
+        "(function() for _, it in ipairs(bone.chat.items({ kind = 'tool' })) do if it.name == 'shell' and not it.done then return tostring(it.started_at) end end end)()",
+    );
+    assert_ne!(turn_started, "nil");
+    assert_ne!(tool_started, "nil");
+
+    drop(tui1);
+
+    let mut tui2 = bone.tui_resuming(Some(parent)).await;
+    tui2.wait_text("Shells 1").await;
+    tui2.wait_lua("bone.chat.session() and bone.chat.session().running")
+        .await;
+    assert_eq!(
+        tui2.eval("tostring(bone.chat.session().turn.started_at)"),
+        turn_started
+    );
+    assert_eq!(
+        tui2.eval(
+            "(function() for _, it in ipairs(bone.chat.items({ kind = 'tool' })) do if it.name == 'shell' and not it.done then return tostring(it.started_at) end end end)()"
+        ),
+        tool_started
+    );
+    tui2.wait_lua("#require('bone.chats').jobs() == 1").await;
+
+    release(&bone, "fg_done");
+    release(&bone, "bg_done");
+    tui2.wait_text("All finished.").await;
+}

@@ -943,10 +943,8 @@ impl App {
             Ok(r) => {
                 if let Some(c) = app.chat_mut(buf).filter(|c| c.starting) {
                     c.starting = false;
-                    c.turn.get_or_insert(RunningTurn {
-                        turn_id: r.turn_id,
-                        started: Instant::now(),
-                    });
+                    c.turn
+                        .get_or_insert_with(|| RunningTurn::at(r.turn_id, None));
                 }
             }
             Err(e) => app.turn_not_started(buf, draft, format!("cannot start turn: {e}")),
@@ -1000,6 +998,7 @@ impl App {
                         if let Some(c) = app.chat_mut(buf) {
                             c.load(r.info, &r.messages, r.active_turn);
                             c.set_times(&r.tool_times, &r.turn_times);
+                            c.set_active_tools(&r.active_tools);
                             c.set_queue(r.queue, r.queue_paused);
                         }
                         if buf == app.current {
@@ -1423,6 +1422,7 @@ impl App {
                     if let Some(c) = app.chat_mut(buf) {
                         c.load(r.info, &r.messages, r.active_turn);
                         c.set_times(&r.tool_times, &r.turn_times);
+                        c.set_active_tools(&r.active_tools);
                         c.set_queue(r.queue, r.queue_paused);
                     }
                 }

@@ -9,7 +9,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use bone_proto::methods::{QueueMode, QueuedMessage};
 use bone_proto::types::{
-    ChatMessage, SessionId, SessionInfo, SessionOwner, ToolTiming, TurnId, TurnTiming,
+    ActiveTurnInfo, ChatMessage, SessionId, SessionInfo, SessionOwner, ToolCall, ToolTiming,
+    TurnId, TurnTiming,
 };
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
@@ -150,10 +151,31 @@ pub struct ActiveTurn {
     pub cancel: CancellationToken,
     pub closing: bool,
     pub after_cancel: usize,
+    pub began_at: u64,
     pub started_at: Option<u64>,
+    pub step: Option<String>,
+    pub call: Option<ToolCall>,
+    pub tokens: u64,
+    pub active_tools: BTreeMap<String, u64>,
 }
 
 impl Session {
+    pub fn active_info(&self) -> Option<ActiveTurnInfo> {
+        let a = self.active.as_ref()?;
+        Some(ActiveTurnInfo {
+            turn_id: a.turn_id,
+            started_at: a.started_at.unwrap_or(a.began_at),
+            step: a.step.clone(),
+            call: a.call.clone(),
+            tokens: a.tokens,
+        })
+    }
+
+    pub fn info_with_active(&self) -> SessionInfo {
+        let mut info = self.info.clone();
+        info.active = self.active_info();
+        info
+    }
     pub(crate) fn set_replays_reasoning(&mut self, replays_reasoning: bool) {
         if self.replays_reasoning != replays_reasoning {
             self.chars_per_token = None;
@@ -696,13 +718,13 @@ impl SessionStore {
         let mut indexed = index.and_then(|i| i.sessions().ok()).unwrap_or_default();
         let mut out: Vec<SessionInfo> = (self.files().into_iter())
             .filter_map(|(id, path)| match loaded.get(&id) {
-                Some((s, _)) => Some(s.lock().unwrap().info.clone()),
+                Some((s, _)) => Some(s.lock().unwrap().info_with_active()),
                 None => (indexed.remove(&id)).or_else(|| read_file(&path, 1).ok().map(|l| l.info)),
             })
             .collect();
         out.extend((loaded.values()).filter_map(|(s, _)| {
             let s = s.lock().unwrap();
-            s.info.incognito.then(|| s.info.clone())
+            s.info.incognito.then(|| s.info_with_active())
         }));
         out.sort_by(|a, b| b.session_id.cmp(&a.session_id));
         Ok(out)

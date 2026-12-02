@@ -5,29 +5,77 @@
 --     started_at, finished_at (ms; nil for agents only seen in a list) }
 local M = {}
 
--- session id -> agent; tool call id -> session id.
-local agents, by_call = {}, {}
+-- session id -> agent; tool call id -> session id; session id -> live event version.
+local agents, by_call, versions = {}, {}, {}
+
+-- "read_file src/main.rs", "shell cargo test", …; paths under `cwd` are
+-- shown relative to it.
+function M.call_summary(call, cwd)
+  local a = call.arguments
+  if type(a) == "string" then
+    local ok, v = pcall(bone.json.decode, a)
+    a = ok and v or nil
+  end
+  a = type(a) == "table" and a or {}
+  for _, k in ipairs({ "path", "command", "pattern", "query", "url", "task", "prompt" }) do
+    if type(a[k]) == "string" and a[k] ~= "" then
+      local v = a[k]:gsub("%s+", " ")
+      local prefix = (cwd or ""):gsub("/$", "") .. "/"
+      if #prefix > 1 and v:sub(1, #prefix) == prefix then
+        v = v:sub(#prefix + 1)
+      end
+      return call.name .. " " .. v
+    end
+  end
+  return call.name
+end
+
+local function apply_active(a, active)
+  if type(active) ~= "table" then return end
+  a.first_turn = a.first_turn or active.turn_id
+  a.status = "running"
+  a.finished_at = nil
+  a.started_at = active.started_at or a.started_at or bone.now()
+  a.step = active.step or a.step
+  if active.call then
+    a.detail = M.call_summary(active.call, a.cwd)
+  elseif active.step then
+    a.detail = active.step
+  end
+  if active.tokens and active.tokens > (a.tokens or 0) then
+    a.tokens = active.tokens
+  end
+end
 
 -- Learn an agent from its session info; a no-op without an owner.
-function M.add(info)
+-- `stale`: a live event arrived after the request this info came from.
+function M.add(info, stale)
   local o = info.owner
-  if not o or agents[info.session_id] then
-    return agents[info.session_id]
+  if not o then
+    return nil
   end
-  local a = {
-    key = "agent:" .. info.session_id,
-    id = info.session_id,
-    name = o.name or "agent",
-    -- A sub-agent's title is its whole task, often many lines; every view
-    -- draws it as one line.
-    title = (info.title or "sub-agent"):gsub("%s+", " "):match("^ ?(.-) ?$"),
-    parent = o.session_id,
-    cwd = info.cwd,
-    tokens = 0,
-  }
-  agents[info.session_id] = a
-  if o.call_id then
-    by_call[o.call_id] = info.session_id
+  local a = agents[info.session_id]
+  if not a then
+    a = {
+      key = "agent:" .. info.session_id,
+      id = info.session_id,
+      name = o.name or "agent",
+      -- A sub-agent's title is its whole task, often many lines; every view
+      -- draws it as one line.
+      title = (info.title or "sub-agent"):gsub("%s+", " "):match("^ ?(.-) ?$"),
+      parent = o.session_id,
+      cwd = info.cwd,
+      tokens = 0,
+    }
+    agents[info.session_id] = a
+    if o.call_id then
+      by_call[o.call_id] = info.session_id
+    end
+  elseif info.title then
+    a.title = info.title:gsub("%s+", " "):match("^ ?(.-) ?$")
+  end
+  if not stale and info.active then
+    apply_active(a, info.active)
   end
   return a
 end
@@ -81,9 +129,55 @@ end)
 -- chat reads this record, so a turn starting or ending draws the chat again.
 local function redraw()
   if bone.chat and bone.chat.redraw then bone.chat.redraw() end
+  if bone.gui and bone.gui.invalidate then bone.gui.invalidate() end
 end
 
 local listed -- the core's sessions were asked for once
+local syncing, sync_waiters = false, {}
+
+--- Hydrate agents from a `session/list` response; `before` (if given) is a
+--- snapshot of `versions` taken before the request was sent.
+function M.hydrate(list, before)
+  local seen = {}
+  for _, s in ipairs(list or {}) do
+    if s.owner then
+      seen[s.session_id] = true
+      local stale = before ~= nil and versions[s.session_id] ~= before[s.session_id]
+      local a = M.add(s, stale)
+      if a and not stale and not s.active and a.status == "running" then
+        a.status, a.finished_at, a.detail = "done", a.finished_at or bone.now(), "done"
+      end
+    end
+  end
+  for id, a in pairs(agents) do
+    if not seen[id] and (before == nil or versions[id] == before[id]) then
+      if a.status == "running" then
+        a.status, a.finished_at, a.detail = "done", a.finished_at or bone.now(), "done"
+      end
+    end
+  end
+  redraw()
+end
+
+--- Ask the core for its sessions and hydrate running sub-agents; concurrent
+--- callers share one in-flight request.
+function M.sync(done)
+  if done then sync_waiters[#sync_waiters + 1] = done end
+  if syncing then return end
+  syncing = true
+  local before = {}
+  for id, v in pairs(versions) do before[id] = v end
+  bone.request("session/list", {}, function(list, err)
+    syncing = false
+    local waiters = sync_waiters
+    sync_waiters = {}
+    if not err and list then
+      listed = true
+      M.hydrate(list, before)
+    end
+    for _, fn in ipairs(waiters) do fn(list, err) end
+  end)
+end
 
 --- The agent a tool call started, like for_call; one from before a restart
 --- or a reload is not known yet, so the first miss asks the core for its
@@ -91,13 +185,7 @@ local listed -- the core's sessions were asked for once
 function M.lookup(call_id)
   local a = M.for_call(call_id)
   if a or listed then return a end
-  listed = true
-  bone.request("session/list", {}, function(list)
-    for _, s in ipairs(list or {}) do
-      if s.owner then M.add(s) end
-    end
-    redraw()
-  end)
+  M.sync()
 end
 
 --- How sub-agent call `item` stands: its agent's state once the agent is
@@ -111,10 +199,13 @@ function M.call_state(item)
 end
 
 bone.on("turn/started", function(ev)
+  if ev.session_id then
+    versions[ev.session_id] = (versions[ev.session_id] or 0) + 1
+  end
   local a = agents[ev.session_id]
   if a then a.first_turn = a.first_turn or ev.turn_id end
   if a and a.status ~= "running" then
-    a.status, a.finished_at, a.started_at, a.detail, a.step = "running", nil, bone.now(), nil, nil
+    a.status, a.finished_at, a.started_at, a.detail, a.step = "running", nil, ev.started_at or bone.now(), nil, nil
     redraw()
   end
 end)
@@ -122,8 +213,14 @@ end)
 -- step: a word for what it does now (a tool's name, thinking, writing), for
 -- one-line rows; the tray's detail says more.
 bone.on("tool/started", function(ev)
+  if ev.session_id then
+    versions[ev.session_id] = (versions[ev.session_id] or 0) + 1
+  end
   local a = agents[ev.session_id]
-  if a and ev.call and ev.call.name then a.step = ev.call.name end
+  if a and ev.call then
+    if ev.call.name then a.step = ev.call.name end
+    a.detail = M.call_summary(ev.call, a.cwd)
+  end
 end)
 
 bone.on("message/delta", function(ev)
@@ -144,13 +241,22 @@ bone.on("message/completed", function(ev)
 end)
 
 bone.on("turn/finished", function(ev)
+  if ev.session_id then
+    versions[ev.session_id] = (versions[ev.session_id] or 0) + 1
+  end
   local a = agents[ev.session_id]
   if not a then
     return
   end
   local o = ev.outcome or {}
   a.status = ({ completed = "done", cancelled = "cancelled" })[o.status] or "failed"
-  a.finished_at = bone.now()
+  local t = ev.timing
+  if type(t) == "table" and t.started_at and t.duration_ms then
+    a.started_at = a.started_at or t.started_at
+    a.finished_at = t.started_at + t.duration_ms
+  else
+    a.finished_at = bone.now()
+  end
   a.detail = o.status == "completed" and "done" or o.message or a.status
   redraw()
 end)
@@ -218,5 +324,30 @@ bone.on("session/deleted", function(ev)
   agents[ev.session_id] = nil
   reports[ev.session_id] = nil
 end)
+
+-- Keep finished and running agent records across Lua reloads without flicker,
+-- then reconcile with the daemon's live state.
+local carried = bone.plugin and bone.plugin.carried and bone.plugin.carried("bone.agents")
+if type(carried) == "table" then
+  for id, a in pairs(carried.agents or {}) do
+    if type(a) == "table" and a.id then
+      agents[id] = a
+    end
+  end
+  for call, id in pairs(carried.by_call or {}) do
+    by_call[call] = id
+  end
+end
+if bone.plugin and bone.plugin.carry then
+  bone.plugin.carry("bone.agents", function()
+    return { agents = agents, by_call = by_call }
+  end)
+end
+
+bone.on("server/reconnected", function()
+  listed = false
+  M.sync()
+end)
+M.sync()
 
 return M

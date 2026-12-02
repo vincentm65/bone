@@ -9,6 +9,15 @@ local M = {}
 local agents = require("bone.agents")
 -- Finished rows the user has moved past (sent a message since).
 local cleared = {}
+local carried = bone.plugin and bone.plugin.carried and bone.plugin.carried("bone.background.cleared")
+if type(carried) == "table" then
+  for k, v in pairs(carried) do
+    if v then cleared[k] = true end
+  end
+end
+if bone.plugin and bone.plugin.carry then
+  bone.plugin.carry("bone.background.cleared", function() return cleared end)
+end
 -- The queued message being edited in the prompt: { session_id, id }.
 local editing
 
@@ -44,28 +53,6 @@ local function last_line(text)
     end
   end
   return last and (last:gsub("^%s+", ""):gsub("%s+", " ")) or nil
-end
-
--- "read_file src/main.rs", "shell cargo test", …; paths under `cwd` are
--- shown relative to it.
-local function call_summary(call, cwd)
-  local a = call.arguments
-  if type(a) == "string" then
-    local ok, v = pcall(bone.json.decode, a)
-    a = ok and v or nil
-  end
-  a = type(a) == "table" and a or {}
-  for _, k in ipairs({ "path", "command", "pattern", "query", "url", "task", "prompt" }) do
-    if type(a[k]) == "string" and a[k] ~= "" then
-      local v = a[k]:gsub("%s+", " ")
-      local prefix = (cwd or ""):gsub("/$", "") .. "/"
-      if #prefix > 1 and v:sub(1, #prefix) == prefix then
-        v = v:sub(#prefix + 1)
-      end
-      return call.name .. " " .. v
-    end
-  end
-  return call.name
 end
 
 --- The top-level session of the one on screen: the tray stays the same
@@ -297,18 +284,11 @@ bone.on("submit", function()
   end
 end)
 
--- Sub-agents (bone.agents keeps them): a rerun shows again; the step label.
+-- Sub-agents (bone.agents keeps them): a rerun shows again.
 bone.on("turn/started", function(ev)
   local a = agents.get(ev.session_id)
   if a then
     cleared[a.key] = nil
-  end
-end)
-
-bone.on("tool/started", function(ev)
-  local a = agents.get(ev.session_id)
-  if a and ev.call then
-    a.detail = call_summary(ev.call, a.cwd)
   end
 end)
 

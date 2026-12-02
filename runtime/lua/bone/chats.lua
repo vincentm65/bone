@@ -229,9 +229,8 @@ function M.note_running()
   for _, s in ipairs(bone.chat.sessions()) do
     if s.session_id and s.running and not M.live[s.session_id] then
       M.live[s.session_id] = true
-      -- Its turn began before this frontend saw it: count the clock from
-      -- the moment we noticed, rather than show no time at all.
-      M.started[s.session_id] = M.started[s.session_id] or os.time()
+      M.started[s.session_id] = (s.started_at and math.floor(s.started_at / 1000))
+        or M.started[s.session_id] or os.time()
       found = true
     end
   end
@@ -250,9 +249,11 @@ function M.jobs()
   for _, a in ipairs(agents.list()) do
     local id = a.id
     if M.live[id] then
-      M.touched[id] = M.touched[id] or os.time()
+      local started = (a.started_at and math.floor(a.started_at / 1000))
+        or M.started[id] or M.touched[id] or os.time()
+      M.touched[id] = M.touched[id] or started
       out[#out + 1] = { key = "agent:" .. id, session_id = id, title = a.name .. " · " .. (a.title or "sub-agent"),
-        detail = "running", started = M.touched[id] }
+        detail = a.detail or a.step or "running", started = started }
     end
   end
   for _, j in ipairs(out) do j.chat = agents.top(j.session_id) end
@@ -295,15 +296,42 @@ end
 
 --- The top-level sessions (sub-agents go to bone.agents): done(list, err).
 function M.fetch_list(done)
-  bone.request("session/list", {}, function(list, err)
+  local before = {}
+  for id, version in pairs(M.versions) do before[id] = version end
+  agents.sync(function(list, err)
     if err then return done(nil, err) end
-    local all = {}
+    local all, active, active_started = {}, {}, {}
     for _, s in ipairs(list or {}) do
       note(s)
-      if s.owner then
-        agents.add(s)
-      else
+      if type(s.active) == "table" then
+        active[s.session_id] = true
+        if s.active.started_at then
+          active_started[s.session_id] = math.floor(s.active.started_at / 1000)
+        end
+      end
+      if not s.owner then
         all[#all + 1] = s
+      end
+    end
+    for id in pairs(M.live) do
+      if M.versions[id] == before[id] then
+        M.live[id] = active[id]
+        if not active[id] then M.started[id] = nil end
+      end
+    end
+    for id in pairs(active) do
+      if M.versions[id] == before[id] then
+        M.live[id] = true
+        M.started[id] = active_started[id] or M.started[id] or os.time()
+      end
+    end
+    for id in pairs(active) do
+      local top = agents.top(id)
+      if top ~= id and M.versions[top] == before[top] then
+        local t = active_started[id] or M.started[id]
+        if t and (not M.started[top] or t < M.started[top]) then
+          M.started[top] = t
+        end
       end
     end
     done(all)
@@ -360,7 +388,9 @@ function M.fetch_active(done)
     for id in pairs(active) do
       if M.versions[id] == before[id] then
         M.live[id] = true
-        M.started[id] = M.started[id] or os.time()
+        local a = agents.get(id)
+        M.started[id] = (a and a.started_at and math.floor(a.started_at / 1000))
+          or M.started[id] or os.time()
       end
     end
     done()
@@ -519,9 +549,19 @@ bone.on("ask/resolved", function(ev)
   M.asks[ev.ask_id] = nil
   changed("attention", ev)
 end)
-bone.on("server/reconnected", fetch_asks)
+local function hydrate()
+  fetch_asks()
+  M.fetch_list(function(list)
+    if list then changed("turn", {}) end
+  end)
+  M.fetch_shells(function()
+    changed("shells", {})
+  end)
+end
+
+bone.on("server/reconnected", hydrate)
 bone.on("chat/shown", function(ev) M.seen(ev and ev.session_id) end)
-fetch_asks()
+hydrate()
 
 local function turn_changed(ev, running)
   local id = ev.session_id
@@ -532,7 +572,9 @@ local function turn_changed(ev, running)
   -- and the turn that picks their answers up.
   local top = agents.top(id)
   if running then
-    M.started[id] = (top == id and M.started[id]) or os.time()
+    local at = (ev.started_at and math.floor(ev.started_at / 1000)) or os.time()
+    M.started[id] = (top == id and M.started[id]) or at
+    if top ~= id and not M.started[top] then M.started[top] = at end
   elseif not M.busy(id) then
     M.started[id] = nil
   end

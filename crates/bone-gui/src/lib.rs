@@ -425,10 +425,7 @@ impl Gui {
                 if let Some(c) = gui.chats.get_mut(buf).filter(|c| c.starting) {
                     c.starting = false;
                     if let Some(turn_id) = r.turn_id {
-                        c.turn.get_or_insert(RunningTurn {
-                            turn_id,
-                            started: Instant::now(),
-                        });
+                        c.turn.get_or_insert_with(|| RunningTurn::at(turn_id, None));
                     }
                 }
             }

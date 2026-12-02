@@ -264,6 +264,9 @@ local function render(ctx)
     end
     return nil
   end
+  if live > 0 and bone.ui.refresh_in then
+    bone.ui.refresh_in(1000)
+  end
   if ui.folded and not active then
     if live == 0 then
       return nil

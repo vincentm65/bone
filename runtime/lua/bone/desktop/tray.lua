@@ -70,6 +70,9 @@ function M.node()
     leave()
     return nil
   end
+  if bg.running(all.agents) + bg.running(all.shells) > 0 then
+    bone.gui.invalidate(1000)
+  end
   if #all[ui.page] == 0 then ui.page = bg.filled()[1] or ui.page end
   local active = focused()
   -- Rows keep to one line: the layout shrinks every item of a row that is

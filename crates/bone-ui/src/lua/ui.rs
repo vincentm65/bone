@@ -28,7 +28,7 @@ pub fn session_ctx<H: Host>(h: &mut H, buf: usize) -> Json {
         "title": c.title(),
         "cwd": s.cwd,
         "running": c.turn.is_some() || c.starting,
-        "elapsed": c.turn.map(|t| t.started.elapsed().as_secs()),
+        "elapsed": c.turn.map(|t| t.elapsed().as_secs()),
         "incognito": s.incognito,
     })
 }

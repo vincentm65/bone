@@ -220,6 +220,7 @@ fn requests() {
                 },
             )]
             .into(),
+            active_tools: Default::default(),
         },
     );
     exchange::<AttachmentUpload>(
@@ -671,6 +672,7 @@ fn events() {
         text: "run the tests".into(),
         images: Vec::new(),
         source: None,
+        started_at: None,
     });
     event::<MessageDelta>(MessageDeltaParams {
         session_id: SID.into(),
@@ -781,6 +783,7 @@ fn events() {
         text: "Background job shell-1 finished after 2s: exit code 0.".into(),
         images: Vec::new(),
         source: Some("job".into()),
+        started_at: None,
     });
     event::<SessionCompacted>(SessionCompactedParams {
         session_id: SID.into(),

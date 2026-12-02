@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::data::Dep;
 
@@ -85,10 +85,37 @@ pub struct Item {
     pub part: Part,
 }
 
+fn unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct RunningTurn {
     pub turn_id: TurnId,
     pub started: Instant,
+    pub started_at: u64,
+}
+
+impl RunningTurn {
+    pub fn at(turn_id: TurnId, started_at: Option<u64>) -> Self {
+        let now_ms = unix_ms();
+        let started_at = started_at.unwrap_or(now_ms);
+        let age = Duration::from_millis(now_ms.saturating_sub(started_at));
+        let started = Instant::now().checked_sub(age).unwrap_or_else(Instant::now);
+        RunningTurn {
+            turn_id,
+            started,
+            started_at,
+        }
+    }
+
+    pub fn elapsed(&self) -> Duration {
+        let wall = unix_ms().saturating_sub(self.started_at);
+        let mono = self.started.elapsed().as_millis() as u64;
+        Duration::from_millis(wall.max(mono))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -262,10 +289,12 @@ impl<L> ChatBuffer<L> {
                 } => self.set_tool_output(call_id, content.clone(), *is_error),
             }
         }
-        self.turn = active_turn.map(|turn_id| RunningTurn {
-            turn_id,
-            started: Instant::now(),
-        });
+        let started_at = self
+            .session
+            .as_ref()
+            .and_then(|s| s.active.as_ref())
+            .map(|a| a.started_at);
+        self.turn = active_turn.map(|turn_id| RunningTurn::at(turn_id, started_at));
     }
 
     pub fn set_times(
@@ -282,8 +311,15 @@ impl<L> ChatBuffer<L> {
         }
     }
 
+    pub fn set_active_tools(&mut self, tools: &BTreeMap<String, u64>) {
+        for (call_id, &started_at) in tools {
+            let meta = self.tool_meta.entry(call_id.clone()).or_default();
+            meta.started_at = Some(started_at);
+        }
+    }
+
     pub fn turn_started(&mut self, turn_id: TurnId, text: &str) {
-        self.turn_started_with_images(turn_id, text, Vec::new(), None);
+        self.turn_started_with_images(turn_id, text, Vec::new(), None, None);
     }
 
     pub fn turn_started_with_images(
@@ -292,6 +328,7 @@ impl<L> ChatBuffer<L> {
         text: &str,
         images: Vec<bone_proto::types::ImageAttachment>,
         source: Option<String>,
+        started_at: Option<u64>,
     ) {
         if self.session.as_ref().is_some_and(|s| s.title.is_none()) {
             let title = text
@@ -302,10 +339,7 @@ impl<L> ChatBuffer<L> {
             self.session.as_mut().unwrap().title = Some(truncate(title, 80));
         }
         self.push(Entry::User(text.to_owned(), images, source));
-        self.turn = Some(RunningTurn {
-            turn_id,
-            started: Instant::now(),
-        });
+        self.turn = Some(RunningTurn::at(turn_id, started_at));
     }
 
     pub fn delta(&mut self, d: &MessageDeltaParams) {
@@ -1061,7 +1095,8 @@ pub fn apply_event<'a, L: 'a>(
         p.turn_id,
         &p.text,
         p.images.clone(),
-        p.source.clone()
+        p.source.clone(),
+        p.started_at
     ));
     on!(MessageDelta, |c, p| c.delta(&p));
     on!(MessageCompleted, |c, p| c.message_completed(&p));

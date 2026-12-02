@@ -245,6 +245,7 @@ impl Index {
                 pinned: r.get(6)?,
                 archived: r.get(7)?,
                 incognito: false,
+                active: None,
             })
         });
         let rows = rows.map_err(err)?.filter_map(|r| r.ok());
