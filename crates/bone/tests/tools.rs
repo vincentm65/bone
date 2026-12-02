@@ -901,7 +901,7 @@ async fn the_turn_footer_comes_from_the_core_not_the_statusline() {
     );
     let status = statusline(&screen);
     assert!(
-        status.contains("curr") && !status.contains("worked") && !status.contains("finished at"),
+        status.contains("ctx") && !status.contains("worked") && !status.contains("finished at"),
         "completed timing belongs in the transcript only: {status}"
     );
     assert_eq!(tui.eval("bone.util.duration(65)"), "1m 05s");
@@ -966,10 +966,10 @@ async fn agents_spend_is_separate_and_scoped_to_the_root_chat() {
     tui.send("go");
     let screen = tui
         .wait_until("the root's total and its agents' spend", |s| {
-            s.contains("total 1.1k") && s.contains("agents 660")
+            s.contains("session 1.1k") && s.contains("agents 660")
         })
         .await;
-    assert!(screen.contains("curr 400"), "{screen}");
+    assert!(screen.contains("ctx 400"), "{screen}");
     let first = tui.eval("bone.chat.session().session_id");
 
     let child = tui.eval("(function() for _, a in ipairs(require('bone.agents').list()) do if a.title == 'child' then return a.id end end end)()");
@@ -977,7 +977,7 @@ async fn agents_spend_is_separate_and_scoped_to_the_root_chat() {
         "bone.request('session/compact', {{ session_id = '{child}' }})"
     ));
     let screen = tui.wait_text("agents 783").await;
-    assert!(screen.contains("total 1.1k"), "{screen}");
+    assert!(screen.contains("session 1.1k"), "{screen}");
 
     tui.send("/new");
     tui.wait_lua(&format!("bone.chat.session().session_id ~= '{first}'"))
@@ -985,7 +985,7 @@ async fn agents_spend_is_separate_and_scoped_to_the_root_chat() {
     tui.send("again");
     let screen = tui
         .wait_until("the second chat's own spend", |s| {
-            s.contains("total 33") && s.contains("agents 6.6k")
+            s.contains("session 33") && s.contains("agents 6.6k")
         })
         .await;
     assert!(!screen.contains("agents 783"), "{screen}");
@@ -995,12 +995,12 @@ async fn agents_spend_is_separate_and_scoped_to_the_root_chat() {
         .wait_until("the first chat's spend", |s| s.contains("agents 783"))
         .await;
     assert!(
-        screen.contains("total 1.1k") && !screen.contains("6.6k"),
+        screen.contains("session 1.1k") && !screen.contains("6.6k"),
         "{screen}"
     );
 
     let mut resumed = bone.tui_resuming(Some(first)).await;
-    let screen = resumed.wait_text("total 1.1k").await;
+    let screen = resumed.wait_text("session 1.1k").await;
     assert!(
         !screen.contains("agents"),
         "history is not this run's spend: {screen}"

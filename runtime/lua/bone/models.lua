@@ -24,6 +24,34 @@ function M.label(provider, model)
   return (not provider or provider == model) and model or (provider .. " · " .. model)
 end
 
+local function is_gui()
+  return require("bone.keylabel").is_gui()
+end
+
+--- Whether `p` (of model/list) would be refused for want of a key. A Lua
+--- provider type (claude_code, codex, …) signs in its own way, and a server
+--- on this machine takes none.
+function M.missing_key(p)
+  if not p or p.has_key or (p.type and p.type ~= "") then return false end
+  local url = p.base_url or ""
+  return not (url:find("://localhost") or url:find("://127%.") or url:find("://%[::1%]") or url:find("://0%.0%.0%.0"))
+end
+
+-- The terminal remembers which models were added by hand, to mark them: the
+-- provider's list itself does not say. State "models": { custom = { ["p/m"] = true } }.
+local function custom_models()
+  if is_gui() then return {} end
+  local state = bone.state.load("models")
+  return type(state) == "table" and type(state.custom) == "table" and state.custom or {}
+end
+
+local function set_custom(provider, model, on)
+  if is_gui() then return end
+  local all = custom_models()
+  all[provider .. "/" .. model] = on or nil
+  bone.state.save("models", { custom = all })
+end
+
 -- model/list for the on-screen chat, its provider first: cb(providers).
 local function list(cb)
   bone.model.list(function(providers, err)
@@ -40,12 +68,22 @@ end
 --- Switch the on-screen chat to `model` of `provider` (nil: the chat's).
 function M.use(provider, model)
   pending = model
-  bone.request("model/use", { session_id = (bone.chat.session() or {}).session_id, provider = provider, model = model },
-    function(all, err)
-      pending, last = nil, nil
-      bone.notify(err and ("cannot switch the model: " .. tostring(err))
-        or ("model: " .. M.label((all or {}).provider or provider, model)), err and "error" or nil)
-    end)
+  local function send()
+    bone.request("model/use", { session_id = (bone.chat.session() or {}).session_id, provider = provider, model = model },
+      function(all, err)
+        pending, last = nil, nil
+        local name = M.label((all or {}).provider or provider, model)
+        bone.notify(err and ("cannot switch the model: " .. tostring(err))
+          or ((is_gui() and "model: " or "Saved · Model = ") .. name), err and "error" or nil)
+      end)
+  end
+  if provider or is_gui() then return send() end
+  -- /model NAME: a name the list lacks is a custom one.
+  list(function(providers)
+    local p = current(providers)
+    if p and not index(p.models, model) then set_custom(p.name, model, true) end
+    send()
+  end)
 end
 
 --- The chat's provider's next model (step -1: the one before), round its list.
@@ -72,17 +110,87 @@ function M.remove(model)
     end
     bone.settings.set("providers." .. p.name .. ".models", rest, function(_, err)
       last = nil
+      if not err then set_custom(p.name, model, false) end
       bone.notify(err and ("cannot save: " .. tostring(err)) or ("removed " .. model), err and "error" or nil)
     end)
   end)
+end
+
+-- The longest of the picker's hints that fits, the way out always last.
+local function footer_for(width)
+  for _, hint in ipairs({
+    "type to filter or name a model to add · enter switch · esc close",
+    "type to filter or add · enter switch · esc close",
+    "enter switch · esc close",
+  }) do
+    if bone.text.width(hint) <= width then return hint end
+  end
+  return "esc close"
+end
+
+-- bone.ui.select, in the terminal: kept over the chat (off the prompt and
+-- status rows), home/end, and `question(match)` may name a reason to ask
+-- before a choice is taken (enter goes on, esc returns to the list). The
+-- select gives no handle on its window, so its popup is wrapped as it opens.
+local function select_in_chat(opts, question)
+  if is_gui() then return bone.ui.select({}, opts) end
+  local page, asking
+  local view, popup = bone.ui.windows.select, bone.ui.popup
+  bone.ui.windows.select = function(p)
+    page = p
+    return view and view(p)
+  end
+  bone.ui.popup = function(spec)
+    local lines, on_key = spec.lines, spec.on_key
+    spec.anchor = "chat"
+    spec.lines = lines and function(ctx)
+      local w = math.max(math.min(opts.width or 100, ctx.width - 4), 10)
+      if asking then
+        local body = bone.text.wrap({ { asking.text, "WarningMsg" } }, w - 4)
+        return bone.ui.box(body, { title = opts.prompt, width = w })
+      end
+      opts.footer = footer_for(w - 4)
+      return lines(ctx)
+    end
+    spec.on_key = function(k)
+      if asking then
+        if k == "enter" then
+          local match = asking.match
+          asking = nil
+          page.finish(match)
+        elseif k == "esc" or k == "ctrl+c" then
+          asking = nil
+        end
+        return true
+      end
+      local matches = page.matches()
+      if k == "home" then
+        page.st.sel = 1
+      elseif k == "end" then
+        page.st.sel = math.max(#matches, 1)
+      else
+        local match = k == "enter" and matches[page.st.sel]
+        local text = match and question(match)
+        if not text then return on_key(k) end
+        asking = { text = text, match = match }
+      end
+      return true
+    end
+    return popup(spec)
+  end
+  local ok, picker = pcall(bone.ui.select, {}, opts)
+  bone.ui.windows.select, bone.ui.popup = view, popup
+  if not ok then error(picker, 0) end
+  return picker
 end
 
 --- The picker: the chat's provider's models (the one in use marked), with
 --- a row to add what is typed; under them, the other providers' models.
 function M.pick()
   local here
+  local by_name = {}
   local function trim(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
-  local picker = bone.ui.select({}, {
+  local picker = select_in_chat({
     prompt = "Model",
     loading = true,
     empty = "no model provider is configured",
@@ -94,21 +202,35 @@ function M.pick()
         return "+ add " .. query, here.name
       end
     end,
-    on_create = function(query) M.use(here.name, trim(query)) end,
+    on_create = function(query)
+      set_custom(here.name, trim(query), true)
+      M.use(here.name, trim(query))
+    end,
     on_choice = function(it)
       if it and it.edit then return require("bone.config").open("providers") end
       if it and not it.current then M.use(it.provider, it.model) end
     end,
     footer = "type to filter or name a model to add · enter switch · esc close",
-  })
+  }, function(match)
+    if match.create then
+      return trim(match.create) .. " is not in the provider's list · enter add anyway · esc back"
+    end
+    local it = match.item
+    if it.provider and not it.current and M.missing_key(by_name[it.provider]) and it.provider ~= (here or {}).name then
+      return it.provider .. " has no API key · enter switch anyway · esc cancel"
+    end
+  end)
   list(function(providers)
     here = current(providers)
     local items = {}
+    local custom = custom_models()
     for _, p in ipairs(providers) do
+      by_name[p.name] = p
       for _, m in ipairs(p.models) do
         local on = p.current and m == p.model
         items[#items + 1] = { provider = p.name, model = m, current = on,
-          text = (on and "● " or "  ") .. (p.current and m or M.label(p.name, m)),
+          text = (on and "● " or "  ") .. (p.current and m or M.label(p.name, m))
+            .. (custom[p.name .. "/" .. m] and " (custom)" or ""),
           section = p.current and p.name or "Other providers" }
       end
     end
@@ -121,9 +243,11 @@ end
 function M.complete(token)
   if not last then list(function() end) end
   local p, out = current(last), {}
+  local custom = custom_models()
   for _, m in ipairs(p and p.models or {}) do
     if m:sub(1, #token) == token then
-      out[#out + 1] = { value = m, desc = m == p.model and "in use" or nil }
+      local mine = custom[p.name .. "/" .. m] and "(custom)" or nil
+      out[#out + 1] = { value = m, desc = m == p.model and (mine and "in use (custom)" or "in use") or mine }
     end
   end
   return out

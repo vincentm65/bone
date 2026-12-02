@@ -33,6 +33,38 @@ local function doc_sections()
   return out
 end
 
+-- The first paragraph in a document's lines, as plain text: what the Docs
+-- tab says an entry is about. nil when there is none.
+local function summary(lines)
+  local out, code = {}, false
+  for _, l in ipairs(lines) do
+    local fence = l:match("^%s*```")
+    if fence then code = not code end
+    local prose = not (fence or code or l:match("^%s*$") or l:match("^#") or l:match("^%s*[|<!]"))
+    if prose then
+      out[#out + 1] = l:match("^%s*(.-)%s*$")
+    elseif #out > 0 then
+      break
+    end
+  end
+  if #out == 0 then return nil end
+  local text = table.concat(out, " "):gsub("%[(.-)%]%(.-%)", "%1"):gsub("[`*]", ""):gsub("^[-+>] ", "")
+  return text
+end
+
+-- A whole guide: its title and first paragraph.
+local function about(d)
+  local lines, title = {}, nil
+  for line in (d.text .. "\n"):gmatch("(.-)\n") do
+    lines[#lines + 1] = line
+    title = title or line:match("^#+%s+(.*)$")
+  end
+  local text = summary(lines)
+  title = title and title:gsub("`", "")
+  if title and text then return title .. ": " .. text end
+  return title or text
+end
+
 --- Section `best` of `secs` with its subsections: text, title.
 function M.section(secs, best)
   local s, lines = secs[best], {}
@@ -93,12 +125,15 @@ M.KEYS = {
   { "ctrl+v", "paste clipboard image or text", "Messaging", action = "paste", gui_only = true },
   { "alt+enter / shift+enter / ctrl+j", "insert a new line", "Messaging", tui_only = true },
   { "shift+enter / alt+enter", "insert a new line", "Messaging", gui_only = true },
-  { "ctrl+c", "cancel the turn, clear the prompt, or press twice to quit", "Messaging", tui_only = true },
+  { "ctrl+c", "stop the running turn; else clear the draft (ctrl+z restores it); on an empty prompt press twice to quit", "Messaging", tui_only = true },
   { "ctrl+c", "cancel the running turn (when no text is selected)", "Messaging", action = "interrupt", gui_only = true },
   { "up / down", "move in the prompt or recall message history", "Messaging" },
   { "tab", "complete the selected slash command", "Messaging" },
-  { "esc", "dismiss suggestions or clear the prompt", "Messaging" },
-  { "ctrl+o", "open an earlier session", "Sessions", action = "sessions" },
+  { "esc", "close the / menu or dismiss a suggestion or message, else stop the running turn (never clears the draft)", "Messaging", tui_only = true },
+  { "esc", "dismiss suggestions or clear the prompt", "Messaging", gui_only = true },
+  { "ctrl+d", "quit on an empty prompt", "Messaging", tui_only = true },
+  { "ctrl+o", "open an earlier session", "Sessions", action = "sessions", gui_only = true },
+  { "enter", "reopen the last chat", "Sessions", context = "on an empty new chat", tui_only = true },
   { "ctrl+n", "start a new session", "Sessions", action = "new_chat" },
   { "f1", "open this help browser", "Sessions", action = "help" },
   { "f6 / shift+f6", "move the keys to the next / previous area: the prompt, each panel (the lit bar shows where they are)", "Sessions", tui_only = true },
@@ -118,7 +153,7 @@ M.KEYS = {
   { "ctrl+c", "copy selected text", "Reading", action = "copy", gui_only = true },
   { "down", "focus queued messages, sub-agents and shell jobs", "Tray", context = "on an empty prompt" },
   { "up", "edit the last queued message", "Tray", context = "on an empty prompt" },
-  { "ctrl+b", "fold or expand the tray", "Tray", tui_only = true },
+  { "ctrl+b", "open or close the tray", "Tray", tui_only = true },
   { "tab", "switch between Queue, Agents and Jobs", "Tray", context = "in the tray" },
   { "enter", "edit a queued message, open an agent or a shell terminal", "Tray", context = "in the tray" },
   { "c", "cancel the selected agent or shell job", "Tray", context = "in the tray" },
@@ -127,28 +162,33 @@ M.KEYS = {
   { "d / r", "drop the selected message / resume a paused queue", "Tray", context = "in Queue", tui_only = true },
   { "d", "drop the selected queued message", "Tray", context = "in Queue", gui_only = true },
   { "esc", "return to the main session when the prompt is empty", "Tray", context = "in a sub-agent" },
+  { "ctrl+z / ctrl+_", "undo the last edit in the prompt, or bring back a draft ctrl+c cleared", "Editing", tui_only = true },
+  { "ctrl+y", "redo the last undone edit in the prompt", "Editing", tui_only = true },
   { "ctrl+z", "undo the last edit in the prompt", "Editing", action = "undo", gui_only = true },
   { "ctrl+shift+z", "redo the last undone edit in the prompt", "Editing", gui_only = true,
     gui_key = function()
       return keylabel.os() == "macos" and keylabel.binding("redo") or (keylabel.binding("redo") .. " / ctrl+y")
     end },
   { "ctrl+a", "select all text in the prompt", "Editing", action = "select_all", gui_only = true },
-  { "ctrl+left / ctrl+right", "move by word (also alt+left / alt+right)", "Editing", tui_only = true },
+  { "ctrl+left / ctrl+right", "move by word (also alt+left / alt+right and alt+b / alt+f)", "Editing", tui_only = true },
   { "alt+left / alt+right", "move by word", "Editing", gui_only = true,
     gui_key = function()
       return keylabel.os() == "macos" and "alt+left / alt+right" or "ctrl+left / ctrl+right"
     end },
-  { "home / end", "start or end of line (also ctrl+a / ctrl+e)", "Editing", tui_only = true },
+  { "home / end", "start or end of line (also ctrl+a / ctrl+e); end at the end of the draft jumps to the bottom of the chat", "Editing", tui_only = true },
   { "home / end", "start or end of line", "Editing", gui_only = true,
     gui_key = function()
       return keylabel.os() == "macos" and "super+left / super+right" or "home / end"
     end },
   { "ctrl+w / alt+backspace", "delete the word before the cursor", "Editing", tui_only = true },
   { "alt+backspace", "delete the word before the cursor", "Editing", action = "delete_word", gui_only = true },
-  { "ctrl+u / ctrl+k", "delete to the start or end of the line", "Editing" },
+  { "ctrl+u / ctrl+k", "delete to the start or end of the line; ctrl+u at the start of a line joins it to the one above", "Editing", tui_only = true },
+  { "ctrl+u / ctrl+k", "delete to the start or end of the line", "Editing", gui_only = true },
   { "ctrl+p", "move focus to the next panel", "Panels", tui_only = true },
   { "tab / shift+tab", "move to the next or previous panel", "Panels", context = "in a panel" },
-  { "esc", "return focus to the prompt", "Panels", context = "in a panel" },
+  { "ctrl+o", "show or hide the chats sidebar (earlier sessions)", "Panels", tui_only = true },
+  { "esc", "clear the panel's search, then go back to the prompt (a floating panel closes)", "Panels", context = "in a panel", tui_only = true },
+  { "esc", "return focus to the prompt", "Panels", context = "in a panel", gui_only = true },
 }
 
 --- The tabs of the browser.
@@ -209,24 +249,30 @@ function M.list(tab, query)
   local all = {}
   do
     if tab == 1 then
+      -- The terminal's list is the / menu's: twins share a row, and aliases
+      -- show beside the name.
       local cmds = {}
-      for _, c in ipairs(bone.cmd.list()) do cmds[#cmds + 1] = c end
+      for _, c in ipairs(gui and bone.cmd.list() or require("bone.menu").commands()) do cmds[#cmds + 1] = c end
       table.sort(cmds, bone.util.command_less)
       for _, c in ipairs(cmds) do
         local aliases = #c.aliases > 0 and ("aliases: " .. table.concat(c.aliases, ", ")) or "Slash command"
-        all[#all + 1] = { label = "/" .. c.name, desc = c.desc or "", meta = aliases, command = c.name }
+        all[#all + 1] = { label = "/" .. c.name, desc = c.desc or "", meta = aliases, command = c.name,
+          aliases = not gui and #c.aliases > 0 and table.concat(c.aliases, " ") or nil }
       end
     elseif tab == 2 then
       all = keys
     else
       -- Only this tab parses the docs (the others ask on every keystroke).
       for _, d in ipairs(bone._docs) do
+        local text = not gui and about(d)
         all[#all + 1] = d.plugin
-          and { label = d.name, desc = "Read the " .. d.name .. " plugin's guide", doc = d, meta = "Plugin" }
-          or { label = d.name .. ".md", desc = "Read the complete " .. d.name .. " guide", topic = d.name, meta = "Full guide" }
+          and { label = d.name, desc = text or "Read the " .. d.name .. " plugin's guide", doc = d, meta = "Plugin" }
+          or { label = d.name .. ".md", desc = text or "Read the complete " .. d.name .. " guide", topic = d.name, meta = "Full guide" }
       end
       for i, s in ipairs(doc_sections()) do
-        all[#all + 1] = { label = s.title:gsub("`", ""), desc = "Read this section of " .. file(s.doc), meta = file(s.doc), section = i }
+        local title = s.title:gsub("`", "")
+        local text = not gui and summary(s.lines)
+        all[#all + 1] = { label = title, desc = text or "Read this section of " .. file(s.doc), meta = file(s.doc), section = i }
       end
     end
   end
@@ -249,7 +295,18 @@ end
 --- goes to read(text, title). Returns whether the browser should close.
 function M.choose(it, read)
   if it and it.command then
-    bone.prompt.set("/" .. it.command .. " ")
+    local line = "/" .. it.command .. " "
+    if keylabel.is_gui() then
+      bone.prompt.set(line)
+      return true
+    end
+    -- An edit, not prompt.set, so ctrl+z brings back a draft this replaces.
+    local draft = bone.prompt.get()
+    bone.prompt.set_range(0, #draft, line)
+    if draft:find("%S") and not draft:match("^%s*/") then
+      bone.prompt.history_add(draft)
+      bone.notify("draft replaced · ctrl+z undo")
+    end
     return true
   elseif it and it.section then
     -- Use this exact section, rather than searching a duplicate heading.
@@ -283,9 +340,28 @@ function M.open()
     return out
   end
 
+  -- The footer: the least useful hints go first when it is narrow, and
+  -- "esc close" always stays.
+  local function hints(width)
+    local parts = { "tab/←→ tabs", "↑↓ move", "enter choose", "ctrl+u clear", "esc close" }
+    for _, drop in ipairs({ "ctrl+u clear", "↑↓ move", "tab/←→ tabs", "enter choose" }) do
+      if bone.text.width(table.concat(parts, " · ")) <= width then break end
+      for i, part in ipairs(parts) do
+        if part == drop then
+          table.remove(parts, i)
+          break
+        end
+      end
+    end
+    return table.concat(parts, " · ")
+  end
+
   local function render(ctx)
-    local w = math.min(100, math.max(4, ctx.width - 4))
-    local h = math.min(28, math.max(1, ctx.height - 2))
+    -- A small terminal gets the whole screen: a margin would show pieces of
+    -- the chat and the prompt around the box.
+    local small = ctx.width < 90 or ctx.height < 26
+    local w = math.max(4, small and ctx.width or math.min(100, ctx.width - 4))
+    local h = math.max(1, small and ctx.height or math.min(28, ctx.height - 2))
     local inner = w - 4
     if h < 8 or inner < 12 then
       return { clip({ { "Help · esc close", "Accent" } }, ctx.width) }
@@ -303,20 +379,36 @@ function M.open()
       clip({ { "Search  ", "Accent" }, { st.query == "" and "type to filter…" or st.query, st.query == "" and "Dim" or "Normal" }, { "▏", "Accent" } }, inner),
       { { string.rep("─", inner), "PopupBorder" } },
     }
-    local details = h >= 16 and 4 or 0
-    st.rows = h - 2 - #body - details - 1
+    -- Under the list, the selected entry in full: its description wraps as
+    -- far as the height allows.
+    local it = list[st.sel]
+    local wrapped, shown = {}, 0
+    if h >= 12 then
+      local description = it and it.desc or "Try a command name, alias, shortcut or documentation topic."
+      wrapped = bone.text.wrap({ { description, "Normal" } }, inner)
+      shown = math.max(2, math.min(#wrapped, h - 12))
+    end
+    st.rows = h - 6 - (shown > 0 and shown + 2 or 0)
     local first = math.max(1, st.sel - st.rows + 1)
-    local label_w = math.min(28, math.floor(inner * 0.4))
+    -- As wide as the longest name here, leaving most of the row to the text.
+    local label_w = 8
+    for _, entry in ipairs(list) do
+      label_w = math.max(label_w, bone.text.width(entry.label) + (entry.aliases and bone.text.width(entry.aliases) + 2 or 0))
+    end
+    label_w = math.min(label_w, math.floor(inner * 0.45))
     if #list == 0 then
       body[#body + 1] = clip({ { "No matches. ctrl+u clears the search.", "Dim" } }, inner)
     else
       for i = first, math.min(#list, first + st.rows - 1) do
-        local it, selected = list[i], i == st.sel
-        local label = bone.text.truncate(it.label, label_w)
+        local entry, selected = list[i], i == st.sel
+        local label = bone.text.truncate(entry.label, label_w)
+        local left = label_w - bone.text.width(label)
+        local aliases = entry.aliases and left > 3 and "  " .. bone.text.truncate(entry.aliases, left - 2) or ""
         local row = clip({
           { selected and "› " or "  ", selected and "Accent" or "Dim" },
-          { label .. string.rep(" ", label_w - bone.text.width(label)), selected and "Accent" or "Normal" },
-          { "  " .. (st.tab == 3 and it.meta or it.desc), "Dim" },
+          { label, selected and "Accent" or "Normal" },
+          { aliases, "Dim" },
+          { string.rep(" ", left - bone.text.width(aliases)) .. "  " .. entry.desc, "Dim" },
         }, inner)
         if selected then
           local text = ""
@@ -327,20 +419,24 @@ function M.open()
       end
     end
     while #body < 3 + st.rows do body[#body + 1] = {} end
-    if details > 0 then
-      local it = list[st.sel]
-      body[#body + 1] = clip({ { it and (it.label .. " ") or "", "Accent" }, { string.rep("─", inner), "PopupBorder" } }, inner)
-      local description = it and it.desc or "Try a command name, alias, shortcut or documentation topic."
-      local wrapped = bone.text.wrap({ { description, "Normal" } }, inner)
-      body[#body + 1] = wrapped[1] or {}
-      body[#body + 1] = wrapped[2] or {}
+    local pos = #list > 0 and (st.sel .. "/" .. #list) or "0 matches"
+    if shown > 0 then
+      local name = bone.text.truncate(it and (it.label .. " ") or "", inner)
+      body[#body + 1] = { { name, "Accent" }, { string.rep("─", inner - bone.text.width(name)), "PopupBorder" } }
+      for i = 1, shown do
+        local line = wrapped[i] or {}
+        if i == shown and #wrapped > shown then
+          line = clip({ { (line[1] and line[1][1] or ""):gsub("%s+$", ""), "Normal" } }, inner - 1)
+          line[#line + 1] = { "…", "Normal" }
+        end
+        body[#body + 1] = line
+      end
       local meta = it and it.meta or ""
       if it and it.command then meta = meta .. " · enter puts it in the prompt" end
       if st.tab == 2 then meta = meta .. (it and it.doc and " · enter opens its guide" or " · enter opens the keys guide") end
-      local pos = #list > 0 and (st.sel .. "/" .. #list) or "0 matches"
       body[#body + 1] = clip({ { pos .. "  ·  " .. meta, "Dim" } }, inner)
     end
-    body[#body + 1] = clip({ { inner >= 68 and "tab/←→ tabs · ↑↓ move · enter choose · ctrl+u clear · esc close" or "tab tabs · ↑↓ move · enter · esc", "Dim" } }, inner)
+    body[#body + 1] = clip({ { hints(inner), "Dim" } }, inner)
     return bone.ui.box(body, { title = "bone / help", width = w })
   end
 

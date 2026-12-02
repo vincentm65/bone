@@ -184,7 +184,7 @@ async fn the_providers_page_uses_edits_resets_adds_and_deletes() {
         saved(&bone)["provider"] == "ds"
     })
     .await;
-    tui.wait_text("d1 | curr").await;
+    tui.wait_text("d1 · ctx").await;
     tui.press("e");
     tui.wait_text("Reasoning effort").await;
     tui.press("enter ctrl+u");
@@ -509,7 +509,7 @@ async fn the_catalog_installs_updates_and_removes_packages() {
     tui.press("space a enter");
     tui.wait_text("install 2 selected packages?").await;
     tui.press("y");
-    tui.wait_text("installed 2 packages").await;
+    tui.wait_text("installed 1, reinstalled 1 packages").await;
     assert!(bone.config_path("plugins/demo_two/tui.lua").is_file());
     assert_eq!(tui.eval("demo_two_loaded"), "true");
     assert_eq!(tui.eval("demo_loaded"), "2");

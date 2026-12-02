@@ -100,6 +100,8 @@ async fn lua_draws_the_statusline_and_divider_and_a_broken_one_is_reported() {
         "{screen}"
     );
     assert!(screen.contains("[40]====="), "{screen}");
+    // Wide enough for the sessions sidebar to dock; narrower, it floats.
+    tui.resize(80, 10);
     tui.press("ctrl+o");
     tui.wait_text("panel").await;
     tui.press("escape");

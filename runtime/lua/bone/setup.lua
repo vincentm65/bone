@@ -67,6 +67,12 @@ function M.row_parts(r)
   return "Edit " .. r.label, r.aside or ""
 end
 
+-- What was saved, said as settings say it; the desktop keeps its own words.
+local function said(tui_text, gui_text)
+  if require("bone.keylabel").is_gui() then return gui_text end
+  return tui_text
+end
+
 -- Whether `url` is a server on this machine.
 local function is_local(url)
   url = url or ""
@@ -111,6 +117,8 @@ end
 --- dismissed before. An empty provider list can still mean one from
 --- BONE_BASE_URL, so the core's health check decides.
 function M.first_run()
+  -- Loaded now so that it gets what a Lua reload hands over (its last tab).
+  require("bone.settings_page")
   bone.on("ready", function()
     -- A plugin whose core.lua failed was left out of the core: say which.
     bone.request("plugin/list", {}, function(list)
@@ -347,7 +355,8 @@ function M.page(opts, hooks)
           return install()
         end
         M.none = false
-        say("saved " .. f.name .. (f.model ~= "" and (" (" .. f.model .. ")") or "") .. " as the provider")
+        local chosen = f.name .. (f.model ~= "" and (" (" .. f.model .. ")") or "")
+        say(said("Saved · Provider = " .. chosen, "saved " .. chosen .. " as the provider"))
         verify()
       end)
     end
@@ -362,7 +371,7 @@ function M.page(opts, hooks)
         st.log = {}
         return redraw()
       end
-      finish(saving, "saved " .. f.name)
+      finish(saving, said("Added provider " .. f.name, "saved " .. f.name))
       if f.key == "" then
         return after_key()
       end
@@ -370,7 +379,7 @@ function M.page(opts, hooks)
         if kerr then
           say("error: the key was not saved: " .. M.plain_error(kerr), "error")
         else
-          say("saved the key")
+          say(said("Saved · API key = saved", "saved the key"))
         end
         after_key()
       end)

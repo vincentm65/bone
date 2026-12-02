@@ -44,7 +44,7 @@ async fn full_turn_with_approval_then_resume() {
     let mut tui = bone.tui().await;
     tui.send("run it");
     tui.wait_until("the approval popup and usage", |s| {
-        s.contains("Allow shell?") && s.contains("curr 900")
+        s.contains("Allow shell?") && s.contains("ctx 900")
     })
     .await;
     assert_eq!(tui.context(), "popup");
@@ -55,7 +55,7 @@ async fn full_turn_with_approval_then_resume() {
         })
         .await;
     assert!(
-        screen.contains("shell echo hello") && screen.contains("curr 1.5k"),
+        screen.contains("shell echo hello") && screen.contains("ctx 1.5k"),
         "{screen}"
     );
 
@@ -64,7 +64,7 @@ async fn full_turn_with_approval_then_resume() {
     let mut again = bone.tui_resuming(None).await;
     let screen = again
         .wait_until("the resumed chat", |s| {
-            s.contains("counted to 9") && s.contains("curr 1.5k")
+            s.contains("counted to 9") && s.contains("ctx 1.5k")
         })
         .await;
     assert!(screen.contains("› run it"), "{screen}");

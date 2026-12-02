@@ -195,6 +195,37 @@ end, {
 cmd("quit", function()
   bone.action("quit")
 end, { desc = "quit bone", aliases = { "exit", "q" } })
+-- /theme, /jobs and /agents are the terminal's: its colorschemes and its tray.
+if not keylabel.is_gui() then
+  local theme = require("bone.theme_picker")
+  theme.define()
+  cmd("theme", function(c)
+    local name = c.args:match("^%s*(.-)%s*$")
+    if name == "" then return theme.open() end
+    for _, n in ipairs(theme.names()) do
+      if n == name then return theme.keep(name) end
+    end
+    bone.notify("no theme named " .. name .. " · /theme to pick one", "error")
+  end, {
+    desc = "pick colors with a live preview; /theme NAME",
+    aliases = { "colors" },
+    complete = function() return theme.names() end,
+  })
+
+  local function tray_command(name, page, desc, none)
+    cmd(name, function()
+      -- Deferred: the prompt changing (the command line clearing) leaves the tray.
+      bone.defer(0, function()
+        local tray = require("bone.ui.tray")
+        if #tray.rows(page) == 0 then return bone.notify(none) end
+        tray.enter(page)
+      end)
+    end, { desc = desc })
+  end
+  tray_command("jobs", "shells", "go to this chat's shell jobs, below the prompt", "no shell jobs in this chat")
+  tray_command("agents", "agents", "go to this chat's sub-agents, below the prompt", "no sub-agents in this chat")
+end
+
 local function session_id()
   local s = bone.chat.session()
   return s and s.session_id

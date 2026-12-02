@@ -249,7 +249,16 @@ async fn slash_attach_multiple_detach_and_failed_send_preserve_draft() {
     assert_eq!(tui.prompt_text(), "explain this error");
     assert_eq!(tui.image_count(), 1);
     assert!(bone.model.requests().is_empty());
+    // Esc keeps the draft; ctrl+c clears it, images too, and ctrl+z brings it back.
     tui.press("esc");
+    assert_eq!(tui.image_count(), 1);
+    tui.press("ctrl+c");
+    assert_eq!(tui.image_count(), 0);
+    assert_eq!(tui.prompt_text(), "");
+    tui.press("ctrl+z");
+    assert_eq!(tui.image_count(), 1);
+    assert_eq!(tui.prompt_text(), "explain this error");
+    tui.press("ctrl+c");
     assert_eq!(tui.image_count(), 0);
     attach(&mut tui).await;
     tui.send("/detach all");

@@ -7,14 +7,16 @@ local p = {
   bg = "#000000", side = "#0a0a0a", panel = "#0f0f0f", raised = "#1a1a1a",
   -- Hairlines: white at 8% (a divider) and 14% (an outline) on black.
   line = "#141414", border = "#262626",
-  fg = "#ededed", muted = "#a1a1a1", dim = "#7a7a7a",
+  fg = "#ededed", muted = "#b0b0b0", dim = "#8a8a8a",
+  -- Code block bars and tool output gutters: visible, quieter than text.
+  gutter = "#555555",
   blue = "#4c8dff",
   green = "#5fd08a", yellow = "#f0b84a", orange = "#f0b84a", red = "#ff6b6b",
   -- Syntax only (shell lines).
   cyan = "#9ccfdd",
   bubble = "#1a1a1a",
   -- The selected row of a list.
-  selection = "#2a2a2a",
+  selection = "#363636",
   diff_add = "#7ee787", diff_add_bg = "#172b23", diff_del = "#ff7b72", diff_del_bg = "#34212a",
 }
 
@@ -36,7 +38,9 @@ hl("InputPrompt", { fg = p.muted, bg = p.panel })
 hl("PromptBorder", { fg = p.border })
 -- The focused composer: blue, the scheme's focus colour (Accent is the bright grey).
 hl("PromptBorderFocus", { fg = p.blue })
-hl("Placeholder", { fg = p.dim })
+-- The prompt's ghost suggestion (the Placeholder group): italic, so it never
+-- reads as typed text.
+hl("Placeholder", { fg = p.dim, italic = true })
 -- What the window draws itself: the prompt's cursor, selected text.
 hl("TextSelection", { fg = p.fg, bg = "#1d3560" })
 hl("Cursor", { fg = p.fg })
@@ -46,7 +50,7 @@ hl("ToolArgs", { fg = p.muted })
 hl("ToolPath", { fg = p.cyan })
 hl("ToolSummary", { fg = p.dim })
 hl("ToolOutput", { fg = p.muted })
-hl("ToolGutter", { fg = p.line })
+hl("ToolGutter", { fg = p.gutter })
 hl("ToolRunning", { fg = p.yellow })
 hl("ToolError", { fg = p.red })
 hl("ToolDone", { fg = p.green })
@@ -84,7 +88,7 @@ hl("StatusLine", { fg = p.muted, bg = p.bg })
 hl("TitleBar", { fg = p.dim, bg = p.bg })
 hl("StatusLineDim", { fg = p.dim, bg = p.bg })
 -- Clearly a step above the panels: the selected row of a menu or list.
-hl("Selection", { bg = p.selection })
+hl("Selection", { fg = p.fg, bg = p.selection, bold = true })
 hl("PopupBorder", { fg = p.border })
 hl("PopupTitle", { fg = p.fg, bold = true })
 -- The docked sidebar: a step above the window, a hairline at its edge.

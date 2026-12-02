@@ -162,3 +162,9 @@ map({
   wheelup = "scroll_up",
   wheeldown = "scroll_down",
 }, "panel")
+
+-- The terminal's own esc, ctrl+c, undo, ctrl+d, end and enter
+-- (lua/bone/prompt_keys.lua), over the maps above.
+if not gui then
+  require("bone.prompt_keys")
+end

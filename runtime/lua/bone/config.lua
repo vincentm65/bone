@@ -79,13 +79,36 @@ function M.open(want)
     end
   end
 
+  -- A column of `w` cells: cut with … short of the next one.
+  local function column(add, s, w, hl)
+    if w > 0 then
+      add(pad(bone.text.truncate(tostring(s), math.max(w - 2, 1)), w), hl)
+    end
+  end
+
+  -- The providers' model and URL widths in `room` columns: the tags after
+  -- them are kept whole, and the URL goes first when there is little.
+  local function provider_columns(list, room)
+    local tags = 0
+    for _, r in ipairs(list) do
+      if r.kind == "provider" then
+        tags = math.max(tags, (r.current and 10 or 0) + (r.added and 5 or 0) + (r.current and r.added and 2 or 0))
+      end
+    end
+    local avail = room - tags
+    local model = math.max(math.min(24, math.floor(avail * 0.5)), 1)
+    local url = math.min(32, avail - model)
+    if url < 14 then model, url = math.max(avail, 1), 0 end
+    return model, url
+  end
+
   -- A row's value, added to a line.
-  local function value_into(add, row)
+  local function value_into(add, row, cols)
     if row.kind == "provider" then
-      add(pad(row.model or "", 22))
-      add(pad(row.url or "", 30), MUTED)
+      column(add, row.model or "", cols.model)
+      column(add, row.url or "", cols.url, MUTED)
       if row.current then
-        add("  ● in use  ", KEY)
+        add("● in use" .. (row.added and "  " or ""), KEY)
       end
       if row.added then
         add("added", MUTED)
@@ -137,12 +160,31 @@ function M.open(want)
     end
   end
 
-  -- Key hints: the key bold, what it does dim.
-  local function hints_into(add, pairs_)
+  -- Which hints go first when they do not all fit; the way out never does.
+  local DROP = { "/", "↑↓", "tab", "-/+", "d", "a", "r", "e", "space", "enter", "y" }
+
+  -- Key hints: the key bold, what it does dim, as many as the width takes.
+  local function hints_into(add, pairs_, w)
+    local kept = { unpack(pairs_) }
+    local gap = 3
+    local function width()
+      local n = 3
+      for i, h in ipairs(kept) do
+        n = n + text_width(h[1] .. " " .. h[2]) + (i > 1 and gap or 0)
+      end
+      return n
+    end
+    if width() > w then gap = 2 end
+    for _, key in ipairs(DROP) do
+      if width() <= w then break end
+      for i = #kept - 1, 1, -1 do
+        if kept[i][1] == key then table.remove(kept, i) end
+      end
+    end
     add("   ")
-    for i, h in ipairs(pairs_) do
+    for i, h in ipairs(kept) do
       if i > 1 then
-        add("   ")
+        add((" "):rep(gap))
       end
       add(h[1], KEY)
       add(" " .. h[2], MUTED)
@@ -224,6 +266,8 @@ function M.open(want)
     elseif #list == 0 then
       out[#out + 1] = { { "    " .. (t.name == "plugins" and "no plugins in ~/.bone/plugins" or "nothing to set here"), MUTED } }
     end
+    local model_w, url_w = provider_columns(list, w - 4 - label_w)
+    local cols = { model = model_w, url = url_w }
     local first = math.max(1, st.sel - room + 1)
     for i = first, math.min(#list, first + room - 1) do
       local r = list[i]
@@ -244,12 +288,17 @@ function M.open(want)
           add(r.type == "secret" and string.rep("•", #st.edit) or st.edit)
           add("▏")
         else
-          value_into(add, r)
-          -- tui.lua runs last; say so when it overrides the saved value.
+          value_into(add, r, cols)
+          -- tui.lua runs last; say so when it overrides the saved value (or
+          -- the saved one is outside what the option takes).
           if r.kind == "option" then
             local saved = bone.settings.get(r.path)
             if saved ~= nil and saved ~= r.value then
-              add("   tui.lua sets " .. tostring(r.value), NOTE)
+              if r.min and type(saved) == "number" and (saved < r.min or saved > r.max) then
+                add("   saved " .. saved .. " is out of range", NOTE)
+              else
+                add("   set in tui.lua (saved: " .. tostring(saved) .. ")", NOTE)
+              end
             end
           end
         end
@@ -271,7 +320,13 @@ function M.open(want)
     out[#out + 1] = ""
     local current = list[st.sel]
     local items, add = line(w)
-    if st.ask then
+    if st.ask and st.ask.enter then
+      -- The question and its keys read as one line; narrow, the keys go
+      -- to the hint line below.
+      local full = st.ask.text .. " · enter " .. st.ask.enter .. " · esc cancel"
+      st.ask.one_line = text_width(full) + 4 <= w
+      add("    " .. (st.ask.one_line and full or st.ask.text), "WarningMsg")
+    elseif st.ask then
       add("    " .. st.ask.text, KEY)
     elseif st.note and st.note[2] == "ErrorMsg" then
       add("    error: " .. st.note[1], "ErrorMsg")
@@ -283,8 +338,10 @@ function M.open(want)
     out[#out + 1] = items
     out[#out + 1] = ""
     local hint
-    if st.ask then
-      hint = { { "y", "yes" }, { "n", "no" } }
+    if st.ask and st.ask.enter then
+      hint = st.ask.one_line and {} or { { "enter", st.ask.enter }, { "esc", "cancel" } }
+    elseif st.ask then
+      hint = { { "y", "yes" }, { "n/esc", "no" } }
     elseif st.search then
       hint = { { "↑↓", "move" }, { "enter", "choose" }, { "esc", "clear" } }
     elseif st.edit then
@@ -300,8 +357,14 @@ function M.open(want)
     else
       hint = { { "↑↓", "move" }, { "/", "search" }, { "enter", "change" }, { "r", "reset" }, { "tab", "section" }, { "esc", "close" } }
     end
+    -- A number can be stepped where it is.
+    local row = list[st.sel]
+    if not st.ask and not st.search and not st.edit and row and row.kind ~= "pfield"
+      and (row.type == "integer" or row.type == "number") then
+      table.insert(hint, math.min(4, #hint), { "-/+", "step" })
+    end
     items, add = line(w)
-    hints_into(add, hint)
+    hints_into(add, hint, w)
     out[#out + 1] = items
     return out
   end
