@@ -1,9 +1,13 @@
 -- "black": a soft, near-black palette. Load with bone.colorscheme("black") (the default).
 local p = {
   fg = "#eeeeee",
-  muted = "#a0a0a0",
-  subtle = "#666666",
+  -- Step apart: text, secondary text (Muted) and hints/notes (Dim), each at
+  -- 4.5:1 or better on the #222 surface.
+  muted = "#b0b0b0",
+  subtle = "#8a8a8a",
   border = "#333333",
+  -- Code block bars and tool output gutters: visible, quieter than text.
+  gutter = "#555555",
   accent = "#c8dcf5",
   good = "#9ece6a",
   warn = "#e0af68",
@@ -37,7 +41,7 @@ hl("ToolArgs", { fg = p.muted })
 hl("ToolPath", { fg = p.path })
 hl("ToolSummary", { fg = p.subtle })
 hl("ToolOutput", { fg = p.muted })
-hl("ToolGutter", { fg = p.border })
+hl("ToolGutter", { fg = p.gutter })
 hl("ToolRunning", { fg = p.subtle })
 hl("ToolError", { fg = p.error })
 hl("Success", { fg = p.good })
@@ -69,7 +73,10 @@ hl("WarningMsg", { fg = p.warn })
 hl("WinSeparator", { fg = p.border })
 hl("StatusLine", { fg = p.fg, bold = true })
 hl("StatusLineDim", { fg = p.subtle })
-hl("Selection", { bg = "#2a2a2a" })
-hl("Placeholder", { fg = p.subtle })
+-- The selected row of a menu or list: a step lighter and bold, so it shows.
+hl("Selection", { fg = p.fg, bg = "#3a3a3a", bold = true })
+-- The prompt's ghost suggestion (the Placeholder group): italic, so it never
+-- reads as typed text.
+hl("Placeholder", { fg = p.subtle, italic = true })
 hl("PopupBorder", { fg = p.border })
 hl("PopupTitle", { fg = p.path, bold = true })

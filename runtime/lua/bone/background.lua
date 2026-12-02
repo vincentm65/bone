@@ -115,10 +115,14 @@ end
 local function queue_rows()
   local s = bone.chat.session()
   local rows = bone.chat.items({ kind = "queued" })
+  -- (The desktop tray keeps its own wording.)
+  local gui = require("bone.keylabel").is_gui()
+  local steer = gui and "joins this turn" or "steers this turn"
+  local after = gui and "next turn" or "runs next"
   for _, q in ipairs(rows) do
     q.key = s.session_id .. ":" .. q.id
     q.status, q.time, q.title = q.mode, "", q.text:gsub("%s+", " ")
-    q.detail = s.queue_paused and "paused · r resume" or (q.mode == "steer" and "joins this turn" or "next turn")
+    q.detail = s.queue_paused and "paused · r resume" or (q.mode == "steer" and steer or after)
   end
   return rows
 end

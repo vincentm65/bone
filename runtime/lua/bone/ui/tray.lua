@@ -1,6 +1,6 @@
 -- Session queue, sub-agents and shell jobs below the prompt.
 -- ↓ on an empty prompt enters; ↑ from the top or esc returns. Tab/←/→
--- changes pages; ctrl+b folds. Enter/click opens an agent chat or live
+-- changes pages; ctrl+b opens and closes it. Enter/click opens an agent chat or live
 -- shell; c cancels. Finished rows stay until the next message; ‹ main
 -- returns from an agent. Queue: enter edits (enter saves, esc cancels),
 -- s toggles steer/next or sends now when idle, shift+↑↓ reorders,
@@ -60,14 +60,17 @@ end
 
 local filled = bg.filled
 
---- Give the tray the keyboard, on its first row (the queue when it has
---- any). Returns whether there was anything in it.
-function M.enter()
+--- Give the tray the keyboard, on its first row (of `page` when given and
+--- it has rows, else the queue when it has any). Returns whether there was
+--- anything in it.
+function M.enter(page)
   local pages = filled()
   if #pages == 0 then
     return false
   end
-  if pages[1] == "queue" or #M.rows(ui.page) == 0 then
+  if page and #M.rows(page) > 0 then
+    ui.page, ui.open, ui.scroll = page, nil, 0
+  elseif pages[1] == "queue" or #M.rows(ui.page) == 0 then
     ui.page = pages[1]
   end
   ui.sel, ui.queue_id = 1, nil
@@ -150,13 +153,14 @@ local function scroll(by)
   ui.scroll = math.max(ui.scroll + by, 0)
 end
 
---- ctrl+b: fold the tray to one line, or unfold it.
+--- ctrl+b: open the tray (it takes the keyboard), or close it: one line
+--- while something still runs or waits, nothing once all of it is done.
 function M.toggle()
   if focused() then
     leave()
     ui.folded = true
-  else
-    ui.folded = not ui.folded
+  elseif not M.enter() then
+    bone.notify("nothing queued or running")
   end
 end
 
@@ -199,14 +203,27 @@ local function header(width, active, rows_of)
       end)
     end
   end
-  local hint = "↓ or ctrl+b"
+  -- Hints, most useful first; the last one is the way out and stays.
+  local hints = { "↓ or ctrl+b" }
   if ui.open then
     local r = selected()
-    hint = (r and r.status == "running" and "c cancel · " or "") .. "↑↓ scroll · esc close"
+    hints = { "↑↓ scroll", "esc close" }
+    if r and r.status == "running" then table.insert(hints, 1, "c cancel") end
   elseif active and ui.page == "queue" then
-    hint = "enter edit · s steer · ⇧↑↓ move · d drop · esc"
+    local s = bone.chat.session() or {}
+    hints = { s.running and "s steer/next" or "s send now", "enter edit", "d drop", "⇧↑↓ move", "esc back" }
+    if s.queue_paused then table.insert(hints, 1, "r resume") end
   elseif active then
-    hint = "↑↓ move · enter open · c cancel · esc"
+    hints = { "enter open", "c cancel", "↑↓ move", "esc back" }
+  end
+  local room = width - col - 1
+  local hint = table.concat(hints, " · ")
+  while #hints > 1 and bone.text.width(hint) > room do
+    table.remove(hints, #hints - 1)
+    hint = table.concat(hints, " · ")
+  end
+  if bone.text.width(hint) > room then
+    hint = (active or ui.open) and "esc" or "ctrl+b"
   end
   items[#items + 1] = { fill = " ", hl = "Normal" }
   items[#items + 1] = { hint .. " ", "Dim" }
@@ -262,25 +279,34 @@ local function render(ctx)
     if active then
       leave()
     end
+    -- What was closed is gone: the next work shows again.
+    ui.folded = false
     return nil
   end
   if live > 0 and bone.ui.refresh_in then
     bone.ui.refresh_in(1000)
   end
   if ui.folded and not active then
-    if live == 0 then
+    -- What is still running or waiting; queued messages never hide.
+    local counts = {}
+    local function count(n, one, many)
+      if n > 0 then counts[#counts + 1] = n .. " " .. (n == 1 and one or many) end
+    end
+    count(#rows_of.queue, "queued", "queued")
+    count(running(rows_of.agents), "agent", "agents")
+    count(running(rows_of.shells), "shell", "shells")
+    if #counts == 0 then
       return nil
     end
-    local a, s = running(rows_of.agents), running(rows_of.shells)
     hits[1] = function()
       ui.folded = false
     end
     return {
       {
         { " ● ", "Accent" },
-        { string.format("%d agent%s · %d shell%s", a, a == 1 and "" or "s", s, s == 1 and "" or "s"), "ToolArgs" },
+        { table.concat(counts, " · "), "ToolArgs" },
         { fill = " ", hl = "Normal" },
-        { "ctrl+b ", "Dim" },
+        { "ctrl+b open ", "Dim" },
       },
     }
   end

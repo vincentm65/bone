@@ -148,7 +148,7 @@ async fn the_first_message_creates_a_session_and_gets_the_reply() {
     assert_eq!(tui.prompt_text(), "");
     let screen = tui
         .wait_until("the reply and the usage", |s| {
-            s.contains("  Hi! Done.") && s.contains("curr 1.5k") && !s.contains("thinking")
+            s.contains("  Hi! Done.") && s.contains("ctx 1.5k") && !s.contains("thinking")
         })
         .await;
     assert!(screen.contains("› hello\n  there"), "{screen}");
@@ -828,14 +828,14 @@ async fn typing_during_a_turn_queues_it_and_steering_joins_the_turn() {
     tui.wait_requests(&bone, 1).await;
 
     tui.send("also the README");
-    let screen = tui.wait_text("joins this turn").await;
+    let screen = tui.wait_text("steers this turn").await;
     assert!(screen.contains("\u{25e6} also the README"), "{screen}");
     assert_eq!(tui.prompt_text(), "");
     assert_eq!(queued(&mut tui), [pair("also the README", "steer")]);
 
     tui.lua("bone.o.queue_mode = 'next'");
     tui.send("later");
-    tui.wait_text("next turn").await;
+    tui.wait_text("runs next").await;
     assert_eq!(
         queued(&mut tui),
         [pair("also the README", "steer"), pair("later", "next")]
@@ -851,8 +851,8 @@ async fn typing_during_a_turn_queues_it_and_steering_joins_the_turn() {
             s.contains("\u{203a} also the README")
                 && s.contains("\u{203a} later")
                 && s.contains("three")
-                && !s.contains("joins this turn")
-                && !s.contains("next turn")
+                && !s.contains("steers this turn")
+                && !s.contains("runs next")
         })
         .await;
     assert!(queued(&mut tui).is_empty(), "{screen}");

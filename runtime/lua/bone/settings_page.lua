@@ -18,6 +18,51 @@
 -- it is being typed): each word must be in a row's name, value or text.
 local M = {}
 
+-- The terminal's last tab outlives a Lua reload (switching a plugin on or off
+-- makes one), not a restart. setup.lua loads this at startup to take it back.
+M.last_tab = bone.plugin and bone.plugin.carried and bone.plugin.carried("bone.settings_tab") or nil
+if bone.plugin and bone.plugin.carry then
+  bone.plugin.carry("bone.settings_tab", function() return M.last_tab end)
+end
+
+-- ---- numbers -----------------------------------------------------------
+
+-- { min, max, step } of bone's own numbers in the terminal (the desktop's
+-- steppers have theirs in desktop/settings.lua).
+local RANGES = {
+  tool_preview_lines = { 0, 100, 1 },
+  diff_preview_lines = { 0, 200, 1 },
+  prompt_max_height = { 1, 40, 1 },
+  timeoutlen = { 0, 5000, 50 },
+}
+local NO_MAX = 1000000000
+
+-- A number row's bounds: its own, else not negative and not absurd.
+local function range_of(row)
+  local min = row.min or ((tonumber(row.default) or 0) < 0 and -NO_MAX) or 0
+  return min, row.max or NO_MAX
+end
+
+-- The one check of a number, and the one thing said when it fails.
+local function number_error(row, value)
+  local min, max = range_of(row)
+  local whole = value and (row.type ~= "integer" or value % 1 == 0)
+  if not whole or value < min or value > max then
+    local what = whole and "" or (row.type == "integer" and "a whole number " or "a number ")
+    return ("%s must be %sbetween %s and %s"):format(row.label, what, min, max)
+  end
+end
+
+-- How far - and + move a number: declared, else a size that suits its default.
+local function step_of(row)
+  if row.step then return row.step end
+  local d = math.abs(tonumber(row.default) or 0)
+  if row.type ~= "integer" and d % 1 ~= 0 then return 0.1 end
+  local step = 1
+  while d >= step * 100 do step = step * 10 end
+  return step
+end
+
 -- ---- what the tabs hold ----------------------------------------------------
 
 -- The frontend's options: built-in ones and those the runtime and plugins
@@ -43,6 +88,12 @@ local function option_rows(scope, group, hide)
         path = scope .. "." .. name,
         group = group and group(name) or nil,
       }
+      local range = scope == "tui" and RANGES[name]
+      if range then
+        local r = rows[#rows]
+        r.type, r.min, r.max, r.step = "integer", range[1], range[2], range[3]
+        r.desc = ("%s (%d–%d)"):format(r.desc, r.min, r.max)
+      end
     end
   end
   if group then
@@ -76,6 +127,7 @@ local function field_rows(page)
         default = f.default,
         min = f.min,
         max = f.max,
+        step = f.step,
         desc = f.desc or "",
         path = path,
         saved = saved ~= nil,
@@ -142,6 +194,22 @@ function M.new(want, opts)
   -- Enter uses a provider and `e` edits it; the desktop also lists a
   -- "+ New provider" row and opens a provider on a click.
   local gui = opts.scope == "gui"
+  -- What was saved, said one way in the terminal; the desktop words its own.
+  local function said(tui_text, gui_text)
+    if gui then return gui_text end
+    return tui_text
+  end
+  local function saved_text(label, value)
+    if type(value) == "boolean" then
+      value = value and "on" or "off"
+    elseif type(value) == "table" then
+      value = table.concat(value, ", ")
+    elseif value == nil or value == "" then
+      value = "none"
+    end
+    label = tostring(label)
+    return "Saved · " .. label:sub(1, 1):upper() .. label:sub(2) .. " = " .. tostring(value)
+  end
   local titles, descs = {}, {}
   local st = {
     tabs = tabs(titles, descs),
@@ -157,9 +225,12 @@ function M.new(want, opts)
     ask = nil, -- a yes/no question: { text, action }
     core_plugins = nil, -- from plugin/list
   }
-  if want and want ~= "" then
+  -- The terminal reopens on the tab it was left on (for this run).
+  local open_at = want
+  if not gui and (not want or want == "") then open_at = M.last_tab end
+  if open_at and open_at ~= "" then
     for i, t in ipairs(st.tabs) do
-      if t.name == want or t.title:lower() == want:lower() then
+      if t.name == open_at or t.title:lower() == open_at:lower() then
         st.tab = i
       end
     end
@@ -377,6 +448,8 @@ function M.new(want, opts)
   -- The rows in view, those the query matches. A search belongs to the
   -- section, page or provider it was typed in; elsewhere it starts empty.
   local function rows()
+    local at = st.tabs[st.tab]
+    M.last_tab = st.tabs[at.section or st.tab].name
     local where = st.tab .. ":" .. (st.prov and (st.prov.name or "+") or "")
     if st.search_where ~= where then
       st.query, st.search, st.search_where = "", false, where
@@ -419,7 +492,7 @@ function M.new(want, opts)
       end
     end
     bone.settings.set(row.path, value, function(_, err)
-      saved_note(err, "saved " .. row.path, { action = "saved", row = row })
+      saved_note(err, said(saved_text(row.label, value), "saved " .. row.path), { action = "saved", row = row })
     end)
   end
 
@@ -430,7 +503,8 @@ function M.new(want, opts)
       end)
     end
     bone.settings.reset(row.path, function(_, err)
-      saved_note(err, "reset " .. row.path, { action = "reset", row = row })
+      saved_note(err, said(saved_text(row.label, row.default) .. " (default)", "reset " .. row.path),
+        { action = "reset", row = row })
     end)
   end
 
@@ -464,13 +538,14 @@ function M.new(want, opts)
         end
       end
       local meta = { action = turning_on and "on" or "off", row = row }
+      local done_text = said(row.label, row.name) .. (turning_on and " on" or " off")
       if row.core then
         bone.request(turning_on and "plugin/load" or "plugin/unload", { name = row.name }, function(_, e)
           load_plugins()
-          saved_note(e or tui_err, row.name .. (turning_on and " on" or " off"), meta)
+          saved_note(e or tui_err, done_text, meta)
         end)
       else
-        saved_note(tui_err, row.name .. (turning_on and " on" or " off"), meta)
+        saved_note(tui_err, done_text, meta)
       end
     end
     if #list > 0 then
@@ -485,10 +560,9 @@ function M.new(want, opts)
   function save_provider_field(row, value)
     if row.key == "compact_limit" and value ~= "" then
       local s = tostring(value)
-      value = s:match("^%d+$") and tonumber(s) or nil
-      if not value or value < 0 or value % 1 ~= 0 then
-        return saved_note(row.label .. " must be a nonnegative whole number")
-      end
+      value = s:match("^%-?%d+$") and tonumber(s) or nil
+      local bad = number_error(row, value)
+      if bad then return saved_note(bad) end
     end
     local pv = st.prov
     if pv.new then
@@ -500,13 +574,15 @@ function M.new(want, opts)
       local key = value ~= "" and value or nil
       return bone.request("secrets/set", { provider = name, key = key }, function(_, err)
         load_providers()
-        saved_note(err, value ~= "" and ("saved the key for " .. name) or ("removed the saved key for " .. name))
+        saved_note(err, said(saved_text("API key", value ~= "" and "saved" or "none"),
+          value ~= "" and ("saved the key for " .. name) or ("removed the saved key for " .. name)))
       end)
     end
     local path = "providers." .. name .. "." .. row.key
+    local shown
     local function after(_, err)
       load_providers()
-      saved_note(err, "saved " .. row.label:lower(), { action = "saved", row = row })
+      saved_note(err, said(saved_text(row.label, shown), "saved " .. row.label:lower()), { action = "saved", row = row })
     end
     if row.key == "models" then
       local list = {}
@@ -516,6 +592,7 @@ function M.new(want, opts)
     if value == "on" or value == "off" then
       value = value == "on"
     end
+    shown = (value == "" and "default") or value
     if value == "" or value == "default" or value == "auto" then
       bone.settings.reset(path, after)
     else
@@ -534,10 +611,18 @@ function M.new(want, opts)
 
   -- Switch to a provider: enter on its row, or the editor's Use row. The Use row stays where it is; the
   -- list row closes a page opened straight on providers.
-  local function use_provider(name, stay)
+  local function use_provider(name, stay, anyway)
+    local p = provider_info(name)
+    -- The terminal asks before a switch the first message would fail on.
+    if not gui and not anyway and p and not p.current and require("bone.models").missing_key(p) then
+      st.ask = { text = name .. " has no API key", enter = "switch anyway", action = function()
+        use_provider(name, stay, true)
+      end }
+      return
+    end
     bone.settings.set("provider", name, function(_, err)
       load_providers()
-      saved_note(err, "using " .. name)
+      saved_note(err, said(saved_text("Provider", name), "using " .. name))
       if not err and not stay and want == "providers" then
         opts.close()
       end
@@ -653,6 +738,8 @@ function M.new(want, opts)
     if not is_numeric(row) then return true end
     -- Editing and moving the caret work in a number too.
     if k == "backspace" or k == "delete" or k == "left" or k == "right" or k == "home" or k == "end" or k == "ctrl+u" then return true end
+    -- A minus is shown and then refused with the range, not dropped unseen.
+    if k == "-" then return true end
     if row.type == "integer" then return k:match("^%d$") ~= nil end
     if k:match("^%d$") then return true end
     if k == "." then return not cur:find(".", 1, true) end
@@ -667,19 +754,10 @@ function M.new(want, opts)
       return save_provider_field(row, text)
     end
     if row.type == "integer" or row.type == "number" then
-      local valid
-      if row.type == "integer" then
-        valid = text:match("^%d+$") ~= nil
-      else
-        valid = text:match("^%d+%.?%d*$") ~= nil or text:match("^%d*%.%d+$") ~= nil
-      end
-      value = valid and tonumber(text) or nil
-      if not value or (row.type == "integer" and value % 1 ~= 0) then
-        st.note = { row.label .. " must be " .. (row.type == "integer" and "a whole number" or "a number"), "ErrorMsg" }
-        return
-      end
-      if (row.min and value < row.min) or (row.max and value > row.max) then
-        st.note = { ("%s must be between %s and %s"):format(row.label, row.min or "…", row.max or "…"), "ErrorMsg" }
+      value = text:match("^%-?%d*%.?%d*$") and tonumber(text) or nil
+      local bad = number_error(row, value)
+      if bad then
+        st.note = { bad, "ErrorMsg" }
         return
       end
       local range = opts.range and opts.range(row)
@@ -710,11 +788,12 @@ function M.new(want, opts)
       return true
     end
     if st.ask then
-      if k == "y" then
+      -- A y/n question, or (st.ask.enter) an enter/esc one.
+      if k == (st.ask.enter and "enter" or "y") then
         local action = st.ask.action
         st.ask = nil
         action()
-      elseif k == "n" or k == "esc" then
+      elseif (k == "n" and not st.ask.enter) or k == "esc" then
         st.ask = nil
       end
       return true
@@ -730,7 +809,8 @@ function M.new(want, opts)
         st.search = false
         activate(row, false)
         return true
-      elseif k ~= "up" and k ~= "down" and k ~= "pageup" and k ~= "pagedown" and k ~= "wheelup" and k ~= "wheeldown" then
+      elseif k ~= "up" and k ~= "down" and k ~= "pageup" and k ~= "pagedown" and k ~= "wheelup" and k ~= "wheeldown"
+        and k ~= "home" and k ~= "end" then
         local q = bone.text.edit(st.query, k)
         if q then st.query, st.sel = q, 1 end
         return true
@@ -762,6 +842,14 @@ function M.new(want, opts)
       st.sel = seek(list, st.sel - 10, -1)
     elseif k == "pagedown" then
       st.sel = seek(list, st.sel + 10, 1)
+    elseif k == "home" then
+      st.sel = seek(list, 1, 1)
+    elseif k == "end" then
+      st.sel = seek(list, #list, -1)
+    elseif not gui and (k == "-" or k == "+" or k == "=") and is_numeric(row) and row.kind ~= "pfield" then
+      local min, max = range_of(row)
+      local value = (tonumber(row.value) or 0) + (k == "-" and -1 or 1) * step_of(row)
+      save(row, math.max(min, math.min(max, value)))
     elseif (k == "tab" or k == "right") and not st.prov and st.tab <= 3 then
       switch_tab(1)
     elseif (k == "shift+tab" or k == "backtab" or k == "left") and not st.prov and st.tab <= 3 then
@@ -828,6 +916,7 @@ function M.new(want, opts)
         local row = rows()[st.sel]
         local clean = (text or ""):gsub("[\r\n]", "")
         if is_numeric(row) then
+          local minus = st.edit == "" and clean:match("^%s*%-") and "-" or ""
           if row.type == "integer" then
             clean = clean:gsub("%D", "")
           else
@@ -843,6 +932,7 @@ function M.new(want, opts)
             end
             clean = table.concat(out)
           end
+          clean = minus .. clean
         end
         st.edit = st.edit .. clean
         redraw()

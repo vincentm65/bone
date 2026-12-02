@@ -128,7 +128,8 @@ async fn slash_menu_lists_arguments_without_a_slash() {
     tui.type_text("/zzar");
     tui.wait_text("/zzarg").await;
     tui.type_text("g a");
-    let screen = tui.wait_text("  alpha").await;
+    // The selected argument row is marked, and has no slash.
+    let screen = tui.wait_text("› alpha").await;
     assert!(
         !screen.contains("/alpha") && !screen.contains("beta"),
         "{screen}"
@@ -138,7 +139,7 @@ async fn slash_menu_lists_arguments_without_a_slash() {
     tui.press("ctrl+u");
     tui.type_text("/zzarg ");
     let screen = tui.wait_text("  beta").await;
-    assert!(screen.contains("  alpha"), "{screen}");
+    assert!(screen.contains("› alpha"), "{screen}");
     tui.press("ctrl+u");
     tui.lua("bone.cmd.del('zzarg')");
     tui.type_text("/zzar");
@@ -158,19 +159,20 @@ async fn slash_menu_scrolls_when_it_overflows() {
     let mut tui = bone.tui().await;
     tui.wait_text("New session.").await;
     tui.type_text("/");
-    let screen = tui.wait_text("/?").await;
+    let screen = tui.wait_text("› /agents").await;
     assert!(!screen.contains("generated"), "{screen}");
     tui.press("wheeldown wheeldown pagedown pagedown");
     let screen = tui.wait_text("/queue").await;
-    assert!(!screen.contains("/?  "), "{screen}");
+    assert!(!screen.contains("/agents"), "{screen}");
     tui.press("tab");
     let picked = tui.prompt_text();
     assert!(
-        picked.starts_with('/') && picked.ends_with(' ') && picked != "/? ",
+        picked.starts_with('/') && picked.ends_with(' ') && picked != "/agents ",
         "{picked:?}"
     );
+    // Tab completed the highlighted row.
     assert!(
-        screen.contains(&format!("  {} ", picked.trim_end())),
+        screen.contains(&format!("› {picked}")),
         "{picked:?} {screen}"
     );
 }
@@ -186,7 +188,7 @@ async fn slash_menu_pages_through_every_command() {
     let mut tui = bone.tui().await;
     tui.wait_text("New session.").await;
     tui.type_text("/");
-    tui.wait_text("/?").await;
+    tui.wait_text("› /agents").await;
     let mut reached = false;
     for _ in 0..20 {
         tui.press("pagedown");
@@ -293,10 +295,17 @@ async fn prompt_grows_and_history_recalls() {
     assert_eq!(tui.prompt_text(), "pasted\ntext");
     tui.press("ctrl+a ctrl+k");
     assert_eq!(tui.prompt_text(), "pasted\n");
+    // Esc keeps the draft; ctrl+c clears it and ctrl+z brings it back.
     tui.press("escape");
+    assert_eq!(tui.prompt_text(), "pasted\n");
+    tui.press("ctrl+c");
+    assert_eq!(tui.prompt_text(), "");
+    tui.press("ctrl+z");
+    assert_eq!(tui.prompt_text(), "pasted\n");
+    tui.press("ctrl+c");
     assert_eq!(tui.prompt_text(), "");
     tui.type_text("clear me");
-    tui.press("escape");
+    tui.press("ctrl+c");
     assert_eq!(tui.prompt_text(), "");
 
     let bulk = "x".repeat(501);
@@ -376,11 +385,13 @@ async fn lua_draws_the_prompt_box_and_rust_keeps_the_text() {
     eval_is(&mut tui, "bone.prompt.selection().text", "world");
     assert_eq!(tui.prompt_text(), "hello world foo");
 
-    tui.press("ctrl+o");
-    tui.wait_lua("bone.ui.panel.focused() == 'sessions'").await;
+    // A docked panel with the keys (the sidebar floats over a screen this narrow).
+    tui.lua(r#"bone.ui.panel.open({ id = "notes", dock = "top", size = 1, focus = true, lines = { "N" } })"#);
+    tui.wait_lua("bone.ui.panel.focused() == 'notes'").await;
     tui.wait_text("away").await;
     tui.click("prompt");
     tui.wait_text("ready").await;
+    tui.lua("bone.ui.panel.get('notes'):close()");
 
     tui.press("ctrl+u");
     tui.send("go");
@@ -537,16 +548,16 @@ async fn the_command_menu_and_actions_are_lua() {
     tui.wait_text("New session.").await;
     tui.lua("bone.ui.suggestions = function(ctx) return { '/' .. ctx.items[1].name } end");
     tui.type_text("/");
-    // The last row shown (destructive commands such as /archive sort last).
-    let screen = tui.wait_text("/config").await;
-    assert!(!screen.contains("/clear"), "{screen}");
+    // Only the custom row (the best match, listed first), none of the default ones.
+    let screen = tui.wait_text("/agents").await;
+    assert!(!screen.contains("/attach"), "{screen}");
     tui.press("ctrl+u");
     tui.lua("bone.ui.suggestions = nil");
     tui.type_text("/");
     tui.settle().await;
     let screen = tui.screen();
     assert!(
-        !screen.contains("/config") && !screen.contains("/clear"),
+        !screen.contains("/agents") && !screen.contains("/attach"),
         "{screen}"
     );
     tui.press("escape ctrl+u");
@@ -586,7 +597,9 @@ async fn the_command_menu_rests_on_the_prompt_with_few_matches() {
         .iter()
         .position(|r| r.contains("/quit"))
         .expect(&screen);
-    assert!(quit < queue && queue < prompt, "{screen}");
+    // Best match first, highlighted; the menu ends just above the prompt.
+    assert!(queue < quit && quit < prompt, "{screen}");
+    assert!(lines[queue].starts_with("› /queue"), "{screen}");
     assert!(
         !lines[..prompt]
             .iter()
@@ -609,7 +622,10 @@ async fn standard_ui_has_a_three_row_prompt_and_a_running_statusline() {
     let mut tui = bone.tui_sized(40, 16).await;
     tui.wait_text("New session.").await;
     let screen = tui.screen();
-    assert!(last_line(&mut tui).contains("curr 0"), "{screen}");
+    assert!(
+        last_line(&mut tui).contains("ctx 0 · session 0"),
+        "{screen}"
+    );
     let lines: Vec<&str> = screen.split('\n').collect();
     let n = lines.len();
     assert!(lines[n - 3].starts_with(" › Message bone"), "{screen}");
@@ -827,7 +843,11 @@ async fn help_browser_searches_commands_and_keys() {
     assert!(screen.contains("ctrl+r"), "{screen}");
     tui.press("tab");
     tui.type_text("lua hooks");
-    tui.wait_text("Hooks").await;
+    // Docs entries are described by their text, so a guide mentioning both
+    // words is listed above the Hooks section itself.
+    tui.wait_text("› customizing/customizing-core.md").await;
+    tui.press("down");
+    tui.wait_text("› Hooks ").await;
     tui.press("enter");
     let screen = tui
         .wait_until("the Hooks doc", |s| s.contains("lua.md: Hooks"))
@@ -1021,10 +1041,14 @@ bone.config.providers.extra = { base_url = base, model = "e1" }
     assert!(order.windows(2).all(|w| at(w[0]) < at(w[1])), "{screen}");
     tui.type_text("q9");
     tui.wait_text("+ add q9").await;
+    // Adding a model the provider does not list asks first.
     tui.press("enter");
-    tui.wait_text("model: fake · q9").await;
+    tui.wait_text("enter add anyway").await;
+    assert!(bone.model.requests().is_empty());
+    tui.press("enter");
+    tui.wait_text("Saved · Model = fake · q9").await;
     tui.wait_until("the statusline to name the model", |s| {
-        s.lines().any(|l| l.starts_with("q9 |"))
+        s.lines().any(|l| l.starts_with("q9 · "))
     })
     .await;
     tui.send("one");
@@ -1043,20 +1067,20 @@ bone.config.providers.extra = { base_url = base, model = "e1" }
     tui.wait_text("Edit providers…").await;
     tui.type_text("d1");
     tui.press("enter");
-    tui.wait_text("model: ds · d1").await;
+    tui.wait_text("Saved · Model = ds · d1").await;
     tui.send("two");
     tui.wait_text("Answer two.").await;
     assert_eq!(models_asked(&bone), ["q9", "d1"]);
 
     tui.send("/model q7");
-    tui.wait_text("model: ds · q7").await;
+    tui.wait_text("Saved · Model = ds · q7").await;
     tui.send("three");
     tui.wait_text("Answer three.").await;
     assert_eq!(models_asked(&bone), ["q9", "d1", "q7"]);
 
     tui.press("alt+m");
     tui.wait_until("alt+m to switch models", |s| {
-        s.lines().any(|l| l.starts_with("d1 |"))
+        s.lines().any(|l| l.starts_with("d1 · "))
     })
     .await;
     tui.send("four");

@@ -105,6 +105,200 @@ local function after_blank(text, from)
   return at
 end
 
+-- ---- markdown -------------------------------------------------------------
+-- bone.ui.markdown, with what the chat adds: level 1-2 headings that stand
+-- out, a code bar that can be seen, and bare URLs drawn as links.
+
+bone.hl.set("MdHeading1", { default = true, link = "Accent", underline = true })
+bone.hl.set("MdHeading2", { default = true, link = "Accent" })
+bone.hl.set("MdCodeBar", { default = true, link = "Dim" })
+
+local URL = "https?://[^%s<>\"'`]+"
+local CHAR = "[%z\1-\127\194-\244][\128-\191]*"
+
+-- `spans` with the bare URLs in them as MdLink (code and colored text stay).
+local function link_urls(spans)
+  local out = {}
+  for _, sp in ipairs(spans) do
+    local text, group, at = sp[1], sp[2], 1
+    if not (group:find("^MdCode") or group == "Dim" or group:find("#")) then
+      while true do
+        local from, to = text:find(URL, at)
+        if not from then break end
+        -- Punctuation after a URL is the sentence's; so is a ")" the URL
+        -- never opened.
+        local url = text:sub(from, to)
+        while url:find("[%.,;:!%?%]]$")
+          or url:sub(-1) == ")" and select(2, url:gsub("%)", "")) > select(2, url:gsub("%(", "")) do
+          url = url:sub(1, -2)
+        end
+        if from > at then out[#out + 1] = { text:sub(at, from - 1), group } end
+        out[#out + 1] = { url, "MdLink" }
+        at = from + #url
+      end
+    end
+    if at == 1 then
+      out[#out + 1] = sp
+    elseif at <= #text then
+      out[#out + 1] = { text:sub(at), group }
+    end
+  end
+  return out
+end
+
+local function spans_width(spans)
+  local n = 0
+  for _, sp in ipairs(spans) do n = n + bone.text.width(sp[1]) end
+  return n
+end
+
+-- bone.text.wrap breaks a word longer than the row anywhere. When a URL is
+-- that long, break it after / ? or & instead; a copy still joins it.
+local function link_wrap(spans, width, opts)
+  spans = link_urls(spans)
+  opts = opts or {}
+  local first = opts.first or {}
+  local indent = spans_width(first)
+  local rest = opts.rest or (indent > 0 and { { string.rep(" ", indent), first[1][2] } } or {})
+  local body = math.max(width - math.max(indent, spans_width(rest)), 1)
+  local all = {}
+  for i, sp in ipairs(spans) do all[i] = sp[1] end
+  local long = false
+  for url in table.concat(all):gmatch(URL) do
+    long = long or bone.text.width(url) > body
+  end
+  if not long then return wrap(spans, width, opts) end
+
+  -- Words (and the spaces before each), then a URL's segments.
+  local words, word, glue, glue_hl = {}, nil, "", "Normal"
+  for _, sp in ipairs(spans) do
+    for c in sp[1]:gmatch(CHAR) do
+      if c == " " then
+        word, glue, glue_hl = nil, glue .. c, sp[2]
+      else
+        if not word then
+          word, glue = { glue = glue, hl = glue_hl, text = "" }, ""
+          words[#words + 1] = word
+        end
+        word[#word + 1] = { c, sp[2] }
+        word.text = word.text .. c
+      end
+    end
+  end
+  local atoms = {}
+  for _, w in ipairs(words) do
+    local url = w.text:find("://", 1, true) and bone.text.width(w.text) > body
+    local atom = { glue = w.glue, hl = w.hl, width = 0 }
+    for i, c in ipairs(w) do
+      local n = bone.text.width(c[1])
+      local after = url and i > 1 and (w[i - 1][1] == "/" or w[i - 1][1] == "?" or w[i - 1][1] == "&") and c[1] ~= "/"
+      if #atom > 0 and (after or atom.width + n > body) then
+        atoms[#atoms + 1] = atom
+        atom = { glue = "", width = 0 }
+      end
+      atom[#atom + 1] = c
+      atom.width = atom.width + n
+    end
+    atoms[#atoms + 1] = atom
+  end
+
+  local out, row, used, join = {}, {}, 0, nil
+  local function put(c)
+    local last = row[#row]
+    if last and last[2] == c[2] then
+      last[1] = last[1] .. c[1]
+    else
+      row[#row + 1] = { c[1], c[2] }
+    end
+  end
+  local function flush()
+    local head = #out == 0
+    local rows = wrap(row, width, {
+      first = head and first or rest, rest = rest, pad = opts.pad, copy = head and opts.copy or nil,
+    })
+    if not head and rows[1] and rows[1].copy then rows[1].copy.join = join end
+    append(out, rows)
+    row, used = {}, 0
+  end
+  for _, atom in ipairs(atoms) do
+    if #row > 0 and used + #atom.glue + atom.width > body then
+      flush()
+      join = atom.glue
+    elseif #atom.glue > 0 then
+      put({ atom.glue, atom.hl }) -- the space's own group, not the link's
+      used = used + #atom.glue
+    end
+    for _, c in ipairs(atom) do put(c) end
+    used = used + atom.width
+  end
+  flush()
+  return out
+end
+
+local function heading(line, level, width, indent)
+  local block = bone.markdown.parse(line)[1]
+  local spans = {}
+  for _, s in ipairs(block and block.spans or {}) do
+    local hl = s.code and "MdCode" or s.link and "MdLink" or "MdHeading" .. level
+    spans[#spans + 1] = { s.text, hl .. (s.color or "") }
+    if s.link and s.link ~= s.text then spans[#spans + 1] = { " <" .. s.link .. ">", "Dim" } end
+  end
+  local pre = { { indent, "Normal" } }
+  return bone.text.wrap(spans, width, { first = pre, rest = pre })
+end
+
+-- Level 1 and 2 headings are drawn here; the text between them by
+-- bone.ui.markdown, which drops a part's outer blank lines (added back).
+local function blocks(text, width, indent)
+  local out, part, fence = {}, {}, nil
+  local function blank()
+    if #out > 0 and #out[#out] > 0 then out[#out + 1] = {} end
+  end
+  local function flush()
+    if #part == 0 then return end
+    local chunk = table.concat(part, "\n")
+    local head, tail = part[1]:find("^%s*$"), part[#part]:find("^%s*$")
+    part = {}
+    if head then blank() end
+    append(out, bone.ui.markdown(chunk, width, indent))
+    if tail then blank() end
+  end
+  for _, line in ipairs(lines(text)) do
+    local mark = line:match("^%s*(```)") or line:match("^%s*(~~~)")
+    local hashes = not fence and line:match("^%s*(##?) ")
+    if hashes then
+      flush()
+      append(out, heading(line, #hashes, width, indent))
+    else
+      if mark and not fence then
+        fence = mark
+      elseif mark == fence then
+        fence = nil
+      end
+      part[#part + 1] = line
+    end
+  end
+  flush()
+  while #out > 0 and #out[#out] == 0 do out[#out] = nil end
+  return out
+end
+
+local function markdown(text, width, indent)
+  indent = indent or ""
+  -- bone.ui.markdown wraps through bone.text.wrap: ours while it runs.
+  local original = bone.text.wrap
+  bone.text.wrap = link_wrap
+  local ok, out = pcall(blocks, text, width, indent)
+  bone.text.wrap = original
+  if not ok then error(out, 0) end
+  for _, line in ipairs(out) do
+    for i, sp in ipairs(line) do
+      if sp[2] == "ToolGutter" and sp[1] == "▎ " then line[i] = { sp[1], "MdCodeBar" } end
+    end
+  end
+  return out
+end
+
 -- ---- messages -------------------------------------------------------------
 
 local function images(item, out, width)
@@ -153,7 +347,7 @@ function views.assistant(item, ctx)
     return out
   end
   local md = streamed(item, text, ctx.width, after_blank, function(part)
-    local md = bone.ui.markdown(part, ctx.width, "  ")
+    local md = markdown(part, ctx.width, "  ")
     -- A settled part ends in a blank line, which is left out at the end.
     if part:sub(-1) == "\n" then
       md[#md + 1] = {}
@@ -216,7 +410,7 @@ end
 
 function views.queued(item, ctx)
   local s = bone.chat.session()
-  local note = s and s.queue_paused and "paused · /queue resume" or item.mode == "steer" and "joins this turn" or "next turn"
+  local note = s and s.queue_paused and "paused · /queue resume" or item.mode == "steer" and "steers this turn" or "runs next"
   local out = starts("queued", ctx)
   for i, line in ipairs(lines(item.text)) do
     local first = i == 1 and { { "◦ ", "Dim" } } or { { "  ", "Dim" } }
@@ -289,6 +483,71 @@ end
 
 local function plural(n, noun)
   return n .. " " .. noun .. (n == 1 and "" or "s")
+end
+
+-- What the core and the shell tool answer for a call the user stopped.
+local STOPPED = {
+  ["Cancelled by the user before this tool call ran."] = true,
+  ["Cancelled by the user while running."] = true,
+}
+
+local ended = {} -- finished calls, so a summary reads each output once
+
+--- How a finished call went wrong: "failed" (an error, or a command that
+--- exited non-zero), "stopped" (by the user), else nil.
+local function outcome(t)
+  if not t.done or not (t.is_error or t.name == "shell") then return nil end
+  local s = bone.chat.session()
+  local key = (s and s.session_id or "") .. ":" .. tostring(t.key) .. ":" .. tostring(t.id)
+  local how = ended[key]
+  if how == nil then
+    local out = t.output
+    if out == nil and t.index then out = (bone.chat.item(t.index, { full = true }) or {}).output end
+    out = (out or ""):gsub("%s+$", "")
+    how = false
+    if t.is_error then
+      how = (STOPPED[out] or out:find("%[cancelled; process killed%]$")) and "stopped" or "failed"
+    else
+      local action = type(t.arguments) == "table" and t.arguments.action or "run"
+      local code = out:match("%[exit code: (%-?%d+)%]$")
+      if action == "run" and (code and tonumber(code) ~= 0 or out:find("%[killed by signal %d+%]$")) then
+        how = "failed"
+      end
+    end
+    ended[key] = how
+  end
+  return how or nil
+end
+
+--- For a call with no result whose turn is over: "stopped" (the turn was
+--- cancelled before it ran), else "interrupted" (bone quit mid-turn).
+local function halted(t, ctx)
+  if t.done or not t.index or (ctx and ctx.region and ctx.region ~= "chat") then return nil end
+  local s = bone.chat.session()
+  local data = s and bone.chat.item(t.index)
+  if not data then return nil end
+  if s.running then
+    local last = bone.chat.items({ kind = "user", last = 1 })[1]
+    local user = last and bone.chat.item(last.index)
+    if not (data.turn and user and user.turn and data.turn < user.turn) then return nil end
+  end
+  for _, n in ipairs(data.turn and bone.chat.items({ turn = data.turn, kind = "notice" }) or {}) do
+    if n.text == "cancelled" then return "stopped" end
+  end
+  return "interrupted"
+end
+
+-- Whole seconds a running call has taken, once it is at least one.
+local function elapsed(t)
+  local secs = t.started_at and (bone.now() - t.started_at) / 1000
+  if secs and secs >= 1 and secs < 86400 then return bone.util.duration(math.floor(secs)) end
+end
+
+-- A line that is only rule characters ("------") is cut, not wrapped.
+local function clip_rule(l, width)
+  local rest = l:gsub("[%-=_~%*#%+%s]", ""):gsub("─", ""):gsub("━", ""):gsub("═", "")
+  if rest ~= "" or bone.text.width(l) <= width then return l end
+  return bone.text.truncate(l, math.max(width, 1))
 end
 
 local function more(n, noun, ctx)
@@ -416,7 +675,7 @@ end
 local function gutter(text, width, group, gutter_group, ctx)
   local rows = {}
   for _, l in ipairs(trimmed_lines(text)) do
-    for _, r in ipairs(wrap({ { l, group } }, math.max(width - 8, 1))) do
+    for _, r in ipairs(wrap({ { clip_rule(l, width - 8), group } }, math.max(width - 8, 1))) do
       rows[#rows + 1] = r
     end
   end
@@ -438,7 +697,7 @@ local function plain(text, width, ctx)
   local shown = expanded(ctx) and #ls or math.min(#ls, PREVIEW_MAX)
   local out = {}
   for i = 1, shown do
-    append(out, wrap({ { ls[i], "ToolOutput" } }, width))
+    append(out, wrap({ { clip_rule(ls[i], width), "ToolOutput" } }, width))
   end
   if shown < #ls then
     out[#out + 1] = { { "⋮ +" .. (#ls - shown) .. " more " .. (#ls - shown == 1 and "line" or "lines") .. (expanded(ctx) and "" or HINT), "ToolOutput" } }
@@ -451,7 +710,7 @@ local function numbered(rows, width)
   local out = {}
   for _, r in ipairs(rows) do
     local prefix = r.n and ("  " .. string.format("%5d", r.n) .. "   ") or "          "
-    append(out, wrap({ { r.text, r.notice and "ToolSummary" or "ToolOutput" } }, width, {
+    append(out, wrap({ { clip_rule(r.text, width - 10), r.notice and "ToolSummary" or "ToolOutput" } }, width, {
       first = { { prefix, "ToolGutter" } },
       rest = { { string.rep(" ", 10), "ToolGutter" } },
     }))
@@ -579,6 +838,10 @@ local function agent_content(item, ctx, args)
   -- An agent from before a restart has no clock of this run: its report's
   -- fetch says how long it took.
   if a and not a.started_at and state ~= "running" then require("bone.agents").report(a) end
+  -- A call with no result whose agent isn't working will never get one.
+  local gone = not item.done and not (a and a.status == "running") and halted(item, ctx)
+  local how = gone or outcome(item)
+  if how == "stopped" or how == "interrupted" then state = how end
   local parts = {}
   local function part(text, group) parts[#parts + 1] = { " · " .. text, group or "Dim" } end
   if task ~= name then part(name) end
@@ -592,7 +855,7 @@ local function agent_content(item, ctx, args)
   local ms
   if a and a.started_at then
     ms = (state == "running" and bone.now() or a.finished_at or bone.now()) - a.started_at
-  elseif not item.done and item.started_at then
+  elseif not item.done and not gone and item.started_at then
     ms = bone.now() - item.started_at
   elseif a and a.took_ms then
     ms = a.took_ms
@@ -600,6 +863,7 @@ local function agent_content(item, ctx, args)
     ms = item.duration_ms
   end
   if ms then part(bone.util.duration(math.max(ms, 0) / 1000)) end
+  if state == "stopped" or state == "interrupted" then part(state) end
   if state == "failed" then
     local why = a and a.status == "cancelled" and "stopped" or "failed"
     if not a and item.is_error then why = why .. ": " .. (trim(item.output or ""):match("^[^\n]*") or "") end
@@ -623,13 +887,13 @@ local function agent_content(item, ctx, args)
   local text = a and require("bone.agents").report(a)
   if not text and not a then text = item.output or item.live end
   local failed = state == "failed"
-  local report = bone.ui.markdown(trim(text or ""), math.max(ctx.width - 8, 1))
+  local report = markdown(trim(text or ""), math.max(ctx.width - 8, 1))
   local shown = (expanded(ctx) or failed) and #report or math.min(#report, AGENT_PREVIEW_MAX)
   if not expanded(ctx) and not failed then
     -- Stop at the end of the opening paragraph, rather than leaving a
     -- dangling "Changes:" label. A leading heading can keep its paragraph.
     local heading = false
-    for _, span in ipairs(report[1] or {}) do heading = heading or span[2] == "MdHeading" end
+    for _, span in ipairs(report[1] or {}) do heading = heading or tostring(span[2]):find("^MdHeading") ~= nil end
     for i = 2, shown do
       if #report[i] == 0 and not (heading and i == 2) then
         shown = i - 1
@@ -672,14 +936,14 @@ report = function(item, ctx)
     local gist = trim(rest):match("^[^\n]*") or ""
     if gist ~= "" then
       line[#line + 1] = { " · ", "Dim" }
-      append(line, bone.ui.markdown(gist, 100000)[1] or { { gist, "Normal" } })
+      append(line, markdown(gist, 100000)[1] or { { gist, "Normal" } })
     end
     return images(item, { {}, bone.text.clip(line, math.max(ctx.width, 1)) }, ctx.width)
   end
   local out = { {} }
   append(out, wrap({ { head, "Dim" } }, ctx.width,
     { first = { { "  ◆ ", "Accent" } }, rest = { { "    ", "Normal" } } }))
-  local rows = bone.ui.markdown(trim(rest), math.max(ctx.width - 8, 1))
+  local rows = markdown(trim(rest), math.max(ctx.width - 8, 1))
   local shown = full and #rows or math.min(#rows, AGENT_PREVIEW_MAX)
   while shown > 0 and #rows[shown] == 0 do shown = shown - 1 end
   local body = {}
@@ -733,7 +997,8 @@ function bone.ui.tool_content(item, ctx)
   local done, ok = item.done, item.done and not item.is_error
   local width = ctx.width
   local name = item.name
-  local err = done and item.is_error and gutter(out, width, "ToolOutput", "ToolError", ctx) or nil
+  local err = done and item.is_error
+    and gutter(out, width, "ToolOutput", outcome(item) == "stopped" and "ToolGutter" or "ToolError", ctx) or nil
 
   if name == "subagent" and type(args.to) == "string" and args.to ~= "" then
     -- A message to an agent or chat, not an agent of its own.
@@ -759,9 +1024,10 @@ function bone.ui.tool_content(item, ctx)
         body = gutter(jobs.line(job, st), width, "ToolOutput", st == "failed" and "ToolError" or "ToolGutter", ctx),
       }
     end
+    local how = outcome(item)
     return {
-      title = shell_label(args),
-      body = gutter(body, width, "ToolOutput", failed and "ToolError" or "ToolGutter", ctx),
+      title = shell_label(args), state = how,
+      body = gutter(body, width, "ToolOutput", failed and how ~= "stopped" and "ToolError" or "ToolGutter", ctx),
     }
   elseif name == "read_file" then
     local rows = ok and read_rows(out, args) or {}
@@ -864,9 +1130,9 @@ end
 
 -- What a run of calls did, in the order first seen: "read 3 files",
 -- "ran 2 shell commands", "edited 5 files (+34 -234)", or
--- a tool view's own phrase. Returns the plain text (for the typing effect,
--- the edit counts included) and the tail: those counts as colored spans.
-local function summary(calls, width)
+-- a tool view's own phrase, then how many went wrong. Returns spans.
+local function summary(calls, ctx)
+  local width = ctx.width
   local order, seen = {}, {}
   local function bump(key, phrase, unique)
     local s = seen[key]
@@ -947,16 +1213,67 @@ local function summary(calls, width)
     end
   end
   local text = table.concat(parts, ", ")
-  local failed = 0
+  text = text:sub(1, 1):upper() .. text:sub(2)
+  local spans = {}
+  if tail.plain then
+    spans[1] = { text:sub(1, #text - #tail.plain), "ToolArgs" }
+    for _, sp in ipairs(tail) do spans[#spans + 1] = sp end
+  else
+    spans[1] = { text, "ToolArgs" }
+  end
+  local wrong = { failed = 0, stopped = 0, interrupted = 0 }
   for _, t in ipairs(calls) do
     local job = jobs.of(t)
-    if (t.done and t.is_error) or (job and jobs.state(job) == "failed") then failed = failed + 1 end
+    local how = job and jobs.state(job) == "failed" and "failed" or outcome(t) or halted(t, ctx)
+    if how then wrong[how] = wrong[how] + 1 end
   end
-  text = text:sub(1, 1):upper() .. text:sub(2)
-  if failed > 0 then
-    text = text .. ", " .. failed .. " failed"
+  -- They close the line; the comma stays with the summary, the same way the
+  -- desktop line draws it.
+  for _, w in ipairs({ { "failed", "ToolError" }, { "stopped", "ToolArgs" }, { "interrupted", "Dim" } }) do
+    local n = wrong[w[1]]
+    if n > 0 then
+      spans[#spans + 1] = { ", ", "ToolArgs" }
+      spans[#spans + 1] = { n .. " " .. w[1], w[2] }
+    end
   end
-  return text, tail
+  return spans
+end
+
+-- A running call in a few words: its command, or what it works on.
+local function doing(t)
+  local args = type(t.arguments) == "table" and t.arguments or {}
+  if t.name == "shell" then
+    local action = args.action or "run"
+    if action ~= "run" and action ~= "start" then
+      return "shell " .. action .. (args.id and " " .. args.id or "")
+    end
+    local first, n = nil, 0
+    for _, l in ipairs(lines(args.command or "")) do
+      if trim(l) ~= "" then first, n = first or trim(l), n + 1 end
+    end
+    return first and "$ " .. first:gsub("\t", " ") .. (n > 1 and " …" or "") or "shell"
+  end
+  local target = args.path or args.query or args.pattern or args.task
+  return t.name .. (type(target) == "string" and " " .. target:gsub("%s+", " ") or "")
+end
+
+-- Under a running summary line: the call it waits on, and for how long.
+local function running_row(calls, width)
+  -- The newest one that has started: later ones may still wait their turn.
+  local t = calls[#calls]
+  for i = #calls, 1, -1 do
+    if calls[i].started_at then
+      t = calls[i]
+      break
+    end
+  end
+  local tail = ""
+  local took = elapsed(t)
+  if took then tail = " · " .. took end
+  if #calls > 1 then tail = tail .. " · " .. (#calls - 1) .. " more" end
+  local room = math.max(width - 8 - bone.text.width(tail), 8)
+  return nest({ "      ╰ ", "ToolGutter" },
+    bone.text.clip({ { bone.text.truncate(doing(t), room), "ToolOutput" }, { tail, "Dim" } }, math.max(width - 8, 1)))
 end
 
 -- Type live summaries, preserving their common prefix when the text changes.
@@ -1023,39 +1340,31 @@ local function summary_view(item, ctx)
     end
   end
   -- A background job keeps its line running until it ends.
-  local running = false
+  local running = {}
   for _, t in ipairs(stretch) do
     local job = t.done and jobs.of(t)
-    running = running or not t.done or (job and jobs.state(job) == "running") or false
+    if (not t.done and not halted(t, ctx)) or (job and jobs.state(job) == "running") then
+      running[#running + 1] = t
+    end
   end
   local out = starts("tool", ctx)
-  local text, tail = summary(stretch, ctx.width)
-  local shown = typed(tool_key(item), text, running)
+  local all = summary(stretch, ctx)
+  local text = {}
+  for i, sp in ipairs(all) do text[i] = sp[1] end
+  -- What is typed so far, in the colors of the whole line.
+  local left = #typed(tool_key(item), table.concat(text), #running > 0)
   local spans = {}
-  local plain = tail.plain
-  if plain and shown:find(plain, 1, true) then
-    -- The typed text has reached the counts: draw them in the diff colors.
-    local at = shown:find(plain, 1, true)
-    spans[#spans + 1] = { shown:sub(1, at - 1), "ToolArgs" }
-    for _, sp in ipairs(tail) do spans[#spans + 1] = sp end
-    if at + #plain <= #shown then
-      spans[#spans + 1] = { shown:sub(at + #plain), "ToolArgs" }
-    end
-  else
-    spans[1] = { shown, "ToolArgs" }
+  for _, sp in ipairs(all) do
+    if left <= 0 then break end
+    spans[#spans + 1] = { sp[1]:sub(1, left), sp[2] }
+    left = left - #sp[1]
   end
-  -- Failures close the line, in the error color. The comma stays with
-  -- the summary, the same way the desktop line draws it.
-  local last = spans[#spans]
-  local before, failed = last[1]:match("^(.-), (%d+ failed)$")
-  if failed and last[2] == "ToolArgs" then
-    last[1] = before .. ", "
-    spans[#spans + 1] = { failed, "ToolError" }
+  if #spans == 0 then spans[1] = { "", "ToolArgs" } end
+  local mark = #running > 0 and { "  " .. running_mark(item) .. " ", "ToolRunning" } or { "    ", "Normal" }
+  append(out, wrap(spans, ctx.width, { first = { mark }, rest = { { "    ", "Normal" } } }))
+  if #running > 0 and not toggled[tool_key(item)] then
+    out[#out + 1] = running_row(running, ctx.width)
   end
-  append(out, wrap(spans, ctx.width, {
-    first = running and { { "  " .. running_mark(item) .. " ", "ToolRunning" } } or { { "    ", "Normal" } },
-    rest = { { "    ", "Normal" } },
-  }))
   if toggled[tool_key(item)] then
     for _, t in ipairs(stretch) do
       -- The summary query omits costly output; fetch it only when expanded.
@@ -1079,9 +1388,19 @@ render_tool = function(item, ctx, full)
 
   -- A view may say how the call stands when that outlives the call (an
   -- agent or a background job still working, or failing later).
-  local state = content.state or (not item.done and "running") or (item.is_error and "failed") or "done"
+  local state = content.state or (not item.done and "running") or outcome(item) or "done"
+  local suffix
+  if item.name ~= "subagent" then
+    if state == "running" and not item.done then
+      state = halted(item, ctx) or state
+      suffix = state == "running" and elapsed(item) or nil
+    end
+    if state == "stopped" or state == "interrupted" then suffix = state end
+  end
   local marker
-  if state == "running" then
+  if state == "stopped" or state == "interrupted" then
+    marker = { "  ⊘ ", "Dim" }
+  elseif state == "running" then
     marker = { "  " .. running_mark(item) .. " ", "ToolRunning" }
   elseif state == "failed" then
     marker = { "  ✕ ", "ToolError" }
@@ -1092,7 +1411,11 @@ render_tool = function(item, ctx, full)
   end
   local out = starts("tool", ctx)
   local label = {}
-  for i, t in ipairs(title_lines(content.title)) do
+  local titles = title_lines(content.title)
+  for i, t in ipairs(titles) do
+    if suffix and i == #titles then
+      t = append(append({}, t), { { " · " .. suffix, "Dim" } })
+    end
     append(label, wrap(t, ctx.width, {
       first = { i == 1 and marker or { "    ", "Normal" } },
       rest = { { "    ", "Normal" } },

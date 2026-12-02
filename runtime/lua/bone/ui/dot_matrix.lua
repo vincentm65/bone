@@ -60,6 +60,18 @@ local function hint()
   }
 end
 
+-- "↵ continue “title” · 5m ago" (bone.resume), or nil. The title is cut so
+-- the line fits in `max` columns.
+local function resume_line(resume, max)
+  if not resume or not resume.available() then return nil end
+  local info = resume.info()
+  local head, tail = "↵ continue “", "” · " .. info.ago
+  local room = math.min(48, max - bone.text.width(head) - bone.text.width(tail))
+  -- Too narrow for a title: the action alone.
+  if room < 4 then return "↵ continue last chat" end
+  return head .. bone.text.truncate(info.title, room) .. tail
+end
+
 local function line_width(line)
   local w = 0
   for _, span in ipairs(line) do w = w + bone.text.width(type(span) == "table" and span[1] or span) end
@@ -114,6 +126,14 @@ function M.setup()
   for i, color in ipairs(colors) do bone.hl.set("NewChatDot" .. i, { fg = color }) end
   bone.hl.set("NewChatTitle", { fg = "#c8c8c8" })
   bone.hl.set("NewChatHint", { fg = "#999999" })
+  -- TUI only: resuming the last chat, and /update (registered on load, so a
+  -- Lua reload brings it back). Neither may take the canvas down with it.
+  local resume
+  if not require("bone.keylabel").is_gui() then
+    local ok, mod = pcall(require, "bone.resume")
+    resume = ok and mod or nil
+    pcall(require, "bone.update")
+  end
   return function(ctx)
     -- The chat this pane draws: Rust only calls this while it has no rows.
     if ctx.session and ctx.session.session_id then return {} end
@@ -121,6 +141,12 @@ function M.setup()
     if cols < 1 or rows < 1 then return {} end
     local t = bone.now() / 1000
     local lines = {}
+    -- Only in the chat that has the keys: that is where enter would act.
+    local again
+    if not (ctx.session and ctx.session.current == false) then
+      again = resume_line(resume, math.max(0, cols - PAD_X * 2))
+    end
+    if again then lines = { { { again, "NewChatTitle" } }, {} } end
     for _, l in ipairs(hint()) do lines[#lines + 1] = { l } end
     local hint_lines = #lines
     for _, l in ipairs(sections(cols - PAD_X * 2)) do lines[#lines + 1] = l end
@@ -133,7 +159,9 @@ function M.setup()
     -- Too small for the box (a side panel open): the plain hint.
     if box_width > cols or #boxed > rows then
       local out = {}
-      for _, l in ipairs(hint()) do
+      local plain = hint()
+      if again then table.insert(plain, 1, { again }) end
+      for _, l in ipairs(plain) do
         for _, row in ipairs(bone.text.wrap({ { l[1], "Dim" } }, cols)) do out[#out + 1] = row end
       end
       return out

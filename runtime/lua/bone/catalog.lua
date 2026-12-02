@@ -106,16 +106,21 @@ end
 
 -- "update" when an installed file differs from the catalog's; for a TUI,
 -- which is yours to edit, only when the catalog's version is newer.
+-- A plugin newer than the catalog's (a local build) is never an "update":
+-- installing the catalog's copy would downgrade it.
 -- "unavailable" when it is not installed and cannot be here (M.blocked).
 local function state_of(entry, installed)
   if not installed[entry.name] then
     return M.blocked(entry) and "unavailable" or "available"
   end
   local dir = plugins_dir(entry.kind) .. "/" .. entry.name
+  local ok, m = pcall(bone.json.decode, read_file(dir .. "/manifest.json") or "")
+  local have = ok and type(m) == "table" and m.version
   if entry.kind == "tui" then
-    local ok, m = pcall(bone.json.decode, read_file(dir .. "/manifest.json") or "")
-    local have = ok and type(m) == "table" and m.version
     return have and not M.at_least(have, entry.version) and "update" or "installed"
+  end
+  if have and entry.version and have ~= entry.version and M.at_least(have, entry.version) then
+    return "installed"
   end
   for _, f in ipairs(entry.files or {}) do
     local text = read_file(dir .. "/" .. f.path)
@@ -411,6 +416,24 @@ end
 local ORDER = { update = 1, installed = 2, available = 3, unavailable = 4 }
 M.HEAD = { update = "Updates", installed = "Installed", available = "Available", unavailable = "Not available here" }
 
+local PAST = { install = "installed", update = "updated", reinstall = "reinstalled" }
+local SCAN_TIMEOUT = 20000
+
+-- Why the catalog could not be read, without the source's long address
+-- (the page's title already says it).
+local function reason(err)
+  local prefix = "cannot get the catalog from " .. M.source() .. ": "
+  err = tostring(err)
+  if err:sub(1, #prefix) == prefix then
+    err = err:sub(#prefix + 1)
+  end
+  local root = M.source():gsub("/$", "") .. "/"
+  if err:sub(1, #root) == root then
+    err = err:sub(#root + 1)
+  end
+  return (err:gsub(" for url %b()", ""):gsub("%s+", " "))
+end
+
 --- The catalog's state and what its keys do, drawn by whoever opens it:
 --- `hooks.changed()` asks for a redraw, `hooks.close()` closes the window.
 --- Returns { st, rows(), selected_rows(list), note(), hint(), on_key }.
@@ -425,30 +448,11 @@ function M.page(hooks)
     ask = nil,
     busy = false,
     progress = nil,
+    loading = false,
+    scanning = nil,
+    gen = 0, -- only the newest load may answer
   }
   local redraw = hooks.changed
-
-  local function load(note)
-    st.entries, st.err = nil, nil
-    if note then
-      st.note = { note }
-    end
-    M.index(function(entries, err)
-      st.entries, st.err = entries, err
-      if entries then
-        local present = {}
-        for _, e in ipairs(entries) do
-          present[e.name] = true
-        end
-        for name in pairs(st.selected) do
-          if not present[name] then
-            st.selected[name] = nil
-          end
-        end
-      end
-      redraw()
-    end)
-  end
 
   local function rows()
     local list = {}
@@ -483,12 +487,81 @@ function M.page(hooks)
     return e.state == "available" or e.state == "update"
   end
 
+  -- The list re-sorts as states change: the selection stays on its package.
+  local function follow(name)
+    for i, e in ipairs(rows()) do
+      if e.name == name then
+        st.sel = i
+        return
+      end
+    end
+  end
+
+  local function scan_result()
+    local n = 0
+    for _, e in ipairs(rows()) do
+      n = n + (e.state == "update" and 1 or 0)
+    end
+    return n == 0 and "scan done: no updates" or ("scan done: %d update%s"):format(n, n == 1 and "" or "s")
+  end
+
+  -- (Re)read the catalog. A list already shown stays up until the new one is
+  -- in, and a source that never answers is given up on.
+  local function load(scan)
+    st.gen = st.gen + 1
+    local gen = st.gen
+    st.err = nil
+    st.loading, st.scanning = true, scan or nil
+    local function finish(entries, err)
+      if gen ~= st.gen or not st.loading then
+        return
+      end
+      st.loading, st.scanning = false, nil
+      if entries then
+        local current = rows()[st.sel]
+        st.entries = entries
+        local present = {}
+        for _, e in ipairs(entries) do
+          present[e.name] = true
+        end
+        for name in pairs(st.selected) do
+          if not present[name] then
+            st.selected[name] = nil
+          end
+        end
+        if current then
+          follow(current.name)
+        end
+        if scan and not st.busy then
+          st.note = { scan_result() }
+        end
+      elseif st.entries then
+        -- Keep what happened ("X updated") in front of the failure.
+        local said = st.note
+        st.note = { (said and (said[1] .. " · ") or "") .. "scan failed: " .. reason(err) .. " · r retry",
+          said and said[2], "ErrorMsg" }
+      else
+        st.err = tostring(err)
+      end
+      redraw()
+    end
+    bone.defer(SCAN_TIMEOUT, function()
+      finish(nil, ("no answer after %d s"):format(SCAN_TIMEOUT / 1000))
+    end)
+    local ok, err = pcall(M.index, finish)
+    if not ok then
+      finish(nil, err)
+    end
+    redraw()
+  end
+
   --- What happened, or what is asked: the line under the list.
   local function note()
     return st.ask and st.ask.text
       or (st.note and ((st.note[2] and "error: " or "") .. st.note[1]))
       or (st.progress and ("installing %d/%d…"):format(st.progress.done, st.progress.total))
       or (st.busy and "working…")
+      or (st.scanning and "scanning for updates…")
       or ""
   end
 
@@ -515,38 +588,73 @@ function M.page(hooks)
     return "r refresh" .. NAV
   end
 
-  local function done(what)
+  -- Show an action's result at once; the rescan that follows confirms it.
+  local function mark(entry, state)
+    local current = rows()[st.sel]
+    for _, e in ipairs(st.entries or {}) do
+      if e.name == entry.name and e.kind == entry.kind then
+        e.state = state
+        e.blocked = state == "unavailable" and M.blocked(e) or nil
+      end
+    end
+    if current then
+      follow(current.name)
+    end
+  end
+
+  local function done(entry, what, state)
     return function(ok, err)
       st.busy = false
       st.progress = nil
       if ok then
+        mark(entry, state)
         st.note = { what .. (err and (" (" .. err .. ")") or "") }
       else
         st.note = { tostring(err), true }
       end
+      follow(entry.name)
       load()
     end
+  end
+
+  -- "installed 1, updated 2 packages", from the states they had before.
+  local function summary(counts)
+    local parts, n = {}, 0
+    for _, s in ipairs({ { "available", "installed" }, { "update", "updated" }, { "installed", "reinstalled" } }) do
+      local c = counts[s[1]]
+      if c then
+        parts[#parts + 1] = s[2] .. " " .. c
+        n = n + c
+      end
+    end
+    return n > 0 and (table.concat(parts, ", ") .. " package" .. (n == 1 and "" or "s")) or nil
   end
 
   local function install_selected(entries)
     st.busy = true
     st.progress = { done = 0, total = #entries, failures = {} }
     local remaining = #entries
+    local counts = {}
     local function finished()
       local p = st.progress
       st.busy, st.progress = false, nil
       st.selected = {}
+      local did = summary(counts)
       if #p.failures == 0 then
-        st.note = { ("installed %d package%s"):format(p.total, p.total == 1 and "" or "s") }
+        st.note = { did }
       else
-        st.note = { ("installed %d/%d; failed: %s"):format(p.total - #p.failures, p.total, table.concat(p.failures, ", ")), true }
+        st.note = { (did and (did .. "; ") or "") .. "failed: " .. table.concat(p.failures, ", "), true }
       end
       load()
     end
     for _, e in ipairs(entries) do
+      local before = e.state
       redraw()
       M.install(e, function(ok, err)
-        if not ok then
+        if ok then
+          counts[before] = (counts[before] or 0) + 1
+          mark(e, "installed")
+        else
           st.progress.failures[#st.progress.failures + 1] = M.label(e) .. " (" .. tostring(err or "unknown error") .. ")"
         end
         st.progress.done = st.progress.done + 1
@@ -578,10 +686,11 @@ function M.page(hooks)
       st.sel = math.max(1, st.sel - 1)
     elseif k == "down" or k == "j" or k == "wheeldown" then
       st.sel = math.min(math.max(#list, 1), st.sel + 1)
-    elseif k == "tab" then
+    elseif k == "tab" or k == "shift+tab" or k == "backtab" then
+      -- Two pages, so back and forward are the same step; works while busy.
       st.page, st.sel, st.selected = st.page == "tui" and "plugin" or "tui", 1, {}
-    elseif (k == "r" or k == "u") and not st.busy then
-      load(k == "u" and "scanning for updates…" or nil)
+    elseif (k == "r" or k == "u") and not st.busy and not st.loading then
+      load(k == "u")
     elseif (k == "space" or k == "enter") and e and e.state == "unavailable" then
       st.note = { M.label(e) .. " " .. e.blocked, true }
     elseif k == "space" and e and not st.busy then
@@ -611,15 +720,15 @@ function M.page(hooks)
       st.ask = {
         text = verb .. " " .. M.label(e) .. "? Its Lua runs with your permissions.",
         action = function()
-          M.install(e, done(M.label(e) .. " " .. verb .. "ed" .. (e.kind == "tui" and ("; /" .. (M.desktop() and "gui" or "tui") .. " use " .. e.name .. " to switch") or "")))
+          M.install(e, done(e, M.label(e) .. " " .. PAST[verb] .. (e.kind == "tui" and ("; /" .. (M.desktop() and "gui" or "tui") .. " use " .. e.name .. " to switch") or ""), "installed"))
         end,
       }
-    elseif k == "x" and e and e.state ~= "available" and not st.busy then
+    elseif k == "x" and e and e.state ~= "available" and e.state ~= "unavailable" and not st.busy then
       st.ask = {
         text = "remove " .. M.label(e) .. "? It is moved to ~/.bone/"
           .. (e.kind == "tui" and "libraries/.deleted-…" or "plugins-backup/") .. ".",
         action = function()
-          M.remove(e.name, done(M.label(e) .. " removed"), e.kind)
+          M.remove(e.name, done(e, M.label(e) .. " removed", M.blocked(e) and "unavailable" or "available"), e.kind)
         end,
       }
     end
@@ -629,6 +738,72 @@ function M.page(hooks)
   load()
   return { st = st, rows = rows, selected_rows = selected_rows, note = note, hint = hint, on_key = on_key }
 end
+
+-- What to drop first when the hint bar is too narrow; the last hint (the
+-- exit key) always stays.
+local DROP = { "^↑↓", "^a all", "^u scan", "^n clear", "^x remove", "^space", "^tab", "^enter" }
+
+local function fit_hint(text, width)
+  local parts = {}
+  for part in (text .. " · "):gmatch("(.-) · ") do
+    parts[#parts + 1] = part
+  end
+  local function joined()
+    return table.concat(parts, " · ")
+  end
+  for _, pattern in ipairs(DROP) do
+    if bone.text.width(joined()) <= width then
+      break
+    end
+    for i = #parts - 1, 1, -1 do
+      if parts[i]:find(pattern) then
+        table.remove(parts, i)
+      end
+    end
+  end
+  if bone.text.width(joined()) <= width or #parts < 2 then
+    return bone.text.truncate(joined(), width)
+  end
+  local exit = table.remove(parts)
+  return bone.text.truncate(joined(), math.max(width - bone.text.width(exit) - 3, 1)) .. " · " .. exit
+end
+
+-- A message cut to fit that keeps its "r retry".
+local function fit_note(text, width)
+  local tail = " · r retry"
+  if bone.text.width(text) > width and text:sub(-#tail) == tail then
+    return bone.text.truncate(text:sub(1, -#tail - 1), math.max(width - bone.text.width(tail), 1)) .. tail
+  end
+  return bone.text.truncate(text, width)
+end
+
+-- The first and last body line to show in `cap` lines, keeping line `at`
+-- in view; a line is given up at each end that has more beyond it.
+local function window(n, cap, at, top, head_above)
+  if n <= cap then
+    return 1, n
+  end
+  local function last_of(first)
+    local slots = cap - (first > 1 and 1 or 0)
+    return first + slots - 1 >= n and n or first + slots - 2
+  end
+  if at <= top then
+    top = head_above and at - 1 or at
+  end
+  while last_of(top) < at do
+    top = top + 1
+  end
+  while top > 1 and last_of(top - 1) == n do
+    top = top - 1
+  end
+  if top == 2 then
+    top = last_of(1) >= at and 1 or 3
+  end
+  return top, last_of(top)
+end
+
+-- Where the page names sit, for drawing and for clicks.
+local PILL_ROW, PILLS = 4, { plugin = { 4, 12 }, tui = { 14, 19 } }
 
 local function render(page, ctx)
   local st, rows, selected_rows = page.st, page.rows, page.selected_rows
@@ -652,14 +827,14 @@ local function render(page, ctx)
   }
   out[#out + 1] = {
     { "   " },
-    { "Plugins", st.page == "plugin" and "Accent" or "Dim" },
-    { "   " },
-    { "TUIs", st.page == "tui" and "Accent" or "Dim" },
+    { " Plugins ", st.page == "plugin" and "Selection" or "Dim" },
+    { " " },
+    { " TUIs ", st.page == "tui" and "Selection" or "Dim" },
   }
   out[#out + 1] = ""
   st.sel = math.max(1, math.min(st.sel, math.max(#list, 1)))
   if st.err then
-    out[#out + 1] = { { "   error: " .. st.err, "ErrorMsg" } }
+    out[#out + 1] = { { fit_note("   scan failed: " .. reason(st.err) .. " · r retry", w), "ErrorMsg" } }
   elseif not st.entries then
     out[#out + 1] = { { "   loading…", "Dim" } }
   elseif #list == 0 then
@@ -670,15 +845,49 @@ local function render(page, ctx)
     name_w = math.max(name_w, bone.text.width(M.label(e)))
   end
   name_w = name_w + 3
-  local room = math.max(math.min(16, (ctx.height or 24) - 10), 3)
-  local first = math.max(1, st.sel - room + 1)
-  local last_state
-  for i = first, math.min(#list, first + room - 1) do
-    local e = list[i]
-    if e.state ~= last_state then
-      out[#out + 1] = { { "   " .. M.HEAD[e.state], "MdHeading" } }
-      last_state = e.state
+  -- Headings and rows as one list of lines, scrolled together.
+  local body, counts, at = {}, {}, 1
+  for i, e in ipairs(list) do
+    if not counts[e.state] then
+      counts[e.state] = 0
+      body[#body + 1] = { head = e.state }
     end
+    counts[e.state] = counts[e.state] + 1
+    body[#body + 1] = { row = i }
+    if i == st.sel then
+      at = #body
+    end
+  end
+  -- Eight lines of the window are not the list.
+  local cap = math.max(math.min((ctx.height or 24) - 8, 20), 3)
+  local first, last = window(#body, cap, at, st.top or 1, at > 1 and body[at - 1].head)
+  st.top = first
+  local function more(from, to, arrow)
+    local n, sections = 0, {}
+    for i = from, to do
+      local line = body[i]
+      if line.row then
+        n = n + 1
+      elseif arrow == "↓" then
+        sections[#sections + 1] = (" · %s (%d)"):format(M.HEAD[line.head], counts[line.head])
+      end
+    end
+    if arrow == "↑" and body[first].row then
+      sections[1] = " · " .. M.HEAD[list[body[first].row].state]
+    end
+    return { { bone.text.truncate(("   %s %d more%s"):format(arrow, n, table.concat(sections)), w), "Dim" } }
+  end
+  if first > 1 then
+    out[#out + 1] = more(1, first - 1, "↑")
+  end
+  for line = first, last do
+    local i = body[line].row
+    if not i then
+      local state = body[line].head
+      out[#out + 1] = { { ("   %s (%d)"):format(M.HEAD[state], counts[state]), "MdHeading" } }
+      goto continue
+    end
+    local e = list[i]
     local cursor = i == st.sel and "›" or " "
     local check = st.selected[e.name] and "x" or " "
     local row_hl = i == st.sel and "Selection" or "Normal"
@@ -691,20 +900,34 @@ local function render(page, ctx)
     prefix[#prefix + 1] = { pad(M.supports(e), 6), muted_hl }
     prefix[#prefix + 1] = { bone.text.truncate(e.blocked or e.description or "", math.max(w - name_w - 19, 1)), muted_hl }
     out[#out + 1] = prefix
+    ::continue::
+  end
+  if last < #body then
+    out[#out + 1] = more(last + 1, #body, "↓")
   end
   out[#out + 1] = ""
-  out[#out + 1] = { { bone.text.truncate("   " .. page.note(), w), st.ask and "Accent" or "Dim" } }
-  out[#out + 1] = { { "   " .. page.hint(), "Dim" } }
+  local note_hl = st.ask and "Accent" or (st.note and st.note[3]) or "Dim"
+  out[#out + 1] = { { fit_note("   " .. page.note(), w), note_hl } }
+  local hint = page.hint()
+  if st.ask then
+    hint = "y yes · n/esc no"
+  elseif not st.entries and st.loading then
+    hint = "loading… · tab page · esc close"
+  elseif st.err then
+    hint = "r retry · tab page · esc close"
+  end
+  out[#out + 1] = { { "   " .. fit_hint(hint, w - 3), "Dim" } }
   return out
 end
 
 --- /catalog: the page in a window. A library draws it differently by
 --- setting `bone.ui.windows.catalog(page)`, which returns the window's spec.
 function M.open(keep)
-  local id
+  local id, mouse
   local page = M.page({
     changed = function() if id then bone.ui.update(id, {}) end end,
     close = function()
+      if mouse then bone.off(mouse) end
       bone.ui.close(id)
       if keep then keep() end
     end,
@@ -713,6 +936,23 @@ function M.open(keep)
   local spec = view and view(page) or { lines = function(ctx) return render(page, ctx) end, anchor = "prompt" }
   spec.on_key = page.on_key
   id = bone.ui.popup(spec)
+  if not view then
+    -- A press on the other page's name is the tab key.
+    mouse = bone.on("mouse", function(ev)
+      if ev.popup ~= id or ev.action ~= "down" or ev.button ~= "left" or ev.popup_row ~= PILL_ROW then
+        return
+      end
+      for name, cols in pairs(PILLS) do
+        if ev.popup_col >= cols[1] and ev.popup_col <= cols[2] then
+          if name ~= page.st.page and not page.st.ask then
+            page.on_key("tab")
+            bone.ui.update(id, {})
+          end
+          return true
+        end
+      end
+    end)
+  end
   return id
 end
 

@@ -10,6 +10,9 @@
 -- chat (any bone.ask, whatever tool asked) blinks "waiting for you" where
 -- "thinking" would be, and other chats with a question or a reply you have
 -- not seen are counted at its end.
+--
+-- In the terminal the model name opens /model and the token counts
+-- /context on a click.
 
 local function elapsed(secs)
   return bone.util.duration(secs)
@@ -49,7 +52,29 @@ local function blink()
   return t < 700
 end
 
+local keylabel = require("bone.keylabel")
+
+-- What a click on each part of the line does, from the last draw:
+-- { first col, last col, command }.
+local hits = {}
+
+-- What the turn is doing: the tool it waits for, else the model.
+local function doing()
+  local tools = bone.chat.items({ kind = "tool", running = true })
+  if #tools > 1 then return "running " .. #tools .. " tools" end
+  if #tools == 1 and tools[1].name then return "running " .. bone.text.truncate(tools[1].name, 24) end
+  return "thinking"
+end
+
 function bone.ui.statusline(ctx)
+  -- The desktop app draws this too; its wording stays as it was.
+  local tui = not keylabel.is_gui()
+  local sep = tui and " · " or " | "
+  local clicks = {}
+  local function clickable(item, command)
+    if tui and bone.cmd.find(command) then clicks[item] = command end
+    return item
+  end
   -- Match Bone's compact information strip: context first, then metrics and
   -- activity. Keep it quiet when there is no active session.
   local left = {}
@@ -57,11 +82,12 @@ function bone.ui.statusline(ctx)
   local session_id = s and s.session_id
   local total = usage.of(session_id)
   if total.model then
-    left[#left + 1] = { total.model, "StatusLine" }
+    left[#left + 1] = clickable({ total.model, "StatusLine" }, "model")
   end
-  left[#left + 1] = { "curr " .. tokens(total.curr), "StatusLineDim" }
-  left[#left + 1] = { "total " .. tokens(total.input + total.output), "StatusLineDim" }
-  left[#left + 1] = { "cache " .. (total.input > 0 and string.format("%.0f%%", total.cached / total.input * 100) or "0%"), "StatusLineDim" }
+  -- ctx: what the last call sent; session: every token this chat has used.
+  left[#left + 1] = clickable({ (tui and "ctx " or "curr ") .. tokens(total.curr), "StatusLineDim" }, "context")
+  left[#left + 1] = clickable({ (tui and "session " or "total ") .. tokens(total.input + total.output), "StatusLineDim" }, "context")
+  left[#left + 1] = clickable({ "cache " .. (total.input > 0 and string.format("%.0f%%", total.cached / total.input * 100) or "0%"), "StatusLineDim" }, "context")
   -- Sub-agents' spend this run (their own sessions, so not in total).
   local spent = session_id and agents.spend(agents.top(session_id)) or 0
   if spent > 0 then
@@ -76,7 +102,19 @@ function bone.ui.statusline(ctx)
   if session_id and chats.waiting(session_id) then
     keep[#keep + 1] = { "● waiting for you", blink() and on_line("StatusLineWaiting", "SessionWaiting") or "StatusLineDim" }
   elseif s and s.running then
-    keep[#keep + 1] = { (ctx.spinner or "") .. " thinking" .. (s.elapsed and (" " .. elapsed(s.elapsed)) or ""), "StatusLine" }
+    local spinner = ctx.spinner or ""
+    local time = s.elapsed and (" " .. elapsed(s.elapsed)) or ""
+    local text = spinner .. " " .. (tui and doing() or "thinking") .. time
+    -- Not while a popup or panel has the keys: esc backs out of that first.
+    local stop = tui and not ctx.popup and not ctx.panel
+    -- Very narrow: drop the words, never the way out.
+    if stop and bone.strwidth(text) + #" . esc stop " > (ctx.width or 1) then
+      text = spinner .. time
+    end
+    keep[#keep + 1] = { text, "StatusLine" }
+    if stop then
+      keep[#keep + 1] = { "esc stop", "StatusLineDim" }
+    end
   end
   local other = chats.elsewhere()
   if other.waiting > 0 then
@@ -92,7 +130,7 @@ function bone.ui.statusline(ctx)
     local out = {}
     for i, it in ipairs(list) do
       if i > 1 then
-        out[#out + 1] = { " | ", "StatusLineDim" }
+        out[#out + 1] = { sep, "StatusLineDim" }
       end
       out[#out + 1] = it
     end
@@ -112,8 +150,29 @@ function bone.ui.statusline(ctx)
   while #left > 1 and not fits({}) do
     table.remove(left, 1)
   end
-  return joined(left)
+  local out = joined(left)
+  hits = {}
+  local col = 1
+  for _, it in ipairs(out) do
+    local w = items_width({ it })
+    if clicks[it] then hits[#hits + 1] = { col, col + w - 1, clicks[it] } end
+    col = col + w
+  end
+  return out
 end
+
+bone.on("mouse", function(ev)
+  if ev.region ~= "statusline" or ev.button ~= "left" or ev.action ~= "down"
+      or bone.keymap.current() == "popup" then
+    return
+  end
+  for _, hit in ipairs(hits) do
+    if (ev.col or 0) >= hit[1] and ev.col <= hit[2] then
+      bone.cmd(hit[3])
+      return true
+    end
+  end
+end)
 
 function bone.ui.divider(ctx)
   return { { fill = "─", hl = "WinSeparator" } }

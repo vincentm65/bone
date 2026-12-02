@@ -3,12 +3,36 @@
 local M = {}
 
 -- /health: this frontend's checks, then the core's (over the protocol).
-local MARK = { ok = { "✓ ", "DiffAdd" }, warn = { "! ", "WarningMsg" }, error = { "✗ ", "ErrorMsg" } }
+local MARK = { ok = { "✓ ", "DiffAdd" }, warn = { "! ", "WarningMsg" }, error = { "✗ ", "ErrorMsg" },
+  skip = { "· ", "Dim" } }
+
+-- Providers that sign in through their own CLI, by type: they take no key.
+local CLI_LOGIN = { claude_code = "Claude CLI login" }
+
+-- The core's check cannot tell that, so its "no api key" warning is reworded
+-- (the type is named by its "reachable" line).
+local function core_items(items)
+  local login
+  for _, it in ipairs(items) do
+    local kind = it.name == "reachable" and tostring(it.message):match("^not checked: the (%S+) provider is Lua")
+    login = login or (kind and CLI_LOGIN[kind])
+  end
+  local out = {}
+  for i, it in ipairs(items) do
+    out[i] = it
+    if login and it.name == "api key" and it.status == "warn" then
+      out[i] = { name = it.name, status = "skip", message = "not needed (" .. login .. ")" }
+    end
+  end
+  return out
+end
 
 local function health_lines(title, items, out)
   out[#out + 1] = { { title, "Accent" } }
   for _, it in ipairs(items) do
     local m = MARK[it.status] or MARK.warn
+    -- Not checked is no pass.
+    if it.status == "ok" and tostring(it.message):find("^not checked") then m = MARK.skip end
     local rows = {}
     for line in (tostring(it.message) .. "\n"):gmatch("(.-)\n") do
       rows[#rows + 1] = line
@@ -95,7 +119,7 @@ function M.setup(opts)
       if err then
         health_lines("Core", { { name = "core", status = "error", message = err } }, all)
       else
-        health_lines("Core", core or {}, all)
+        health_lines("Core", core_items(core or {}), all)
       end
       pager:set(all)
     end)

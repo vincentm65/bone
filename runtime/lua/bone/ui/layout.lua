@@ -54,7 +54,9 @@ function M.setup(opts)
       return out
     end,
   }
-  bone.ui.layout = { "top", "chat", "input_gap", "above_prompt", "prompt", "attachments", "tray", "statusline" }
+  -- "message" has its own place so a notice takes its rows from the chat and
+  -- never moves the prompt (left out, they go under the status line).
+  bone.ui.layout = { "top", "chat", "message", "input_gap", "above_prompt", "prompt", "attachments", "tray", "statusline" }
   bone.on("mouse", function(ev)
     if ev.region == "input_gap" and ev.button == "left" and ev.action == "down"
         and not bone.chat.view().follow and ev.col >= 3 and ev.col <= 9 then

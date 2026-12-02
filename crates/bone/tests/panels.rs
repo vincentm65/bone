@@ -94,8 +94,11 @@ async fn sidebar_sections_follow_what_chats_are_doing() {
     b.wait_requests(&bone, 2).await;
 
     a.press("ctrl+o");
+    // A running chat stays in Active, with a spinner and a live clock.
     let side = wait_sidebar(&mut a, "a running chat", |s| {
-        s.contains("Running 1") && s.contains("Active 1")
+        s.contains("Active 2")
+            && s.lines()
+                .any(|l| l.contains("second chat") && l.contains("0:"))
     })
     .await;
     assert!(
@@ -111,7 +114,9 @@ async fn sidebar_sections_follow_what_chats_are_doing() {
 
     gate.open();
     let side = wait_sidebar(&mut a, "the chat to finish", |s| {
-        s.contains("Active 2") && !s.contains("Running")
+        s.contains("Active 2")
+            && s.lines()
+                .any(|l| l.contains("second chat") && l.contains("Done"))
     })
     .await;
     assert!(
@@ -330,11 +335,15 @@ async fn sidebar_search_opens_a_chat_and_keeps_its_state() {
     b.wait_lua("bone.chat.session().new == true").await;
     b.press("ctrl+o");
     b.wait_lua("bone.ui.panel.focused() == 'sessions'").await;
-    b.press("escape");
+    // Esc would clear the search first: leave by clicking the prompt.
+    b.click("prompt");
+    b.wait_lua("bone.ui.panel.focused() == nil").await;
     assert_eq!(b.context(), "main");
-    b.press("ctrl+o tab tab escape");
+    b.press("ctrl+o tab tab");
+    b.click("prompt");
+    b.wait_lua("bone.ui.panel.focused() == nil").await;
     assert!(
-        sidebar(&mut b).contains("⌕ firs"),
+        sidebar(&mut b).contains("filter: firs"),
         "the search outlives a refocus:\n{}",
         b.screen()
     );
@@ -345,7 +354,12 @@ async fn sidebar_search_opens_a_chat_and_keeps_its_state() {
     })
     .await;
     assert!(side.contains("first chat"), "{side}");
-    b.click_text("second chat");
+    // The sidebar's row, not the new chat's "continue" line.
+    let row = side
+        .lines()
+        .position(|l| l.contains("second chat"))
+        .unwrap();
+    b.click_at(4, row as u16);
     b.wait_lua(&format!(
         "bone.chat.session().session_id ~= '{first}' and not bone.chat.session().new"
     ))
@@ -652,10 +666,10 @@ async fn default_ui_fits_narrow_screens() {
     tui.send("go");
     tui.wait_requests(&bone, 1).await;
     let wide = tui.wait_text("thinking").await;
-    assert!(wide.contains("curr 0 | total 0 | cache 0% |"), "{wide}");
+    assert!(wide.contains("ctx 0 · session 0 · cache 0% ·"), "{wide}");
     tui.resize(24, 12);
     let narrow = tui.screen();
-    assert!(narrow.contains("thinking"), "{narrow}");
+    assert!(narrow.contains("esc stop"), "{narrow}");
     assert!(narrow.contains("› Message bone…"), "{narrow}");
     assert!(narrow.lines().all(|l| l.chars().count() <= 24), "{narrow}");
     assert!(!narrow.contains("cache"), "{narrow}");
@@ -663,12 +677,12 @@ async fn default_ui_fits_narrow_screens() {
     gate.open();
     tui.wait_text("answer one").await;
     let narrow = tui.screen();
-    assert!(narrow.contains("fake | curr 500"), "{narrow}");
+    assert!(narrow.contains("fake · ctx 500"), "{narrow}");
     assert!(narrow.lines().all(|l| l.chars().count() <= 24), "{narrow}");
     tui.resize(100, 12);
     let wide = tui.screen();
     assert!(
-        wide.contains("fake | curr 500 | total 600 | cache 0%"),
+        wide.contains("fake · ctx 500 · session 600 · cache 0%"),
         "{wide}"
     );
 }
