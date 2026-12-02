@@ -149,13 +149,75 @@ function M.front_matter(text)
   return meta, text:sub(close_end + 1)
 end
 
+local function is_windows()
+  if type(bone) == "table" and type(bone.api_info) == "function" then
+    local info = bone.api_info()
+    if type(info) == "table" and type(info.os) == "string" then
+      return info.os == "windows"
+    end
+  end
+  return package.config:sub(1, 1) == "\\"
+end
+
+local function normalize_path(path)
+  if type(path) ~= "string" then return "" end
+  return (path:gsub("\\", "/"):gsub("^//%?/", ""))
+end
+
+local function strip_prefix(path, prefix, win)
+  if #path < #prefix then return nil end
+  local head = path:sub(1, #prefix)
+  if win and (head:lower() ~= prefix:lower()) or (not win and head ~= prefix) then
+    return nil
+  end
+  local rest = path:sub(#prefix + 1)
+  if rest == "" or rest:sub(1, 1) == "/" then
+    return rest
+  end
+  return nil
+end
+
+--- The user's home directory, normalized with forward slashes (`/` if unset).
+function M.home_dir()
+  local h = os.getenv("HOME")
+  if not h or h == "" then h = os.getenv("USERPROFILE") end
+  if not h or h == "" then return "/" end
+  h = normalize_path(h)
+  if #h > 1 and not h:match("^%a:/$") then
+    h = h:gsub("/+$", "")
+  end
+  return h ~= "" and h or "/"
+end
+
+--- `path` normalized with `/` and abbreviated with `~` when inside the home
+--- directory (handles `HOME`/`USERPROFILE`, `\\?\`, and Windows case).
+function M.short_dir(path)
+  if type(path) ~= "string" or path == "" then return path end
+  local norm = normalize_path(path)
+  local home = M.home_dir()
+  if home ~= "/" and not home:match("^%a:/$") then
+    local rest = strip_prefix(norm, home, is_windows())
+    if rest then return "~" .. rest end
+  end
+  return norm
+end
+
 --- `path` as the chat shows it: relative to the session's folder and, given
 --- `max`, cut to that many characters in the middle ("/tmp/…/dir/file.txt"),
 --- the file name kept.
 function M.short_path(path, max)
+  local win = is_windows()
+  if win or (type(path) == "string" and path:sub(1, 4) == "\\\\?\\") then
+    path = normalize_path(path)
+  end
   local s = bone.chat.session()
-  local prefix = ((s and s.cwd) or ""):gsub("/$", "") .. "/"
-  if #prefix > 1 and path:sub(1, #prefix) == prefix then path = path:sub(#prefix + 1) end
+  local cwd = (s and s.cwd) or ""
+  if win or cwd:sub(1, 4) == "\\\\?\\" then cwd = normalize_path(cwd) end
+  cwd = cwd:gsub("/+$", "")
+  if cwd ~= "" then
+    local rest = strip_prefix(path, cwd, win)
+    if rest and rest ~= "" then path = rest:sub(2) end
+  end
   if not max or #path <= max then return path end
   local segs = {}
   for seg in path:gmatch("[^/]+") do segs[#segs + 1] = seg end

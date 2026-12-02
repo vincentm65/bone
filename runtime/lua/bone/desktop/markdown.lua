@@ -253,7 +253,8 @@ local function corner(code, key, redraw)
     position = "absolute", top = 4, right = 4, z = 1,
     direction = "row", align = "center", gap = 4, padding = { 0, 0, 0, code.lang and 8 or 0 },
     bg = "CodeBlock", radius = style.radius.sm,
-    opacity = copied and 1 or 0, group_hover = { opacity = 1 }, transition = style.motion.base,
+    opacity = copied and 1 or 0.6, group_hover = { opacity = 1 }, hover = { opacity = 1 }, focus = { opacity = 1 },
+    transition = style.motion.base,
   }
   if code.lang then
     node[#node + 1] = { text = code.lang, size = style.size.micro, font = "mono", hl = "Dim", wrap = false }

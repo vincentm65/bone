@@ -6,7 +6,7 @@
 -- context).
 local M = {}
 
-bone.hl.set("PromptBorderFocus", { link = "Dim", default = true })
+bone.hl.set("PromptBorderFocus", { link = "Accent", default = true })
 
 local nodes = require("bone.nodes")
 local menu = require("bone.menu")
@@ -14,6 +14,7 @@ local style = require("bone.nodes.style")
 local widgets = require("bone.nodes.widgets")
 local icons = require("bone.nodes.icons")
 local statusbar = require("bone.nodes.statusbar")
+local keylabel = require("bone.keylabel")
 
 local SUGGESTIONS = 8 -- rows of the / menu
 
@@ -32,13 +33,30 @@ local function attachments()
   return #rows > 0 and rows or nil
 end
 
+local function no_matches_open(text)
+  if bone.keymap.current() == "popup" or bone.ui.panel.focused() ~= nil then return false end
+  if text:sub(1, 1) ~= "/" or menu.hidden_for == text then return false end
+  local rest = text:sub(2)
+  if rest:sub(1, 1) == "/" or rest:find("%s") or rest:find("/", 1, true) then return false end
+  return true
+end
+
 -- The / menu, above the composer: the closest match nearest the text.
 local function suggestions()
   local text = bone.prompt.get()
   -- `argument`: these complete a command's argument (a file, a name), not
   -- the command's own name.
   local items, argument = menu.all(text)
-  if #items == 0 then return nil end
+  if #items == 0 then
+    if not no_matches_open(text) then return nil end
+    local list = widgets.surface({ id = "slash-menu", transition = style.appear(6), padding = { 6, 6, 6, 6 },
+      shadow = style.shadow.menu })
+    list[#list + 1] = style.finish({
+      direction = "row", align = "center", height = 34, padding = { 0, 10 },
+      { text = "No matching commands", hl = "Dim", size = style.size.body, wrap = false },
+    })
+    return { position = "absolute", left = 0, right = 0, bottom = "100%", z = 5, padding = { 0, 0, 6, 0 }, list }
+  end
   if menu.last_text ~= text then
     menu.last_text, menu.offset, menu.selected, menu.last_selected = text, 0, 1, 1
   end
@@ -51,16 +69,24 @@ local function suggestions()
     shadow = style.shadow.menu })
   for i = first, math.min(n, first + rows - 1) do
     local it, on = items[i], i == menu.selected
+    local tip = it.tooltip or it.detail or (not argument and bone.cmd.details and bone.cmd.details[it.name]) or nil
     list[#list + 1] = style.finish(widgets.press({
       direction = "row", gap = 10, align = "center", height = 34, padding = { 0, 10 }, radius = style.radius.md,
-      bg = on and "Selection" or nil, selected = on,
+      bg = on and "Selection" or nil, selected = on, tooltip = tip,
+      hover = not on and { bg = "Selection" } or nil,
+      on_hover = function(hovered)
+        if hovered and menu.selected ~= i then
+          menu.selected = i
+          bone.gui.invalidate()
+        end
+      end,
       -- A command's name is "/name" in a column; an argument is itself, as
       -- wide as it is (a path is longer than a name).
       { text = argument and it.name or "/" .. it.name, size = style.size.body, width = not argument and 130 or nil,
         wrap = false, text_overflow = "ellipsis", shrink = argument and 1 or 0 },
       { text = it.desc or "", hl = on and "Muted" or "Dim", size = style.size.body, grow = 1, width = 0,
         wrap = false, text_overflow = "ellipsis" },
-    }, function() menu.selected = i; menu.complete() end, "option", not on))
+    }, function() menu.selected = i; menu.complete() end, "option", false))
   end
   -- The keys, under a hairline.
   local keys = widgets.hints("↑↓ move · enter run · tab complete · esc close")
@@ -112,7 +138,7 @@ local function model_wheel(dy)
 end
 
 -- The toolbar under the field.
-local function toolbar(opts, running, empty)
+local function toolbar(opts, running, empty, has_ghost)
   local session = opts.session
   local id = session and session.session_id
   local u = usage.of(id)
@@ -129,14 +155,15 @@ local function toolbar(opts, running, empty)
   -- the toolbar is a row of bare controls, not a row of bubbles); the wheel
   -- over it goes round the provider's models.
   if u.model and u.model ~= "" and not compact then
-    local name = require("bone.models").label(u.provider, u.model)
+    local full_name = require("bone.models").label(u.provider, u.model)
+    local provider_prefix = (u.provider and u.provider ~= "") and (full_name .. " · ") or ""
     local button = style.finish({
       direction = "row", align = "center", gap = 6, height = 28, padding = { 0, 8 }, radius = style.radius.md,
-      shrink = 1, min_width = 56, label = "Model: " .. name, id = not opts.chat and "composer-model" or nil,
-      tooltip = "Switch the model (/model); scroll or alt+m for the next",
+      shrink = 1, min_width = 56, label = "Model: " .. full_name, id = not opts.chat and "composer-model" or nil,
+      tooltip = provider_prefix .. "Switch the model (/model); scroll or " .. keylabel.for_action("next_model") .. " for the next",
       on_scroll = model_wheel,
       icons.node("model", { size = 13, hl = "Dim" }),
-      { text = name, size = style.size.small, hl = muted, wrap = false, text_overflow = "ellipsis", shrink = 1 },
+      { text = u.model, size = style.size.small, hl = muted, wrap = false, text_overflow = "ellipsis", shrink = 1 },
       icons.node("chevron_down", { size = 12, hl = "Dim" }),
     })
     bar[#bar + 1] = widgets.press(button, function() require("bone.models").pick() end)
@@ -163,6 +190,12 @@ local function toolbar(opts, running, empty)
   end
   bar[#bar + 1] = { grow = 1 }
   nodes.append(bar, slot("composer.tools", opts))
+  if has_ghost and not narrow then
+    bar[#bar + 1] = {
+      text = "Tab to accept", size = style.size.micro, hl = "Dim", wrap = false,
+      margin = { 0, 6, 0, 0 },
+    }
+  end
   -- The context: how full, by the compaction limit when there is one.
   if (u.curr or 0) > 0 and not compact then
     -- "100k", not "100.0k".
@@ -238,6 +271,29 @@ local function max_rows()
   return 8
 end
 
+local function active_ghost(opts, text, running, custom_placeholder)
+  if opts.chat then return false end
+  if text == "" then
+    return custom_placeholder ~= nil and type(bone.ui.prompt) == "table"
+      and type(bone.ui.prompt.placeholder) == "function"
+  end
+  if type(bone.ui.prompt_highlight) ~= "function" then return false end
+  local ok_l, lines = pcall(bone.prompt.lines)
+  local ok_c, cur = pcall(bone.prompt.cursor)
+  local ok_s, sel = pcall(bone.prompt.selection)
+  local ok_h, marks = pcall(bone.ui.prompt_highlight, {
+    text = text,
+    lines = ok_l and #lines or 1,
+    empty = false,
+    cursor = ok_c and cur or { row = 0, col = #text },
+    selection = ok_s and sel or nil,
+    focused = true,
+    running = running or false,
+    session = opts.session,
+  })
+  return ok_h and type(marks) == "table" and type(marks.ghost) == "string" and marks.ghost ~= ""
+end
+
 --- The composer for `opts.session`, with what goes above and under it.
 --- `bone.ui.prompt`'s `placeholder`, `prefix`, `min` and `max` apply, as in
 --- the TUI; its box (border, background, padding, edges) is this card.
@@ -246,12 +302,13 @@ function M.node(opts)
   local text = bone.prompt.get()
   local ctx = { text = text, empty = text == "", focused = not opts.chat, running = running or false,
     session = opts.session }
-  local placeholder = prompt_line("placeholder", ctx)
+  local custom_placeholder = prompt_line("placeholder", ctx)
+  local has_ghost = active_ghost(opts, text, running, custom_placeholder)
   -- During a turn, what enter does with a message (bone.o.queue_mode), in
   -- few enough words to stay one line in a narrow window.
   local ok, mode = pcall(function() return bone.o.queue_mode end)
   local steer = not ok or mode ~= "next"
-  placeholder = placeholder and spans_text(placeholder)
+  local placeholder = custom_placeholder and spans_text(custom_placeholder)
     or (running and (steer and "Add to this turn…" or "Queue for next turn…")
       or "Ask bone, or type / for commands")
   local prefix = not opts.chat and prompt_line("prefix", ctx) or nil
@@ -286,7 +343,7 @@ function M.node(opts)
     direction = "column", gap = compact and 6 or 8, shadow = style.shadow.card,
     on_press = opts.chat and opts.on_focus or nil,
     field,
-    toolbar(opts, running, text == ""),
+    toolbar(opts, running, text == "", has_ghost),
   }
   -- id is prompt or prompt:N, so the outline stays when plain.
   style.finish(card)
