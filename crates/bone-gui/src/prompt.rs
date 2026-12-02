@@ -36,15 +36,15 @@ pub(crate) fn dispatch(
         "prompt_edit" => args::<(String, Value, Value, Option<String>)>(lua, a)
             .and_then(|(op, x, y, text)| edit(gui, &op, x, y, text).and_then(|()| ret(lua, ()))),
         "prompt_get_range" => args::<(Value, Value)>(lua, a).and_then(|(from, to)| {
-            let t = gui.buffer();
+            let t = gui.buffer_view();
             ret(lua, t.range_text(pos_arg(&t, from)?, pos_arg(&t, to)?))
         }),
         "prompt_offset" => args::<Value>(lua, a).and_then(|pos| {
-            let t = gui.buffer();
+            let t = gui.buffer_view();
             ret(lua, t.offset(pos_arg(&t, pos)?))
         }),
         "prompt_position" => args::<Value>(lua, a).and_then(|pos| {
-            let t = gui.buffer();
+            let t = gui.buffer_view();
             ret(lua, pos_out(lua, pos_arg(&t, pos)?)?)
         }),
         _ => return Err(a),
@@ -112,14 +112,26 @@ pub(crate) fn pos_out(lua: &Lua, (row, col): Pos) -> mlua::Result<Table> {
 }
 
 impl Gui {
+    /// The composer buffer with its undo history, for edits.
     pub(crate) fn buffer(&self) -> TextBuffer {
+        self.buffer_from(true)
+    }
+
+    /// The composer text and cursor without the undo history, for queries.
+    pub(crate) fn buffer_view(&self) -> TextBuffer {
+        self.buffer_from(false)
+    }
+
+    fn buffer_from(&self, history: bool) -> TextBuffer {
         let p = &self.prompt;
-        let mut t = if p.synced_draft == self.draft {
-            p.buffer.clone()
-        } else {
+        let mut t = if p.synced_draft != self.draft {
             let mut t = TextBuffer::default();
             t.set_text(&self.draft);
             t
+        } else if history {
+            p.buffer.clone()
+        } else {
+            p.buffer.without_history()
         };
         let (anchor, cursor) = (t.position(p.anchor), t.position(p.cursor));
         let cur_cursor = t.cursor();
@@ -181,7 +193,7 @@ impl Gui {
     }
 
     pub(crate) fn cursor_json(&self) -> (serde_json::Value, serde_json::Value) {
-        let t = self.buffer();
+        let t = self.buffer_view();
         let pos = |(row, col): Pos| serde_json::json!({ "row": row, "col": col });
         let selection = (t.selection())
             .map(|(a, b)| serde_json::json!({ "start": pos(a), "end": pos(b) }))

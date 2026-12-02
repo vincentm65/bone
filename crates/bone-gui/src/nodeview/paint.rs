@@ -11,7 +11,9 @@ use crate::node::{self, Colors, Corners, Input, Kind, Overflow, Rgba, ScrollbarS
 
 use super::edit::{Field, Look};
 use super::shapes::{cursor_icon, draw_border};
-use super::{Arg, Focusable, Fonts, Frame, Fx, Hit, TextEndpoint, TextSelection, Tween, needs_key};
+use super::{
+    Arg, Focusable, Fonts, Frame, Fx, Hit, TextEndpoint, TextRun, TextSelection, Tween, needs_key,
+};
 
 const SELECTION: Rgba = Rgba(0x2a, 0x3f, 0x55, 0xff);
 
@@ -873,11 +875,8 @@ impl Gui {
     pub(in crate::nodeview) fn select_text(
         &mut self,
         fx: &mut Fx,
-        texts: &[(
-            String,
-            crate::backend::Pos,
-            std::sync::Arc<crate::backend::Shaped>,
-        )],
+        texts: &[TextRun],
+        hits: &[Hit],
     ) {
         let pointer = &self.view.pointer;
         let down = pointer.is_down(Button::Primary);
@@ -886,6 +885,8 @@ impl Gui {
             if self.view.selection_text.take().is_some() || had_selection {
                 fx.out.repaint();
             }
+            self.view.selection_seen.clear();
+            self.view.selection_scroll = None;
             if let Some(p) = pointer.pos
                 && self.view.mouse_taken == super::MouseTaken::No
                 && let Some((k, at, t)) = texts
@@ -904,6 +905,10 @@ impl Gui {
                     selecting: down,
                     ranges: HashMap::new(),
                 });
+                self.view.selection_seen = texts.to_vec();
+                self.view.selection_scroll = (hits.iter().rev())
+                    .find(|h| !h.sideways && h.rect.contains(p))
+                    .and_then(|h| Some((h.scroll.clone()?, h.rect)));
             }
             return;
         }
@@ -917,12 +922,51 @@ impl Gui {
             return;
         };
         if sel.selecting {
-            if let Some((idx, char_idx)) = hit_test_text(texts, p) {
+            let mut p = p;
+            let mut after = true;
+            let texts_in: Vec<TextRun>;
+            let mut hit_texts = texts;
+            if let Some((id, rect)) = self.view.selection_scroll.clone() {
+                let past = if p.y < rect.min.y {
+                    p.y - rect.min.y
+                } else if p.y > rect.max.y {
+                    p.y - rect.max.y
+                } else {
+                    0.0
+                };
+                if down
+                    && past != 0.0
+                    && let Some(s) = self.view.scroll.get_mut(&id)
+                {
+                    let speed = (past.abs() / 3.0 + 4.0).min(60.0);
+                    let to = (s.offset + speed * past.signum()).clamp(0.0, s.max);
+                    if to != s.offset {
+                        s.offset = to;
+                        s.target = None;
+                        fx.out.repaint();
+                    }
+                    fx.out.repaint_after(std::time::Duration::from_millis(16));
+                }
+                after = p.y >= (rect.min.y + rect.max.y) / 2.0;
+                p.y =
+                    p.y.clamp(rect.min.y + 1.0, (rect.max.y - 1.0).max(rect.min.y + 1.0));
+                texts_in = (texts.iter())
+                    .filter(|(_, at, t)| t.rect_at(*at).intersects(rect))
+                    .cloned()
+                    .collect();
+                if !texts_in.is_empty() {
+                    hit_texts = &texts_in;
+                }
+            }
+            merge_seen(&mut self.view.selection_seen, texts, after);
+            if let Some((idx, char_idx)) = hit_test_text(hit_texts, p) {
                 let head = TextEndpoint {
-                    key: texts[idx].0.clone(),
+                    key: hit_texts[idx].0.clone(),
                     index: char_idx,
                 };
-                if let Some((ranges, text)) = compute_text_selection(texts, &sel.anchor, &head) {
+                if let Some((ranges, text)) =
+                    compute_text_selection(&self.view.selection_seen, &sel.anchor, &head)
+                {
                     let changed = sel.head != head || sel.ranges != ranges;
                     sel.head = head;
                     sel.ranges = ranges;
@@ -1110,6 +1154,41 @@ fn hit_test_text(
     Some((idx, char_idx))
 }
 
+/// Merges this frame's visible text runs into the runs seen so far while
+/// selecting, keeping document order. Runs that are no longer visible keep
+/// their place. New runs that overlap nothing go after the known runs when
+/// `after` (the pointer is in the lower half), else before them.
+fn merge_seen(seen: &mut Vec<TextRun>, visible: &[TextRun], after: bool) {
+    let index: HashMap<&str, usize> = (seen.iter().enumerate())
+        .map(|(i, (k, ..))| (k.as_str(), i))
+        .collect();
+    let shown: std::collections::HashSet<&str> = visible.iter().map(|(k, ..)| k.as_str()).collect();
+    let hidden = |r: &&TextRun| !shown.contains(r.0.as_str());
+    let mut out: Vec<TextRun> = Vec::with_capacity(seen.len() + visible.len());
+    let mut pending: Vec<&TextRun> = Vec::new();
+    let mut cursor = 0;
+    for v in visible {
+        match index.get(v.0.as_str()) {
+            Some(&j) if j >= cursor => {
+                out.extend(seen[cursor..j].iter().filter(hidden).cloned());
+                out.extend(pending.drain(..).cloned());
+                out.push(v.clone());
+                cursor = j + 1;
+            }
+            _ => pending.push(v),
+        }
+    }
+    let rest: Vec<TextRun> = seen[cursor..].iter().filter(hidden).cloned().collect();
+    if after {
+        out.extend(rest);
+        out.extend(pending.into_iter().cloned());
+    } else {
+        out.extend(pending.into_iter().cloned());
+        out.extend(rest);
+    }
+    *seen = out;
+}
+
 type SelectionRanges = HashMap<String, (usize, usize)>;
 
 fn compute_text_selection(
@@ -1155,8 +1234,7 @@ fn compute_text_selection(
             if lo < hi {
                 ranges.insert(k.clone(), (lo, hi));
             }
-            let is_boundary = idx == start_idx || idx == end_idx;
-            if !is_boundary || lo < hi {
+            if lo < hi {
                 parts.push(char_slice(&t.text, lo, hi));
             }
         }
@@ -1257,6 +1335,52 @@ mod tests {
         let at_tiny = tooltip_position(tiny, pos(100.0, 10.0), size);
         assert!(at_tiny.x >= 8.0 && at_tiny.x + size.x <= 200.0 - 8.0);
         assert!(at_tiny.y >= 8.0 && at_tiny.y + size.y <= 60.0 - 8.0);
+    }
+
+    #[test]
+    fn selection_keeps_runs_scrolled_out_of_view() {
+        let st = RunStyle::plain(Family::Mono, 10.0, Rgba(0xff, 0xff, 0xff, 0xff));
+        let run = |k: &str, s: &str| {
+            (
+                k.to_owned(),
+                pos(0.0, 0.0),
+                FixedShaper.shape(Job::simple(s.to_owned(), st.clone(), None)),
+            )
+        };
+        let keys = |v: &[TextRun]| v.iter().map(|(k, ..)| k.clone()).collect::<Vec<_>>();
+        // Scrolling down: earlier runs stay first, new ones follow.
+        let mut seen = vec![run("s", "side"), run("c3", "three"), run("c4", "four")];
+        merge_seen(
+            &mut seen,
+            &[run("s", "side"), run("c4", "four"), run("c5", "")],
+            true,
+        );
+        assert_eq!(keys(&seen), ["s", "c3", "c4", "c5"]);
+        // Scrolling back up past the start: new runs go before the overlap.
+        merge_seen(
+            &mut seen,
+            &[run("s", "side"), run("c1", "one"), run("c3", "three")],
+            false,
+        );
+        assert_eq!(keys(&seen), ["s", "c1", "c3", "c4", "c5"]);
+        // The anchor (c1) is off screen now but the selection still resolves,
+        // and the empty middle run adds no blank line.
+        merge_seen(&mut seen, &[run("c5", ""), run("c6", "six")], true);
+        let (ranges, text) = compute_text_selection(
+            &seen,
+            &TextEndpoint {
+                key: "c1".to_owned(),
+                index: 0,
+            },
+            &TextEndpoint {
+                key: "c6".to_owned(),
+                index: 2,
+            },
+        )
+        .unwrap();
+        assert_eq!(text.as_deref(), Some("one\nthree\nfour\nsi"));
+        assert_eq!(ranges.get("c3"), Some(&(0, 5)));
+        assert!(!ranges.contains_key("c5"));
     }
 
     #[test]

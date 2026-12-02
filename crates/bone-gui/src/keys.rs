@@ -503,7 +503,7 @@ impl Gui {
                 }
             }
             Dismiss => {
-                self.clear_draft();
+                self.dismiss_draft();
                 self.prompt_changed();
                 self.status = None;
             }

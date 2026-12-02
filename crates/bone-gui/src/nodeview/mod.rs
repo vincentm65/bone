@@ -200,6 +200,11 @@ pub struct ViewState {
     pub(crate) edits: HashMap<String, crate::nodeview::edit::EditState>,
     pub(crate) text_selection: Option<TextSelection>,
     pub(crate) selection_text: Option<String>,
+    /// Every selectable text run seen while the selection was made, in
+    /// document order, so a selection survives its ends scrolling out of view.
+    pub(crate) selection_seen: Vec<TextRun>,
+    /// The vertical scroll area the selection started in, for autoscroll.
+    pub(crate) selection_scroll: Option<(String, Area)>,
     pub(crate) tooltip_since: Option<(String, std::time::Instant)>,
     pub(crate) wheel_rest: f32,
 }
@@ -209,6 +214,12 @@ pub(crate) struct TextEndpoint {
     pub key: String,
     pub index: usize,
 }
+
+pub(crate) type TextRun = (
+    String,
+    crate::backend::Pos,
+    std::sync::Arc<crate::backend::Shaped>,
+);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct TextSelection {
@@ -573,11 +584,7 @@ pub(in crate::nodeview) struct Frame {
     pub(in crate::nodeview) trap: Option<usize>,
     pub(in crate::nodeview) press_focus: Option<String>,
     pub(in crate::nodeview) tooltip: Option<(String, String)>,
-    pub(in crate::nodeview) texts: Vec<(
-        String,
-        crate::backend::Pos,
-        std::sync::Arc<crate::backend::Shaped>,
-    )>,
+    pub(in crate::nodeview) texts: Vec<TextRun>,
 }
 
 impl Gui {
@@ -773,7 +780,7 @@ impl Gui {
             );
             drop(_paint);
         }
-        self.select_text(fx, &frame.texts);
+        self.select_text(fx, &frame.texts, &frame.hits);
         self.tooltip(fx, frame.tooltip.take());
         self.window_units(fx, area, std::mem::take(&mut frame.leaves));
         for (id, win) in windows {

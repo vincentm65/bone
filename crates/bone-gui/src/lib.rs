@@ -433,6 +433,16 @@ impl Gui {
         self.cursor_to_end();
     }
 
+    /// Clears the composer as one undoable edit (Escape), unlike
+    /// `clear_draft`, which also drops the undo history (submit, new chat).
+    pub(crate) fn dismiss_draft(&mut self) {
+        let mut t = self.buffer();
+        t.clear_undoable();
+        self.set_buffer(&t);
+        self.images.clear();
+        self.draft_epoch += 1;
+    }
+
     fn unsent(&mut self, buf: usize, mut text: String, images: Vec<ImageAttachment>, e: String) {
         if let Some(c) = self.chats.get_mut(buf) {
             c.starting = false;

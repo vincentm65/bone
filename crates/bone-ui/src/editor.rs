@@ -85,6 +85,31 @@ impl TextBuffer {
         self.lines.len() == 1 && self.lines[0].is_empty()
     }
 
+    /// A copy of the text, cursor and selection without the undo history,
+    /// for read-only queries.
+    pub fn without_history(&self) -> TextBuffer {
+        TextBuffer {
+            lines: self.lines.clone(),
+            row: self.row,
+            col: self.col,
+            anchor: self.anchor,
+            undo: VecDeque::new(),
+            redo: VecDeque::new(),
+            typing_run: false,
+        }
+    }
+
+    /// Empties the buffer as one undoable edit.
+    pub fn clear_undoable(&mut self) {
+        if self.is_empty() {
+            self.anchor = None;
+            return;
+        }
+        let last = self.lines.len() - 1;
+        let end = (last, char_len(&self.lines[last]));
+        self.replace_range((0, 0), end, "");
+    }
+
     pub fn set_text(&mut self, text: &str) {
         self.set_text_raw(text);
         self.undo.clear();
@@ -599,6 +624,21 @@ mod tests {
         t.line_end();
         t.delete_to_line_end();
         assert_eq!(t.text(), "foo.next");
+    }
+
+    #[test]
+    fn clear_undoable_keeps_history() {
+        let mut t = TextBuffer::default();
+        for c in "one\ntwo".chars() {
+            t.insert_char(c);
+        }
+        t.clear_undoable();
+        assert!(t.is_empty());
+        assert!(t.undo());
+        assert_eq!(t.text(), "one\ntwo");
+        assert!(t.redo());
+        assert!(t.is_empty());
+        assert!(t.without_history().export_history().undo.is_empty());
     }
 
     #[test]
