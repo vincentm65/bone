@@ -287,11 +287,23 @@ impl Gui {
     }
 
     pub fn new_chat(&mut self, incognito: bool) {
-        let c = &self.chats[self.current];
+        let untouched = |c: &ChatBuffer| {
+            c.session.is_none() && c.entries.is_empty() && c.loading.is_none() && !c.starting
+        };
         let mut buf = self.current;
-        if c.session.is_some() || !c.entries.is_empty() || c.loading.is_some() {
-            self.chats.push(ChatBuffer::new(None));
-            buf = self.chats.len() - 1;
+        if !untouched(&self.chats[buf]) {
+            // An earlier new chat left for another one (its draft kept) is
+            // the one to go back to, not a second empty chat.
+            buf = match (self.chats.iter().enumerate())
+                .rev()
+                .find(|(_, c)| untouched(c) && c.incognito == incognito)
+            {
+                Some((i, _)) => i,
+                None => {
+                    self.chats.push(ChatBuffer::new(None));
+                    self.chats.len() - 1
+                }
+            };
         }
         self.chats[buf].incognito = incognito;
         self.show_chat(buf);
