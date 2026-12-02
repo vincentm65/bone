@@ -521,8 +521,9 @@ impl Gui {
             FocusNext => input::cycle_focus(self, true),
             FocusPrev => input::cycle_focus(self, false),
             // Nothing to complete (Lua's action declined): tab moves the
-            // keyboard on, as it does from any other control.
-            Complete => self.builtin_action(FocusNext),
+            // keyboard on, as it does from any other control (through the
+            // whole dispatch, so a Lua `focus_next` still applies).
+            Complete => input::builtin(self, FocusNext),
             FocusPrompt => {
                 let _ = bone_ui::lua::panels::focus_panel(self, None);
             }

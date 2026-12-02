@@ -203,8 +203,11 @@ pub struct ViewState {
     /// Every selectable text run seen while the selection was made, in
     /// document order, so a selection survives its ends scrolling out of view.
     pub(crate) selection_seen: Vec<TextRun>,
-    /// The vertical scroll area the selection started in, for autoscroll.
-    pub(crate) selection_scroll: Option<(String, Area)>,
+    /// Where each of last frame's visible runs is in `selection_seen`.
+    pub(crate) selection_seen_at: Vec<usize>,
+    /// The vertical scroll area the selection started in, for autoscroll:
+    /// its id, its rect and its offset as of the last frame.
+    pub(crate) selection_scroll: Option<(String, Area, f32)>,
     pub(crate) tooltip_since: Option<(String, std::time::Instant)>,
     pub(crate) wheel_rest: f32,
 }

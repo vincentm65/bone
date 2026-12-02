@@ -886,6 +886,7 @@ impl Gui {
                 fx.out.repaint();
             }
             self.view.selection_seen.clear();
+            self.view.selection_seen_at.clear();
             self.view.selection_scroll = None;
             if let Some(p) = pointer.pos
                 && self.view.mouse_taken == super::MouseTaken::No
@@ -907,14 +908,20 @@ impl Gui {
                 });
                 self.view.selection_seen = texts.to_vec();
                 self.view.selection_scroll = (hits.iter().rev())
-                    .find(|h| !h.sideways && h.rect.contains(p))
-                    .and_then(|h| Some((h.scroll.clone()?, h.rect)));
+                    .filter(|h| !h.sideways && h.rect.contains(p))
+                    .find_map(|h| {
+                        let id = h.scroll.clone()?;
+                        let offset = self.view.scroll.get(&id).map_or(0.0, |s| s.offset);
+                        Some((id, h.rect, offset))
+                    });
             }
             return;
         }
         let Some(p) = pointer.pos else {
             if !down && let Some(sel) = &mut self.view.text_selection {
                 sel.selecting = false;
+                self.view.selection_seen = Vec::new();
+                self.view.selection_scroll = None;
             }
             return;
         };
@@ -926,7 +933,11 @@ impl Gui {
             let mut after = true;
             let texts_in: Vec<TextRun>;
             let mut hit_texts = texts;
-            if let Some((id, rect)) = self.view.selection_scroll.clone() {
+            if let Some((id, rect, last)) = self.view.selection_scroll.clone() {
+                // The area as laid out this frame (the window may have moved it).
+                let rect = (hits.iter())
+                    .find(|h| !h.sideways && h.scroll.as_deref() == Some(id.as_str()))
+                    .map_or(rect, |h| h.rect);
                 let past = if p.y < rect.min.y {
                     p.y - rect.min.y
                 } else if p.y > rect.max.y {
@@ -947,18 +958,33 @@ impl Gui {
                     }
                     fx.out.repaint_after(std::time::Duration::from_millis(16));
                 }
-                after = p.y >= (rect.min.y + rect.max.y) / 2.0;
+                // Runs new to the selection come in where the area moved:
+                // after the known ones when it scrolled down (a jump to the
+                // end too), before them when it scrolled up; when it did not
+                // move, by where the pointer is.
+                let offset = self.view.scroll.get(&id).map_or(last, |s| s.offset);
+                after = if offset != last {
+                    offset > last
+                } else {
+                    p.y >= (rect.min.y + rect.max.y) / 2.0
+                };
+                self.view.selection_scroll = Some((id, rect, offset));
                 p.y =
                     p.y.clamp(rect.min.y + 1.0, (rect.max.y - 1.0).max(rect.min.y + 1.0));
+                // Only the area's own runs can take the head; none showing
+                // (a tall image, say) leaves it where it is.
                 texts_in = (texts.iter())
                     .filter(|(_, at, t)| t.rect_at(*at).intersects(rect))
                     .cloned()
                     .collect();
-                if !texts_in.is_empty() {
-                    hit_texts = &texts_in;
-                }
+                hit_texts = &texts_in;
             }
-            merge_seen(&mut self.view.selection_seen, texts, after);
+            merge_seen(
+                &mut self.view.selection_seen,
+                &mut self.view.selection_seen_at,
+                texts,
+                after,
+            );
             if let Some((idx, char_idx)) = hit_test_text(hit_texts, p) {
                 let head = TextEndpoint {
                     key: hit_texts[idx].0.clone(),
@@ -978,6 +1004,8 @@ impl Gui {
             }
             if !down {
                 sel.selecting = false;
+                self.view.selection_seen = Vec::new();
+                self.view.selection_scroll = None;
             }
         }
         self.view.text_selection = Some(sel);
@@ -1157,8 +1185,29 @@ fn hit_test_text(
 /// Merges this frame's visible text runs into the runs seen so far while
 /// selecting, keeping document order. Runs that are no longer visible keep
 /// their place. New runs that overlap nothing go after the known runs when
-/// `after` (the pointer is in the lower half), else before them.
-fn merge_seen(seen: &mut Vec<TextRun>, visible: &[TextRun], after: bool) {
+/// `after` (the area scrolled down), else before them. `at` is where each of
+/// last frame's visible runs is in `seen`: while the same runs are shown
+/// (most frames of a drag), they are refreshed in place, without going over
+/// the whole document.
+fn merge_seen(seen: &mut Vec<TextRun>, at: &mut Vec<usize>, visible: &[TextRun], after: bool) {
+    let same = at.len() == visible.len()
+        && (at.iter().zip(visible)).all(|(&i, v)| seen.get(i).is_some_and(|s| s.0 == v.0));
+    if same {
+        for (&i, v) in at.iter().zip(visible) {
+            seen[i] = v.clone();
+        }
+        return;
+    }
+    merge_runs(seen, visible, after);
+    let index: HashMap<&str, usize> = (seen.iter().enumerate())
+        .map(|(i, (k, ..))| (k.as_str(), i))
+        .collect();
+    *at = (visible.iter())
+        .filter_map(|v| index.get(v.0.as_str()).copied())
+        .collect();
+}
+
+fn merge_runs(seen: &mut Vec<TextRun>, visible: &[TextRun], after: bool) {
     let index: HashMap<&str, usize> = (seen.iter().enumerate())
         .map(|(i, (k, ..))| (k.as_str(), i))
         .collect();
@@ -1350,22 +1399,35 @@ mod tests {
         let keys = |v: &[TextRun]| v.iter().map(|(k, ..)| k.clone()).collect::<Vec<_>>();
         // Scrolling down: earlier runs stay first, new ones follow.
         let mut seen = vec![run("s", "side"), run("c3", "three"), run("c4", "four")];
+        let mut at = Vec::new();
         merge_seen(
             &mut seen,
+            &mut at,
             &[run("s", "side"), run("c4", "four"), run("c5", "")],
             true,
         );
         assert_eq!(keys(&seen), ["s", "c3", "c4", "c5"]);
+        assert_eq!(at, [0, 2, 3]);
+        // The same runs again (text grown while streaming): refreshed in place.
+        merge_seen(
+            &mut seen,
+            &mut at,
+            &[run("s", "side"), run("c4", "four!"), run("c5", "")],
+            true,
+        );
+        assert_eq!(keys(&seen), ["s", "c3", "c4", "c5"]);
+        assert_eq!(seen[2].2.text, "four!");
         // Scrolling back up past the start: new runs go before the overlap.
         merge_seen(
             &mut seen,
+            &mut at,
             &[run("s", "side"), run("c1", "one"), run("c3", "three")],
             false,
         );
         assert_eq!(keys(&seen), ["s", "c1", "c3", "c4", "c5"]);
         // The anchor (c1) is off screen now but the selection still resolves,
         // and the empty middle run adds no blank line.
-        merge_seen(&mut seen, &[run("c5", ""), run("c6", "six")], true);
+        merge_seen(&mut seen, &mut at, &[run("c5", ""), run("c6", "six")], true);
         let (ranges, text) = compute_text_selection(
             &seen,
             &TextEndpoint {
@@ -1378,7 +1440,7 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(text.as_deref(), Some("one\nthree\nfour\nsi"));
+        assert_eq!(text.as_deref(), Some("one\nthree\nfour!\nsi"));
         assert_eq!(ranges.get("c3"), Some(&(0, 5)));
         assert!(!ranges.contains_key("c5"));
     }
