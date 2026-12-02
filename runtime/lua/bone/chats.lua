@@ -98,9 +98,18 @@ function M.timestamp(at)
   return os.date(os.date("%Y", at) == os.date("%Y") and "%b %d" or "%b %d %Y", at)
 end
 
---- A time as the list shows it: "now", "5m", "3h", "2d", "Oct 03".
+--- A time as the list shows it: "now", "5m", "3h", "2d", "2w", "3mo", "1y".
 function M.ago(at)
-  return (M.timestamp(at or 0):gsub(" ago$", ""))
+  at = at or 0
+  if at <= 0 then return "" end
+  local age = math.max(0, os.time() - at)
+  if age < 60 then return "now" end
+  if age < 3600 then return math.floor(age / 60) .. "m" end
+  if age < 86400 then return math.floor(age / 3600) .. "h" end
+  if age < 7 * 86400 then return math.floor(age / 86400) .. "d" end
+  if age < 30 * 86400 then return math.floor(age / (7 * 86400)) .. "w" end
+  if age < 365 * 86400 then return math.floor(age / (30 * 86400)) .. "mo" end
+  return math.floor(age / (365 * 86400)) .. "y"
 end
 
 --- How long a running turn has gone, as the sidebars' live clock: "0:47",
@@ -133,6 +142,12 @@ end
 function M.archive(id)
   id = id or (bone.chat.session() or {}).session_id
   if id then bone.request("session/set", { session_id = id, archived = true }) end
+end
+
+--- Unarchive session `id` (default: the one on screen).
+function M.unarchive(id)
+  id = id or (bone.chat.session() or {}).session_id
+  if id then bone.request("session/set", { session_id = id, archived = false }) end
 end
 
 --- Whether a chat in section `n` can be archived: one in Active or
@@ -258,7 +273,8 @@ function M.grouped(all, query, stats)
   local running = false
   query = (query or ""):lower()
   for _, s in ipairs(all) do
-    if ((s.title or "[untitled]") .. " " .. (s.cwd or "")):lower():find(query, 1, true) then
+    local title = (s.title and s.title ~= "" and s.title) or "[untitled]"
+    if (title .. " " .. (s.cwd or "")):lower():find(query, 1, true) then
       local sid, at = s.session_id, M.activity(s, stats)
       local g = M.section(sid, at)
       groups[sid], activities[sid] = g, at

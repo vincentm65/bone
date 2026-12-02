@@ -19,11 +19,12 @@
 -- view, so a long history costs nothing. It takes the keyboard as it opens
 -- (its search field, or the card itself on the Processes page): up/down
 -- choose (a header too), enter opens or folds, typing searches, ctrl+t
--- pins, f2 renames, ctrl+a archives, tab changes page, x stops a process,
--- esc goes back to the prompt, ctrl+o closes; a click opens.
+-- pins, f2 renames, ctrl+shift+a/delete archives, tab changes page, x stops a process,
+-- esc goes back to the prompt (or closes in overlay mode), ctrl+o closes; a click opens.
 local M = {}
 
 local chats = require("bone.chats")
+local keylabel = require("bone.keylabel")
 local nodes = require("bone.nodes")
 local style = require("bone.nodes.style")
 local widgets = require("bone.nodes.widgets")
@@ -36,6 +37,9 @@ M.min_width, M.max_width = 200, 520
 -- It floats over the chat, instead of pushing it, where the chat beside it
 -- would be narrower than this.
 M.chat_min = 480
+-- Below this window width, keep the sidebar hidden behind its toggle unless
+-- the user explicitly opens it.
+M.narrow_hide = 420
 -- How far the card stands off the window's edges.
 M.inset = style.space.lg
 
@@ -43,6 +47,11 @@ local ROW = { header = 42, card = 38, none = 40 }
 
 local open = false
 local overlaid = false -- drawn over the chat (a narrow window), not beside it
+local last_win_w = nil
+local manual_narrow = false
+local catalog_id = nil
+local suppress_catalog_keep = false
+local last_archived = nil
 local st = {
   page = "chats", query = "", sel = 1, all = {}, stats = {}, loading = false,
   rows = {}, items = {}, version = 0,
@@ -50,6 +59,7 @@ local st = {
   window = 0, -- the recent window they were made with
   project = nil, -- the folder the list is narrowed to, or nil for all
   menu = false, -- the project menu is open
+  context = nil, -- right-click row menu: { id, item, title, pinned, section, x, y, card_w, card_h }
   renaming = nil, -- the session being renamed
 }
 
@@ -122,14 +132,15 @@ local function compute_rows(fresh)
       else
         local id = r.session.session_id
         local meta, stats = {}, st.stats[id]
-        if not st.project then meta[#meta + 1] = (stats and stats.model) or "No model used" end
+        if stats and stats.model and stats.model ~= "" then meta[#meta + 1] = "Model " .. stats.model end
         if stats and (stats.tokens or 0) > 0 then meta[#meta + 1] = chats.count(stats.tokens) .. " tokens" end
         if stats and (stats.turns or 0) > 0 and st.project then
           meta[#meta + 1] = stats.turns .. (stats.turns == 1 and " turn" or " turns")
         end
         rows[#rows + 1] = {
           kind = "card", item = i, id = id, pinned = chats.pinned[id], section = r.section,
-          title = r.session.title or "Untitled", meta = table.concat(meta, " · "),
+          title = (r.session.title and r.session.title ~= "" and r.session.title) or "Untitled",
+          meta = table.concat(meta, " · "),
           at = r.at, status = chats.status(id, r.at),
         }
       end
@@ -156,8 +167,8 @@ local function compute_rows(fresh)
   -- The list's key changes only when its rows do (which, in what order).
   -- A running chat's clock makes them again each second, and a new key
   -- under a press makes new rows there: the click would be lost.
-  local shape = {}
-  for i, r in ipairs(rows) do shape[i] = r.kind .. ":" .. tostring(r.id or r.section or r.title or r.text) end
+  local shape = { st.query }
+  for i, r in ipairs(rows) do shape[#shape + 1] = r.kind .. ":" .. tostring(r.id or r.section or r.title or r.text) end
   shape = table.concat(shape, "\n")
   if shape ~= st.shape then st.shape, st.version = shape, st.version + 1 end
   st.minute = math.floor(os.time() / 60)
@@ -334,8 +345,28 @@ local function touch(id)
   if s then s.at = math.max(s.at or 0, os.time()) else st.stats[id] = { at = os.time() } end
 end
 
+local function close_catalog()
+  local id = catalog_id
+  catalog_id = nil
+  suppress_catalog_keep = true
+  if id then bone.ui.close(id) end
+  local ok, dcat = pcall(require, "bone.desktop.catalog")
+  if ok and dcat and dcat.close then dcat.close() end
+  suppress_catalog_keep = false
+end
+
+local function archive_chat(id, title)
+  if not id then return end
+  last_archived = { id = id, title = title }
+  chats.archive(id)
+  local label = (title and title ~= "") and ('"' .. title .. '"') or "chat"
+  bone.notify(("Archived %s · %s to undo"):format(label, keylabel.for_action("undo")))
+end
+
 -- Open item `i`: a chat, or fold a section's header.
 local function choose(i, keep_keys)
+  close_catalog()
+  st.context = nil
   local r = st.items[i]
   if not r then return end
   st.sel, st.picked = i, true
@@ -350,7 +381,7 @@ local function choose(i, keep_keys)
   bone.api.open_session(id)
   if keep_keys and not overlaid then take_keys() else bone.gui.focus(nil) end
   -- Over the chat it has done its job: let the chat show.
-  if overlaid then open = false end
+  if overlaid then open, manual_narrow = false, false end
   compute()
   redraw()
 end
@@ -411,8 +442,9 @@ local function select(i)
 end
 
 local function switch_page()
+  close_catalog()
   st.page = st.page == "chats" and "running" or "chats"
-  st.sel, st.menu = 1, false
+  st.sel, st.menu, st.context = 1, false, nil
   compute(true)
   bone.gui.scroll("sessions-list", "top")
   take_keys()
@@ -420,24 +452,51 @@ local function switch_page()
 end
 
 local function set_project(cwd)
-  st.project, st.menu, st.sel = cwd, false, 1
+  close_catalog()
+  st.project, st.menu, st.context, st.sel = cwd, false, nil, 1
   compute(true)
   bone.gui.scroll("sessions-list", "top")
   take_keys()
   redraw()
 end
 
-local function close()
-  open, st.menu, st.renaming = false, false, nil
+local function blur_to_prompt()
   bone.gui.focus(nil)
+  if bone.ui and bone.ui.panel and bone.ui.panel.focused and bone.ui.panel.focused() then
+    bone.ui.panel.focus(nil)
+  end
   redraw()
+end
+
+local function close()
+  close_catalog()
+  open, overlaid, manual_narrow = false, false, false
+  st.menu, st.context, st.renaming = false, nil, nil
+  blur_to_prompt()
+end
+
+local function archive_selected()
+  local r = st.page == "chats" and st.items[st.sel]
+  if not (r and r.kind == "chat") then return false end
+  if chats.archivable(r.section) then archive_chat(sid(r), r.session.title) end
+end
+
+local function pin_selected()
+  local r = st.page == "chats" and st.items[st.sel]
+  if r and r.kind == "chat" then toggle_pin(sid(r)) end
+end
+
+local function rename_selected()
+  local r = st.page == "chats" and st.items[st.sel]
+  if r and r.kind == "chat" then start_rename(sid(r), r.session.title) end
 end
 
 -- Its keys, from the card or its search field (which edits with the
 -- rest).
 local KEYS = {
   esc = function()
-    -- Menu, then the filter, then the panel: each esc gives back one thing.
+    -- Context menu, project menu, filter, then overlay close or focus back to prompt.
+    if st.context then st.context = nil redraw() return end
     if st.menu then st.menu = false redraw() return end
     if st.query ~= "" then
       st.query, st.sel = "", 1
@@ -446,24 +505,33 @@ local KEYS = {
       redraw()
       return
     end
-    close()
+    if overlaid then
+      close()
+    else
+      blur_to_prompt()
+    end
   end,
   ["ctrl+o"] = close,
+  [keylabel.binding("sessions")] = close,
   tab = switch_page, ["shift+tab"] = switch_page,
   enter = function() if st.page == "chats" then choose(st.sel) end end,
-  ["ctrl+t"] = function()
-    local r = st.page == "chats" and st.items[st.sel]
-    if r and r.kind == "chat" then toggle_pin(sid(r)) end
+  ["ctrl+t"] = pin_selected,
+  [keylabel.binding("pin_chat")] = pin_selected,
+  f2 = rename_selected,
+  [keylabel.binding("rename_chat")] = rename_selected,
+  [keylabel.binding("archive_chat")] = archive_selected,
+  delete = function()
+    if bone.gui.focused() == SEARCH and st.query ~= "" then return false end
+    return archive_selected()
   end,
-  f2 = function()
-    local r = st.page == "chats" and st.items[st.sel]
-    if r and r.kind == "chat" then start_rename(sid(r), r.session.title) end
-  end,
-  -- (While searching, ctrl+a selects the search's text instead.)
-  ["ctrl+a"] = function()
-    local r = st.query == "" and st.page == "chats" and st.items[st.sel]
-    if not (r and r.kind == "chat") then return false end
-    if chats.archivable(r.section) then chats.archive(sid(r)) end
+  [keylabel.binding("undo")] = function()
+    if not last_archived then return false end
+    if bone.gui.focused() == SEARCH and st.query ~= "" then return false end
+    local prev = last_archived
+    last_archived = nil
+    chats.unarchive(prev.id)
+    local label = (prev.title and prev.title ~= "") and ('"' .. prev.title .. '"') or "chat"
+    bone.notify("Unarchived " .. label)
   end,
   up = function() select(st.sel - 1) end, down = function() select(st.sel + 1) end,
   pageup = function() select(st.sel - 5) end, pagedown = function() select(st.sel + 5) end,
@@ -484,7 +552,25 @@ end
 -- A small glyph button shown over the row of chat `id`.
 local function action(glyph, label, fn, id, on)
   return widgets.icon_button(glyph, label, fn, { hl = on and "Normal" or "Dim", size = 13, box = 22,
-    focusable = false, id = "sidebar-" .. glyph .. ":" .. id })
+    focusable = false, tooltip = label, id = "sidebar-" .. glyph .. ":" .. id })
+end
+
+-- Split `text` into normal + accent/bold spans matching `query` (case-insensitive).
+local function title_spans(text, query)
+  if not query or query == "" then return nil end
+  local low, q = text:lower(), query:lower()
+  if #low ~= #text then return nil end
+  local spans, pos = {}, 1
+  while pos <= #text do
+    local s, e = low:find(q, pos, true)
+    if not s then break end
+    if s > pos then spans[#spans + 1] = text:sub(pos, s - 1) end
+    spans[#spans + 1] = { text = text:sub(s, e), hl = "Accent", bold = true }
+    pos = e + 1
+  end
+  if #spans == 0 then return nil end
+  if pos <= #text then spans[#spans + 1] = text:sub(pos) end
+  return spans
 end
 
 -- A row's status (bone.chats.status): Working with a spinner, Waiting with
@@ -515,7 +601,10 @@ local function row(i)
     return {
       height = ROW.header, padding = { 12, 0, 2, 0 }, direction = "column", cursor = "pointer",
       role = "button", label = name .. ", " .. r.count .. (r.folded and ", folded" or ""),
-      on_click = function() if st.query == "" then chats.toggle_folded(r.section) end end,
+      on_click = function()
+        close_catalog()
+        if st.query == "" then chats.toggle_folded(r.section) end
+      end,
       style.finish({
         grow = 1, direction = "row", align = "center", gap = 6, padding = { 0, 9 }, radius = style.radius.md,
         border = 1, border_color = (r.item == st.sel and has_keys()) and "PromptBorder" or "transparent",
@@ -565,24 +654,27 @@ local function row(i)
     -- White; an archived chat a step quieter, unless it needs you, is open,
     -- or has the keyboard. The only color in the row is its status's.
     local quiet = r.section == 4 and not ((on and has_keys()) or current or status.state)
-    title[#title + 1] = {
-      text = r.title, size = style.size.body,
+    local spans = st.page == "chats" and title_spans(r.title, st.query) or nil
+    local title_node = {
+      size = style.size.body,
       color = quiet and group("Muted", nil) or "Normal",
       text_overflow = "ellipsis", wrap = false, grow = 1, shrink = 1,
     }
+    if spans then title_node.spans = spans else title_node.text = r.title end
+    title[#title + 1] = title_node
     -- The status, and over it pin, rename and archive while the pointer is
     -- on the row: one slot as wide as they are, so the title keeps its
     -- width and nothing is built again.
     local id = r.id
-    local actions = id and { position = "absolute", right = 0, top = 0, direction = "row", gap = 2,
+    local actions = id and { position = "absolute", right = 0, top = 0, direction = "row", gap = 6,
       opacity = 0, group_hover = { opacity = 1 },
       action("pin", r.pinned and "Unpin" or "Pin", function() toggle_pin(id) end, id, r.pinned),
       action("edit", "Rename", function() start_rename(id, r.title) end, id) }
     if actions and chats.archivable(r.section) then
-      actions[#actions + 1] = action("archive", "Archive", function() chats.archive(id) end, id)
+      actions[#actions + 1] = action("archive", "Archive", function() archive_chat(id, r.title) end, id)
     end
     local n = actions and (#actions) or 0
-    local slot = { min_width = id and (n * 22 + (n - 1) * 2) or nil, height = 22, shrink = 0, direction = "row",
+    local slot = { min_width = id and (n * 22 + (n - 1) * 6) or nil, height = 22, shrink = 0, direction = "row",
       justify = "end", align = "center", status_node(status, id) }
     if actions then slot[#slot + 1] = actions end
     title[#title + 1] = slot
@@ -594,15 +686,30 @@ local function row(i)
   -- The row takes the pointer edge to edge, the card inset in it: across the
   -- gap between two cards the pointer stays a hand and the row stays lit.
   return {
+    id = r.id and ("sidebar-row:" .. r.id) or nil,
     height = ROW.card, padding = { 2, 0 }, direction = "column",
     cursor = "pointer", role = "option", selected = on, tooltip = tip,
     on_click = function()
+      close_catalog()
       if st.page == "running" then
         select(r.item)
       elseif st.renaming ~= r.id then
         choose(r.item, true)
       end
     end,
+    on_secondary = r.id and function(pos)
+      close_catalog()
+      st.menu = false
+      local row_r = bone.gui.rect("sidebar-row:" .. r.id)
+      local card_r = bone.gui.rect(CARD)
+      local px = (row_r and card_r) and (row_r.x - card_r.x + (pos and pos.x or 12)) or 12
+      local py = (row_r and card_r) and (row_r.y - card_r.y + (pos and pos.y or ROW.card)) or 100
+      st.context = {
+        id = r.id, item = r.item, title = r.title, pinned = r.pinned, section = r.section,
+        x = px, y = py, card_w = card_r and card_r.w or M.width, card_h = card_r and card_r.h or 480,
+      }
+      redraw()
+    end or nil,
     style.finish({
       grow = 1, direction = "column", justify = "center", padding = { 0, 9 },
       -- The open chat is filled. The keyboard's row, where it is another
@@ -632,7 +739,11 @@ local function project_filter()
       text = "×", size = style.size.caption, hl = "Dim", padding = { 0, 4 }, radius = style.radius.sm - 1,
       label = "All projects", hover = { color = "Normal" },
     }, function() set_project(nil) end),
-  }, function() st.menu = not st.menu redraw() end)
+  }, function()
+    close_catalog()
+    st.menu = not st.menu
+    redraw()
+  end)
 end
 
 local function project_menu()
@@ -664,6 +775,68 @@ local function project_menu()
   }
 end
 
+local function context_menu()
+  local c = st.context
+  if not c then return nil end
+  local icons = require("bone.nodes.icons")
+  local rows = {}
+  local function item(icon, label, fn, danger)
+    rows[#rows + 1] = widgets.press({
+      direction = "row", align = "center", gap = 8, height = 30, padding = { 0, 10 }, radius = style.radius.sm,
+      icons.node(icon, { size = 14, hl = danger and "ErrorMsg" or "Dim" }),
+      { text = label, size = style.size.caption, hl = danger and "ErrorMsg" or "Normal", wrap = false },
+    }, function()
+      st.context = nil
+      fn()
+      redraw()
+    end, "menuitem")
+  end
+  item("chat", "Open", function() choose(c.item, true) end)
+  item("pin", c.pinned and "Unpin" or "Pin", function() toggle_pin(c.id) take_keys() end)
+  item("edit", "Rename", function() start_rename(c.id, c.title) end)
+  if chats.archivable(c.section) then
+    item("archive", "Archive", function() archive_chat(c.id, c.title) take_keys() end, true)
+  elseif c.section == 4 then
+    item("archive", "Unarchive", function() chats.unarchive(c.id) take_keys() end)
+  end
+  local menu_w = math.min(168, math.max(120, (c.card_w or M.width) - 16))
+  local menu_h = #rows * 30 + 8
+  local left = math.max(8, math.min((c.card_w or M.width) - menu_w - 8, c.x or 8))
+  local top = c.y or 100
+  if c.card_h and top + menu_h + 8 > c.card_h then
+    top = math.max(8, top - menu_h)
+  end
+  local menu = {
+    position = "absolute", left = left, top = top, width = menu_w, z = 30,
+    bg = "Panel", radius = style.radius.lg, border = 1, border_color = "PromptBorder", padding = 4,
+    shadow = style.shadow.menu, direction = "column", id = "sidebar-context",
+    autofocus = true, transition = style.appear(-4),
+    on_key = function(k)
+      if k == "esc" then
+        st.context = nil
+        take_keys()
+        redraw()
+        return true
+      end
+      return false
+    end,
+  }
+  for _, row_node in ipairs(rows) do menu[#menu + 1] = row_node end
+  style.finish(menu)
+  return {
+    position = "absolute", left = 0, right = 0, top = 0, bottom = 0, z = 29, block_input = true,
+    on_click = function() st.context = nil redraw() end,
+    on_scroll = function() end,
+    menu,
+  }
+end
+
+-- Cap the rendered sidebar width to fit narrow windows cleanly.
+local function capped_width(win_w)
+  if not win_w then return M.width end
+  return math.max(0, math.min(M.width, win_w - 48, math.max(180, math.floor(win_w * 0.72))))
+end
+
 -- How far right of the pointer the width handle's edge was when pressed.
 local grab
 
@@ -673,13 +846,27 @@ local grab
 --- chat on, which closes it;
 --- the room is 0 then. It opens and closes in one frame.
 function M.node(ctx)
+  local win_w = ctx and ctx.width
+  if win_w then last_win_w = win_w end
   if not open then
     overlaid = false
+    manual_narrow = false
     return nil, 0
   end
-  overlaid = ctx ~= nil and (ctx.width or math.huge) - M.width < M.chat_min
+  if win_w then
+    if win_w >= M.narrow_hide then
+      manual_narrow = false
+    elseif not manual_narrow then
+      -- Below ~420px without an explicit toggle, stay hidden behind the toggle button.
+      open, overlaid, st.menu, st.context, st.renaming = false, false, false, nil, nil
+      if has_keys() or bone.gui.focused() == "sidebar-rename" then bone.gui.focus(nil) end
+      return nil, 0
+    end
+  end
+  local card_w = capped_width(win_w)
+  overlaid = win_w ~= nil and (win_w - card_w < M.chat_min)
   local inner = M.content()
-  inner.width = M.width - (overlaid and 2 or 1) -- inside the card's border, or beside the hairline
+  inner.width = card_w - (overlaid and 2 or 1) -- inside the card's border, or beside the hairline
   -- Its right edge is a handle: drag it to set the width (kept between runs).
   -- The edge stays as far from the pointer as where it was grabbed.
   local handle = {
@@ -688,12 +875,13 @@ function M.node(ctx)
     on_drag = function(pos)
       local left = (bone.gui.rect(CARD) or { x = 0 }).x
       local w = math.floor(pos.x - left + (grab or 3))
-      w = math.max(M.min_width, math.min(M.max_width, w))
+      local max_w = last_win_w and math.min(M.max_width, math.max(M.min_width, last_win_w - 48)) or M.max_width
+      w = math.max(M.min_width, math.min(max_w, w))
       if w ~= M.width then M.width = w redraw() end
     end,
     on_release = function() bone.state.save("sidebar-width", M.width) end,
   }
-  local card = { id = CARD, width = M.width, overflow = "hidden", direction = "row", inner, handle }
+  local card = { id = CARD, width = card_w, overflow = "hidden", direction = "row", inner, handle }
   if overlaid then
     -- Under the title bar the window draws, if it draws one.
     local below = require("bone.nodes.titlebar").offset()
@@ -713,7 +901,7 @@ function M.node(ctx)
   card.bg = (g and g.bg) and "Sidebar" or "Panel"
   table.insert(card, #card, { position = "absolute", top = 0, bottom = 0, right = 0, width = 1,
     bg = style.alpha("WinSeparator", "ff", "fg", "PromptBorder") })
-  return style.finish(card), M.width
+  return style.finish(card), card_w
 end
 
 --- The sidebar's own content.
@@ -759,25 +947,26 @@ function M.content()
     }, click)
   end
   local out = {
-    id = ID, on_key = on_key, focus = {},
+    id = ID, on_key = on_key,
     direction = "column", padding = { 10, 8, 0, 8 }, gap = 1,
   }
   -- The search field (an icon, the field, and the key that comes to it),
   -- with projects and a new chat beside it.
   out[#out + 1] = {
-    direction = "row", align = "center", gap = 2, margin = { 0, 0, 8, 0 },
+    direction = "row", align = "center", gap = 8, margin = { 0, 0, 8, 0 },
     style.finish({
-      direction = "row", align = "center", gap = 8, height = 32, padding = { 0, 6, 0, 10 }, margin = { 0, 4, 0, 0 },
+      direction = "row", align = "center", gap = 8, height = 32, padding = { 0, 6, 0, 10 },
       grow = 1, width = 0,
       -- An inset a step above the sidebar's black.
       bg = style.alpha("WinSeparator", "ff", "fg", "Normal"), radius = style.radius.md, border = 1, border_color = "PromptBorder",
-      cursor = "text", on_click = function() bone.gui.focus(SEARCH) end,
+      cursor = "text", on_click = function() close_catalog() bone.gui.focus(SEARCH) end,
       icons.node("search", { hl = "Dim", size = 15 }),
       {
         id = SEARCH, grow = 1, width = 0, size = style.size.body, hl = "Normal", on_key = on_key,
         text_input = {
           placeholder = "Search", value = st.query,
           on_change = function(text)
+            close_catalog()
             if st.page ~= "chats" then st.page = "chats" end
             st.query, st.sel = text, 1
             compute(true)
@@ -786,19 +975,42 @@ function M.content()
           end,
         },
       },
-      widgets.keycap("ctrl+o"),
+      widgets.keycap(keylabel.for_action("sessions")),
     }),
-    st.page == "chats" and widgets.icon_button("folder", "Projects", function() st.menu = not st.menu redraw() end,
-      { box = 28, size = 15, hl = st.project and "Normal" or muted, radius = style.radius.md, id = "sidebar-projects-button" }) or nil,
+    st.page == "chats" and widgets.icon_button("folder", "Filter by project", function()
+      close_catalog()
+      st.context = nil
+      st.menu = not st.menu
+      redraw()
+    end, { box = 28, size = 15, hl = st.project and "Normal" or muted, radius = style.radius.md,
+      tooltip = "Filter by project", id = "sidebar-projects-button" }) or nil,
     widgets.icon_button("compose", "New chat", function()
+      close_catalog()
+      st.context = nil
       bone.gui.focus(nil)
       bone.action("new_session")
     end, { box = 28, size = 16, hl = muted, radius = style.radius.md, id = "sidebar-new" }),
   }
-  out[#out + 1] = nav("chat", "Chats", st.page == "chats", function() if st.page ~= "chats" then switch_page() end end)
-  out[#out + 1] = nav("terminal", "Processes", st.page == "running",
-    function() if st.page ~= "running" then switch_page() end end, #jobs > 0 and #jobs or nil)
-  out[#out + 1] = nav("layers", "Catalog", false, function() require("bone.catalog").open(take_keys) end)
+  out[#out + 1] = nav("chat", "Chats", st.page == "chats", function()
+    close_catalog()
+    if st.page ~= "chats" then switch_page() end
+  end)
+  out[#out + 1] = nav("terminal", "Processes", st.page == "running", function()
+    close_catalog()
+    if st.page ~= "running" then switch_page() end
+  end, #jobs > 0 and #jobs or nil)
+  out[#out + 1] = nav("layers", "Catalog", false, function()
+    if catalog_id then
+      close_catalog()
+      take_keys()
+      redraw()
+      return
+    end
+    catalog_id = require("bone.catalog").open(function()
+      catalog_id = nil
+      if not suppress_catalog_keep then take_keys() end
+    end)
+  end)
   if st.page == "chats" then
     out[#out + 1] = project_filter()
   end
@@ -821,8 +1033,11 @@ function M.content()
       { text = user:sub(1, 1):upper(), size = style.size.micro, medium = true, hl = "Normal" },
     }) or nil,
     { text = user, size = style.size.body, hl = muted, grow = 1, wrap = false, text_overflow = "ellipsis" },
-    widgets.icon_button("gear", "Settings", function() require("bone.config").open(nil, take_keys) end,
-      { box = 28, size = 16, hl = muted, radius = style.radius.md, id = "sidebar-settings" }),
+    widgets.icon_button("gear", "Settings", function()
+      close_catalog()
+      st.context = nil
+      require("bone.config").open(nil, take_keys)
+    end, { box = 28, size = 16, hl = muted, radius = style.radius.md, id = "sidebar-settings" }),
     { width = 4 },
   })
   -- The list fades into the card's foot rather than cutting a row in half
@@ -834,6 +1049,7 @@ function M.content()
       gradient = { clear, solid }, radius = overlaid and { 0, 0, style.radius.round - 1, style.radius.round - 1 } or nil }
   end
   out[#out + 1] = st.page == "chats" and project_menu() or nil
+  out[#out + 1] = context_menu()
   return out
 end
 
@@ -843,7 +1059,8 @@ function M.open()
     close()
     return
   end
-  open, st.loading, st.sel, st.picked = true, true, 1, false
+  manual_narrow = last_win_w ~= nil and last_win_w < M.narrow_hide
+  open, st.loading, st.sel, st.picked, st.context = true, true, 1, false, nil
   compute()
   -- Start navigation from the conversation already on screen. Up/down then
   -- previews the adjacent conversation instead of jumping from the top.
@@ -899,6 +1116,18 @@ bone.on("server/reconnected", function()
   -- What changed while away is only in the list.
   list_at = 0
   refresh(true)
+end)
+
+bone.on("mouse", function(ev)
+  if not st.context or ev.action ~= "down" or not ev.px then return end
+  local function inside(r)
+    return r and ev.px >= r.x and ev.px < r.x + r.w and ev.py >= r.y and ev.py < r.y + r.h
+  end
+  if inside(bone.gui.rect("sidebar-context")) then return end
+  if ev.button == "right" or not inside(bone.gui.rect(CARD)) then
+    st.context = nil
+    redraw()
+  end
 end)
 
 return M
