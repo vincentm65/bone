@@ -69,12 +69,17 @@ local function clear_draft(text, images)
   bone.notify("draft cleared · ctrl+z undo")
 end
 
+-- Builds before the undo action reject it: the draft comes back anyway.
+local function edit_undo()
+  pcall(bone.action, "undo")
+end
+
 local function undo()
   local s = stash
-  if not s or s.chat ~= chat_number() then return bone.action("undo") end
+  if not s or s.chat ~= chat_number() then return edit_undo() end
   local before = bone.prompt.get()
   -- A draft of images only left no text edit to take back.
-  if before ~= "" or s.text ~= "" then bone.action("undo") end
+  if before ~= "" or s.text ~= "" then edit_undo() end
   local now = bone.prompt.get()
   if before == "" and now == "" and s.text ~= "" then
     -- The edit history went with a chat switch or a /command.
