@@ -56,6 +56,11 @@ local function label_of(r)
   return r.kind == "option" and (r.label:sub(1, 1):upper() .. r.label:sub(2)) or r.label
 end
 
+-- A font row: its pill says what empty means (built in, system).
+local function font_row(r)
+  return r.kind == "option" and (r.name == "font" or r.name:match("^font_sans") ~= nil)
+end
+
 local function desc_of(r)
   if r.kind == "option" then
     if r.name == "autoreload" then return "reload when Lua files change" end
@@ -65,6 +70,7 @@ local function desc_of(r)
   end
   local d = r.desc or ""
   if d == "" then return "" end
+  if font_row(r) then d = d:gsub(" %(empty: [^)]*%)", "") end
   local kl = require("bone.keylabel")
   d = d:gsub("ctrl%+r", kl.for_action("reasoning"))
   d = d:gsub("ctrl%+t", kl.for_action("tool_detail"))
@@ -76,7 +82,7 @@ local function empty_text(r)
   if r.key == "type" then return "OpenAI-compatible" end
   local d = r.desc or ""
   if d:find("empty: the current one", 1, true) then return "same as current" end
-  if r.kind == "option" and (r.name == "font" or r.name:match("^font_sans")) then return "built in" end
+  if font_row(r) then return r.name == "font" and "built in" or "system" end
   if d:find("empty: built in", 1, true) then return "built in" end
   if r.kind == "option" then return "Default" end
   return "none"

@@ -13,6 +13,8 @@ local p = {
   -- Syntax only (shell lines).
   cyan = "#9ccfdd",
   bubble = "#1a1a1a",
+  -- The selected row of a list.
+  selection = "#2a2a2a",
   diff_add = "#7ee787", diff_add_bg = "#172b23", diff_del = "#ff7b72", diff_del_bg = "#34212a",
 }
 
@@ -32,6 +34,8 @@ hl("InputBackground", { fg = p.fg, bg = p.panel })
 hl("InputText", { fg = p.fg, bg = p.panel })
 hl("InputPrompt", { fg = p.muted, bg = p.panel })
 hl("PromptBorder", { fg = p.border })
+-- The focused composer: blue, the scheme's focus colour (Accent is the bright grey).
+hl("PromptBorderFocus", { fg = p.blue })
 hl("Placeholder", { fg = p.dim })
 -- What the window draws itself: the prompt's cursor, selected text.
 hl("TextSelection", { fg = p.fg, bg = "#1d3560" })
@@ -79,7 +83,8 @@ hl("StatusLine", { fg = p.muted, bg = p.bg })
 -- The title bar the window draws on macOS and Windows: the title, the bar.
 hl("TitleBar", { fg = p.dim, bg = p.bg })
 hl("StatusLineDim", { fg = p.dim, bg = p.bg })
-hl("Selection", { bg = p.raised })
+-- Clearly a step above the panels: the selected row of a menu or list.
+hl("Selection", { bg = p.selection })
 hl("PopupBorder", { fg = p.border })
 hl("PopupTitle", { fg = p.fg, bold = true })
 -- The docked sidebar: a step above the window, a hairline at its edge.

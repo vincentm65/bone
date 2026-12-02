@@ -150,10 +150,10 @@ bone.gui.slots.add("composer.tools", {
         if steps ~= 0 then commit(at + steps) end
       end,
       on_key = function(k)
-        if k == "left" or k == "h" then
+        if k == "left" then
           commit(at - 1)
           return true
-        elseif k == "right" or k == "l" then
+        elseif k == "right" then
           commit(at + 1)
           return true
         elseif k == "home" then

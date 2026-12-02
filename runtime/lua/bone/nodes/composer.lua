@@ -192,7 +192,7 @@ local function toolbar(opts, running, empty, has_ghost)
   nodes.append(bar, slot("composer.tools", opts))
   if has_ghost and not narrow then
     bar[#bar + 1] = {
-      text = "Tab to accept", size = style.size.micro, hl = "Dim", wrap = false,
+      text = keylabel.format("tab") .. " to accept", size = style.size.micro, hl = "Dim", wrap = false,
       margin = { 0, 6, 0, 0 },
     }
   end
@@ -271,27 +271,11 @@ local function max_rows()
   return 8
 end
 
-local function active_ghost(opts, text, running, custom_placeholder)
+-- The ghost suggestion that tab accepts (menu.ghost): the hint shows only
+-- when there is one.
+local function active_ghost(opts, text, running)
   if opts.chat then return false end
-  if text == "" then
-    return custom_placeholder ~= nil and type(bone.ui.prompt) == "table"
-      and type(bone.ui.prompt.placeholder) == "function"
-  end
-  if type(bone.ui.prompt_highlight) ~= "function" then return false end
-  local ok_l, lines = pcall(bone.prompt.lines)
-  local ok_c, cur = pcall(bone.prompt.cursor)
-  local ok_s, sel = pcall(bone.prompt.selection)
-  local ok_h, marks = pcall(bone.ui.prompt_highlight, {
-    text = text,
-    lines = ok_l and #lines or 1,
-    empty = false,
-    cursor = ok_c and cur or { row = 0, col = #text },
-    selection = ok_s and sel or nil,
-    focused = true,
-    running = running or false,
-    session = opts.session,
-  })
-  return ok_h and type(marks) == "table" and type(marks.ghost) == "string" and marks.ghost ~= ""
+  return menu.ghost(text, opts.session, running) ~= nil
 end
 
 --- The composer for `opts.session`, with what goes above and under it.
@@ -303,7 +287,7 @@ function M.node(opts)
   local ctx = { text = text, empty = text == "", focused = not opts.chat, running = running or false,
     session = opts.session }
   local custom_placeholder = prompt_line("placeholder", ctx)
-  local has_ghost = active_ghost(opts, text, running, custom_placeholder)
+  local has_ghost = active_ghost(opts, text, running)
   -- During a turn, what enter does with a message (bone.o.queue_mode), in
   -- few enough words to stay one line in a narrow window.
   local ok, mode = pcall(function() return bone.o.queue_mode end)
@@ -338,7 +322,7 @@ function M.node(opts)
     -- A step lighter while the prompt has the keys: no panel, window,
     -- text field or button (ctrl+p) has them.
     border_color = (not opts.chat and not bone.ui.panel.focused() and bone.keymap.current() == "main"
-      and not bone.gui.focused()) and "PromptBorderFocus" or "PromptBorder",
+      and (bone.gui.focused() or "composer-input") == "composer-input") and "PromptBorderFocus" or "PromptBorder",
     radius = style.radius.round, padding = compact and { 8, 8, 8, 8 } or { 14, 16, 14, 16 },
     direction = "column", gap = compact and 6 or 8, shadow = style.shadow.card,
     on_press = opts.chat and opts.on_focus or nil,
