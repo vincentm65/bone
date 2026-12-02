@@ -8,7 +8,7 @@ use crate::Gui;
 use crate::backend::input::{self as ev, Event, bone_key};
 use crate::nodeview::{Fx, MouseTaken};
 
-const NATIVE: [Builtin; 14] = [
+const NATIVE: [Builtin; 16] = [
     Builtin::Left,
     Builtin::Right,
     Builtin::Up,
@@ -23,6 +23,8 @@ const NATIVE: [Builtin; 14] = [
     Builtin::DeleteToStart,
     Builtin::DeleteToEnd,
     Builtin::Newline,
+    Builtin::Undo,
+    Builtin::Redo,
 ];
 
 enum Route {
@@ -51,14 +53,15 @@ impl Gui {
             ctx
         };
         let native = ctx != Context::Popup && (trapped || self.focused_panel().is_none());
-        if self.view.input_focus.is_some()
-            && native
-            && matches!(
-                self.lua.keymaps.lookup(&ctx, &[k]).action,
+        if self.view.input_focus.is_some() && native {
+            let lookup = self.lua.keymaps.lookup(&ctx, &[k]);
+            if matches!(
+                lookup.action,
                 Some(Action::Builtin(b)) if NATIVE.contains(&b) || b == Builtin::Submit
-            )
-        {
-            return Route::Native;
+            ) || (trapped && k != Key::ctrl_c() && lookup.action.is_none() && !lookup.prefix)
+            {
+                return Route::Native;
+            }
         }
         let native = native && self.lua.input.pending_keys.is_empty();
         match self.lua.keymaps.lookup(&ctx, &[k]).action {
@@ -485,6 +488,20 @@ impl Gui {
             DeleteWord => self.edit_prompt(TextBuffer::delete_word_back),
             DeleteToStart => self.edit_prompt(TextBuffer::delete_to_line_start),
             DeleteToEnd => self.edit_prompt(TextBuffer::delete_to_line_end),
+            Undo => {
+                if self.view.input_focus.is_some() {
+                    self.undo_focused_field();
+                } else {
+                    self.undo_prompt();
+                }
+            }
+            Redo => {
+                if self.view.input_focus.is_some() {
+                    self.redo_focused_field();
+                } else {
+                    self.redo_prompt();
+                }
+            }
             Dismiss => {
                 self.clear_draft();
                 self.prompt_changed();

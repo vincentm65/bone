@@ -429,6 +429,7 @@ impl Gui {
         self.images.clear();
         self.draft_epoch += 1;
         self.prompt.pastes.clear();
+        self.prompt.reset_buffer("");
         self.cursor_to_end();
     }
 

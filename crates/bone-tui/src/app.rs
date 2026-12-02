@@ -741,6 +741,12 @@ impl App {
             DeleteWord => self.prompt.delete_word_back(),
             DeleteToStart => self.prompt.delete_to_line_start(),
             DeleteToEnd => self.prompt.delete_to_line_end(),
+            Undo => {
+                self.prompt.undo();
+            }
+            Redo => {
+                self.prompt.redo();
+            }
             ScrollUp => self.scroll(-3),
             ScrollDown => self.scroll(3),
             PageUp => self.scroll(-(self.page() - 2).max(1)),

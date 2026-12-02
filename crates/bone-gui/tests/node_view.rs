@@ -1765,3 +1765,106 @@ async fn a_chat_waiting_for_you_shows_whatever_asked() {
     }
     assert!(has(&mut g, "sessions-list"));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn undo_and_redo_work_in_composer_and_inline_fields() {
+    use bone_gui::{Key, Modifiers};
+    let cmd = if cfg!(target_os = "macos") {
+        Modifiers {
+            logo: true,
+            ..Modifiers::NONE
+        }
+    } else {
+        Modifiers::CTRL
+    };
+    let cmd_shift = Modifiers { shift: true, ..cmd };
+
+    let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut g = gui(config.path(), work.path()).await;
+    g.gui
+        .run_lua(
+            "t",
+            r#"
+      bone.keymap.set("ctrl+z", "undo")
+      bone.keymap.set("ctrl+y", "redo")
+    "#,
+        )
+        .unwrap();
+    g.frame();
+
+    for c in ["h", "e", "l", "l", "o"] {
+        g.text(c);
+        g.frame();
+    }
+    assert_eq!(g.gui.draft, "hello");
+
+    g.key(Key::Char('a'), cmd);
+    g.frame();
+    g.key(Key::Backspace, Modifiers::NONE);
+    g.frame();
+    assert_eq!(g.gui.draft, "");
+
+    g.key(Key::Char('z'), cmd);
+    g.frame();
+    assert_eq!(g.gui.draft, "hello");
+
+    g.key(Key::Char('z'), cmd);
+    g.frame();
+    assert_eq!(g.gui.draft, "");
+
+    g.key(Key::Char('z'), cmd_shift);
+    g.frame();
+    assert_eq!(g.gui.draft, "hello");
+
+    g.paste(" world");
+    g.frame();
+    assert_eq!(g.gui.draft, "hello world");
+
+    g.key(Key::Char('z'), cmd);
+    g.frame();
+    assert_eq!(g.gui.draft, "hello");
+
+    g.gui
+        .run_lua(
+            "t",
+            r#"
+      field_val = ""
+      bone.gui.view(function()
+        return {
+          block_input = true,
+          { id = "inline", width = 300, height = 40, text_input = {
+            focus = true,
+            on_change = function(v) field_val = v end,
+          } },
+        }
+      end)
+    "#,
+        )
+        .unwrap();
+    for _ in 0..3 {
+        g.frame();
+    }
+    assert_eq!(g.gui.eval("bone.gui.focused()").unwrap(), "inline");
+
+    for c in ["a", "b", "c"] {
+        g.text(c);
+        g.frame();
+    }
+    assert_eq!(g.gui.eval("field_val").unwrap(), "abc");
+
+    g.key(Key::Char('a'), cmd);
+    g.frame();
+    g.key(Key::Backspace, Modifiers::NONE);
+    g.frame();
+    assert_eq!(g.gui.eval("field_val").unwrap(), "");
+
+    g.key(Key::Char('z'), cmd);
+    g.frame();
+    assert_eq!(g.gui.eval("field_val").unwrap(), "abc");
+    assert_eq!(g.gui.draft, "hello", "composer draft stays untouched");
+
+    g.key(Key::Char('z'), cmd_shift);
+    g.frame();
+    assert_eq!(g.gui.eval("field_val").unwrap(), "");
+    assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
+}

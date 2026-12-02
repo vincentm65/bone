@@ -125,7 +125,7 @@ impl std::fmt::Display for Value {
 
 pub fn describe(name: &str) -> &'static str {
     match name {
-        "show_reasoning" => "show the model's reasoning (ctrl+r)",
+        "show_reasoning" => "show the model's reasoning",
         "tool_preview_lines" => "rows of tool output under each call",
         "diff_preview_lines" => "rows of diff under each edit",
         "prompt_max_height" => "rows the prompt grows to before it scrolls",

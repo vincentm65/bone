@@ -1,7 +1,12 @@
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::backend::input::{Event, Key, Modifiers};
+use bone_ui::editor::EditHistory;
+use bone_ui::keymap::{Action, Builtin, Context};
+use bone_ui::lua::Host;
+
+use crate::backend::input::{Event, Key, Modifiers, bone_key};
 use crate::backend::interact::Sense;
 use crate::backend::text::{Job, RunStyle, Shaped};
 use crate::backend::{Cursor, Rect, Shape, pos, vec2};
@@ -9,11 +14,37 @@ use crate::node::{Corners, Rgba};
 
 use super::Fx;
 
+const MAX_HISTORY: usize = 200;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FieldSnapshot {
+    text: String,
+    cursor: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct FieldHistory {
+    undo: VecDeque<FieldSnapshot>,
+    redo: VecDeque<FieldSnapshot>,
+    typing_run: bool,
+}
+
+impl FieldHistory {
+    fn push(stack: &mut VecDeque<FieldSnapshot>, snap: FieldSnapshot) {
+        if stack.len() >= MAX_HISTORY {
+            stack.pop_front();
+        }
+        stack.push_back(snap);
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct EditState {
     pub scroll: f32,
     pub selecting: bool,
     pub caret_at: Option<Instant>,
+    pub history: FieldHistory,
+    pub last_text: Option<String>,
 }
 
 const CARET_PERIOD: u64 = 1000;
@@ -24,6 +55,7 @@ pub(crate) struct Field {
     pub text: String,
     pub anchor: usize,
     pub cursor: usize,
+    history: FieldHistory,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -50,7 +82,85 @@ impl Field {
             text,
             anchor: anchor.min(n),
             cursor: cursor.min(n),
+            history: FieldHistory::default(),
         }
+    }
+
+    fn snapshot(&self) -> FieldSnapshot {
+        FieldSnapshot {
+            text: self.text.clone(),
+            cursor: self.cursor,
+        }
+    }
+
+    fn restore(&mut self, snap: FieldSnapshot) {
+        self.text = snap.text;
+        self.cursor = snap.cursor.min(self.len());
+        self.anchor = self.cursor;
+        self.history.typing_run = false;
+    }
+
+    fn push_undo(&mut self) {
+        let snap = self.snapshot();
+        FieldHistory::push(&mut self.history.undo, snap);
+        self.history.redo.clear();
+    }
+
+    pub fn break_typing(&mut self) {
+        self.history.typing_run = false;
+    }
+
+    pub fn undo(&mut self) -> bool {
+        let Some(snap) = self.history.undo.pop_back() else {
+            return false;
+        };
+        let cur = self.snapshot();
+        FieldHistory::push(&mut self.history.redo, cur);
+        self.restore(snap);
+        true
+    }
+
+    pub fn redo(&mut self) -> bool {
+        let Some(snap) = self.history.redo.pop_back() else {
+            return false;
+        };
+        let cur = self.snapshot();
+        FieldHistory::push(&mut self.history.undo, cur);
+        self.restore(snap);
+        true
+    }
+
+    fn export_history(&self) -> EditHistory {
+        EditHistory {
+            undo: self
+                .history
+                .undo
+                .iter()
+                .map(|s| (s.text.clone(), s.cursor))
+                .collect(),
+            redo: self
+                .history
+                .redo
+                .iter()
+                .map(|s| (s.text.clone(), s.cursor))
+                .collect(),
+            typing_run: self.history.typing_run,
+        }
+    }
+
+    fn import_history(&mut self, history: EditHistory) {
+        let decode = |items: Vec<(String, usize)>| {
+            let mut stack = VecDeque::new();
+            for (text, cursor) in items {
+                FieldHistory::push(&mut stack, FieldSnapshot { text, cursor });
+            }
+            stack
+        };
+        self.history = FieldHistory {
+            undo: decode(history.undo),
+            redo: decode(history.redo),
+            typing_run: history.typing_run,
+        };
     }
 
     fn chars(&self) -> Vec<char> {
@@ -78,7 +188,7 @@ impl Field {
             .map_or(self.text.len(), |(i, _)| i)
     }
 
-    pub fn replace(&mut self, a: usize, b: usize, with: &str) {
+    fn replace_raw(&mut self, a: usize, b: usize, with: &str) {
         let (a, b) = (a.min(b), a.max(b));
         let (ba, bb) = (self.byte(a), self.byte(b));
         self.text.replace_range(ba..bb, with);
@@ -86,9 +196,47 @@ impl Field {
         self.anchor = self.cursor;
     }
 
-    pub fn insert(&mut self, s: &str) {
+    pub fn replace(&mut self, a: usize, b: usize, with: &str) {
+        let (a, b) = (a.min(b), a.max(b));
+        if a == b && with.is_empty() {
+            self.cursor = a;
+            self.anchor = a;
+            self.history.typing_run = false;
+            return;
+        }
+        self.push_undo();
+        self.history.typing_run = false;
+        self.replace_raw(a, b, with);
+    }
+
+    pub fn insert_char(&mut self, c: char) {
+        if c == '\r' {
+            return;
+        }
+        let had_sel = self.selection().is_some();
+        if had_sel || !self.history.typing_run || c == '\n' {
+            self.push_undo();
+        } else {
+            self.history.redo.clear();
+        }
         let (a, b) = self.selection().unwrap_or((self.cursor, self.cursor));
+        let mut buf = [0u8; 4];
+        self.replace_raw(a, b, c.encode_utf8(&mut buf));
+        self.history.typing_run = !c.is_whitespace() && c != '\n';
+    }
+
+    pub fn insert_typing(&mut self, s: &str) {
+        for c in s.chars() {
+            self.insert_char(c);
+        }
+    }
+
+    pub fn insert(&mut self, s: &str) {
         let s: String = s.chars().filter(|c| *c != '\r').collect();
+        let (a, b) = self.selection().unwrap_or((self.cursor, self.cursor));
+        if a == b && s.is_empty() {
+            return;
+        }
         self.replace(a, b, &s);
     }
 
@@ -172,6 +320,7 @@ impl Field {
         if !extend {
             self.anchor = self.cursor;
         }
+        self.break_typing();
     }
 }
 
@@ -214,6 +363,21 @@ impl crate::Gui {
     ) -> Outcome {
         let mut out = Outcome::default();
         let before = (f.anchor, f.cursor);
+        if key.is_empty() {
+            if self.prompt.synced_draft == f.text {
+                f.import_history(self.prompt.buffer.export_history());
+            } else {
+                self.prompt.reset_buffer(&f.text);
+            }
+        } else {
+            let state = self.view.edits.entry(key.to_owned()).or_default();
+            if state.last_text.as_deref() == Some(&f.text) {
+                f.history = std::mem::take(&mut state.history);
+            } else {
+                state.history = FieldHistory::default();
+                state.last_text = Some(f.text.clone());
+            }
+        }
         if focused {
             for ev in std::mem::take(&mut fx.typed) {
                 self.field_event(fx, f, ev, look, &mut out);
@@ -255,6 +419,7 @@ impl crate::Gui {
             let at = shaped.index_at(pos(p.x, p.y) - origin(state).to_vec2());
             let (a, b) = f.word_at(at);
             (f.anchor, f.cursor) = (a, b);
+            f.break_typing();
             state.selecting = false;
         } else if state.selecting
             && let Some(p) = self.view.pointer.pos
@@ -382,7 +547,57 @@ impl crate::Gui {
         } else {
             state.caret_at = None;
         }
+        if key.is_empty() {
+            if out.changed || out.moved || out.pressed {
+                self.prompt
+                    .buffer
+                    .sync_state(&f.text, f.anchor, f.cursor, f.export_history());
+                self.prompt.synced_draft = f.text.clone();
+            }
+        } else if let Some(state) = self.view.edits.get_mut(key) {
+            state.history = std::mem::take(&mut f.history);
+            state.last_text = Some(f.text.clone());
+        }
         out
+    }
+
+    pub(crate) fn undo_focused_field(&mut self) -> bool {
+        self.edit_focused_field(Field::undo)
+    }
+
+    pub(crate) fn redo_focused_field(&mut self) -> bool {
+        self.edit_focused_field(Field::redo)
+    }
+
+    fn edit_focused_field(&mut self, op: impl FnOnce(&mut Field) -> bool) -> bool {
+        let Some(id) = self.view.input_focus.clone() else {
+            return false;
+        };
+        let Some(buf) = self.view.inputs.get(&id) else {
+            return false;
+        };
+        let mut f = Field::new(buf.text.clone(), buf.anchor, buf.cursor);
+        {
+            let state = self.view.edits.entry(id.clone()).or_default();
+            if state.last_text.as_deref() == Some(&f.text) {
+                f.history = std::mem::take(&mut state.history);
+            } else {
+                state.history = FieldHistory::default();
+            }
+        }
+        let changed = op(&mut f);
+        if let Some(state) = self.view.edits.get_mut(&id) {
+            state.history = std::mem::take(&mut f.history);
+            state.last_text = Some(f.text.clone());
+        }
+        if changed {
+            if let Some(buf) = self.view.inputs.get_mut(&id) {
+                (buf.anchor, buf.cursor) = (f.anchor, f.cursor);
+                super::remember_text(buf, f.text);
+            }
+            self.view.invalidate();
+        }
+        changed
     }
 
     fn field_shape(
@@ -462,9 +677,9 @@ impl crate::Gui {
         match ev {
             Event::Text(t) if edit => {
                 if !look.multiline && t.contains('\n') {
-                    f.insert(&t.replace('\n', " "));
+                    f.insert_typing(&t.replace('\n', " "));
                 } else {
-                    f.insert(&t);
+                    f.insert_typing(&t);
                 }
                 self.view.preedit.clear();
                 out.changed = true;
@@ -593,7 +808,10 @@ impl crate::Gui {
             }
             Key::Escape => out.escaped = true,
             Key::Tab => out.tabbed = Some(!shift),
-            Key::Char('a') if m.command() => (f.anchor, f.cursor) = (0, f.len()),
+            Key::Char('a') if m.command() => {
+                (f.anchor, f.cursor) = (0, f.len());
+                f.break_typing();
+            }
             Key::Char('c') if m.command() && !look.password => {
                 if let Some(t) = f.selected_text() {
                     fx.out.copy = Some(t);
@@ -606,7 +824,98 @@ impl crate::Gui {
                     out.changed = true;
                 }
             }
+            Key::Char('z' | 'Z') if m.command() && !m.alt && edit => {
+                let changed = if m.shift { f.redo() } else { f.undo() };
+                if changed {
+                    out.changed = true;
+                }
+            }
+            Key::Char('y' | 'Y')
+                if m.ctrl && !cfg!(target_os = "macos") && !m.shift && !m.alt && edit =>
+            {
+                if f.redo() {
+                    out.changed = true;
+                }
+            }
+            _ if edit => {
+                let ctx = if self.view.trap.is_some() && self.context() != Context::Popup {
+                    Context::Main
+                } else {
+                    self.context()
+                };
+                match self.lua.keymaps.lookup(&ctx, &[bone_key(key, m)]).action {
+                    Some(Action::Builtin(Builtin::Undo)) if f.undo() => out.changed = true,
+                    Some(Action::Builtin(Builtin::Redo)) if f.redo() => out.changed = true,
+                    _ => {}
+                }
+            }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn field_undo_groups_typing_and_clears_redo_on_new_edit() {
+        let mut f = Field::default();
+        for ch in ["h", "e", "l", "l", "o"] {
+            f.insert_typing(ch);
+        }
+        assert_eq!(f.text, "hello");
+        assert_eq!(f.cursor, 5);
+
+        assert!(f.undo());
+        assert_eq!(f.text, "");
+        assert_eq!(f.cursor, 0);
+        assert!(!f.undo());
+
+        assert!(f.redo());
+        assert_eq!(f.text, "hello");
+        assert_eq!(f.cursor, 5);
+        assert!(!f.redo());
+
+        f.insert_typing(" ");
+        f.insert_typing("world");
+        assert_eq!(f.text, "hello world");
+        assert!(f.undo());
+        assert_eq!(f.text, "hello ");
+
+        f.insert_typing("!");
+        assert!(!f.redo());
+        assert_eq!(f.text, "hello !");
+    }
+
+    #[test]
+    fn field_select_all_delete_paste_and_cursor_restore() {
+        let mut f = Field::default();
+        f.insert_typing("hello");
+        (f.anchor, f.cursor) = (0, f.len());
+        f.break_typing();
+        assert!(f.delete_selection());
+        assert_eq!(f.text, "");
+
+        assert!(f.undo());
+        assert_eq!(f.text, "hello");
+        assert_eq!(f.cursor, 5);
+        assert_eq!(f.selection(), None);
+
+        f.go(2, false);
+        f.insert("XYZ");
+        assert_eq!(f.text, "heXYZllo");
+        assert!(f.undo());
+        assert_eq!(f.text, "hello");
+        assert_eq!(f.cursor, 2);
+
+        for i in 0..250 {
+            f.insert(&format!("x{i}"));
+        }
+        let mut count = 0;
+        while f.undo() {
+            count += 1;
+        }
+        assert_eq!(count, MAX_HISTORY);
     }
 }
