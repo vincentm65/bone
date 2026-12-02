@@ -9,8 +9,33 @@ local style = require("bone.nodes.style")
 local widgets = require("bone.nodes.widgets")
 local note, entry, hints = widgets.note, widgets.entry, widgets.hints
 
+local active_page
+
+--- Whether the desktop catalog popup is currently open.
+function M.is_open()
+  return active_page ~= nil
+end
+
+--- Close the open catalog popup, if any.
+function M.close()
+  local page = active_page
+  if not page then return end
+  active_page = nil
+  page.st.ask = nil
+  page.on_key("esc")
+end
+
 --- The window's spec for `page` (bone.ui.windows.catalog).
 function M.view(page)
+  if active_page and active_page ~= page then M.close() end
+  active_page = page
+  local orig_on_key = page.on_key
+  page.on_key = function(k)
+    if not page.st.ask and (k == "esc" or k == "q" or k == "ctrl+c") then
+      if active_page == page then active_page = nil end
+    end
+    return orig_on_key(k)
+  end
   local st = page.st
 
   local function click(i)
