@@ -501,6 +501,7 @@ impl Host for Gui {
     fn set_prompt_text(&mut self, text: &str) {
         self.draft = text.to_owned();
         self.prompt.pastes.clear();
+        self.prompt.reset_buffer(&self.draft);
         self.cursor_to_end();
         Gui::prompt_changed(self);
     }

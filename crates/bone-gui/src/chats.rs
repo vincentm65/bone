@@ -204,6 +204,7 @@ impl Gui {
             (self.draft, self.images, self.prompt.pastes) =
                 self.drafts.remove(&buf).unwrap_or_default();
             (self.prompt.history_pos, self.prompt.saved) = (None, None);
+            self.prompt.reset_buffer(&self.draft);
             self.cursor_to_end();
             self.draft_epoch += 1;
             self.current = buf;

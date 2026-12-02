@@ -65,6 +65,11 @@ pub fn validate(path: &str, value: &Value) -> Result<(), String> {
     };
     match keys.as_slice() {
         ["provider"] => string_or_null("provider"),
+        ["compact", "limit"] => match value {
+            Value::Null => Ok(()),
+            v if v.as_u64().is_some_and(|n| n > 0) => Ok(()),
+            _ => Err(format!("{path} must be a positive integer")),
+        },
         ["models", ..] => Err("a provider's model is providers.<name>.model".into()),
         ["providers"] => Err("set one provider: providers.<name>".into()),
         ["providers", _] => match value {
@@ -568,6 +573,28 @@ mod tests {
                 err(&format!("providers.x.models: {MODELS}")),
             ),
             ("providers.x.api_key".into(), json!("k"), err(secrets)),
+            ("compact.limit".into(), json!(1000), Ok(())),
+            ("compact.limit".into(), Value::Null, Ok(())),
+            (
+                "compact.limit".into(),
+                json!(0),
+                err("compact.limit must be a positive integer"),
+            ),
+            (
+                "compact.limit".into(),
+                json!(-1),
+                err("compact.limit must be a positive integer"),
+            ),
+            (
+                "compact.limit".into(),
+                json!(1.5),
+                err("compact.limit must be a positive integer"),
+            ),
+            (
+                "compact.limit".into(),
+                json!("100"),
+                err("compact.limit must be a positive integer"),
+            ),
         ];
         for (field, value) in [
             ("base_url", json!(1)),

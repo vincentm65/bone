@@ -83,6 +83,8 @@ builtins! {
     DeleteWord = "delete_word",
     DeleteToStart = "delete_to_start",
     DeleteToEnd = "delete_to_end",
+    Undo = "undo",
+    Redo = "redo",
     ScrollUp = "scroll_up",
     ScrollDown = "scroll_down",
     PageUp = "page_up",

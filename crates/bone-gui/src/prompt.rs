@@ -15,6 +15,15 @@ pub(crate) struct PromptState {
     pub marks_for: Option<(String, usize, usize)>,
     pub(crate) history_pos: Option<usize>,
     pub(crate) saved: Option<(String, Vec<ImageAttachment>)>,
+    pub(crate) buffer: TextBuffer,
+    pub(crate) synced_draft: String,
+}
+
+impl PromptState {
+    pub(crate) fn reset_buffer(&mut self, text: &str) {
+        self.buffer.set_text(text);
+        self.synced_draft = text.to_owned();
+    }
 }
 
 pub(crate) fn dispatch(
@@ -104,14 +113,28 @@ pub(crate) fn pos_out(lua: &Lua, (row, col): Pos) -> mlua::Result<Table> {
 
 impl Gui {
     pub(crate) fn buffer(&self) -> TextBuffer {
-        let mut t = TextBuffer::default();
-        t.set_text(&self.draft);
         let p = &self.prompt;
-        let (anchor, cursor) = (t.position(p.anchor), t.position(p.cursor));
-        if anchor == cursor {
-            t.set_cursor(cursor);
+        let mut t = if p.synced_draft == self.draft {
+            p.buffer.clone()
         } else {
-            t.select(anchor, cursor);
+            let mut t = TextBuffer::default();
+            t.set_text(&self.draft);
+            t
+        };
+        let (anchor, cursor) = (t.position(p.anchor), t.position(p.cursor));
+        let cur_cursor = t.cursor();
+        let cur_anchor = match t.selection() {
+            Some((a, b)) if a == cur_cursor => b,
+            Some((a, _)) => a,
+            None => cur_cursor,
+        };
+        if (cur_anchor, cur_cursor) != (anchor, cursor) {
+            if anchor == cursor {
+                t.clear_selection();
+                t.set_cursor(cursor);
+            } else {
+                t.select(anchor, cursor);
+            }
         }
         t
     }
@@ -126,6 +149,30 @@ impl Gui {
         };
         self.prompt.anchor = anchor;
         self.prompt.cursor = cursor;
+        self.prompt.buffer = t.clone();
+        self.prompt.synced_draft = self.draft.clone();
+    }
+
+    pub(crate) fn undo_prompt(&mut self) -> bool {
+        let mut t = self.buffer();
+        if t.undo() {
+            self.set_buffer(&t);
+            self.prompt_changed();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn redo_prompt(&mut self) -> bool {
+        let mut t = self.buffer();
+        if t.redo() {
+            self.set_buffer(&t);
+            self.prompt_changed();
+            true
+        } else {
+            false
+        }
     }
 
     pub(crate) fn cursor_to_end(&mut self) {
@@ -172,6 +219,7 @@ impl Gui {
         };
         (self.draft, self.images) = (text, images);
         self.draft_epoch += 1;
+        self.prompt.reset_buffer(&self.draft);
         self.cursor_to_end();
         self.prompt_changed();
         true
@@ -218,8 +266,10 @@ impl Gui {
         let mut t = self.buffer();
         let (row, col) = t.cursor();
         let before: String = t.lines()[row].chars().take(col).collect();
-        let token = self.prompt.pastes.iter().find(|p| before.ends_with(&p.0));
-        for _ in 0..token.map_or(1, |p| p.0.chars().count()) {
+        if let Some(token) = self.prompt.pastes.iter().find(|p| before.ends_with(&p.0)) {
+            let n = token.0.chars().count();
+            t.replace_range((row, col.saturating_sub(n)), (row, col), "");
+        } else {
             t.backspace();
         }
         self.set_buffer(&t);
