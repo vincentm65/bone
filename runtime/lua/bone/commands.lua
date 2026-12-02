@@ -2,7 +2,19 @@
 -- replace one with bone.cmd.create, remove it with bone.cmd.del, or give a
 -- library of yours lua/bone/commands.lua, starting from bone.builtin.
 
-local cmd = bone.cmd.create
+local keylabel = require("bone.keylabel")
+bone.cmd.details = bone.cmd.details or {}
+
+local function cmd(name, fn, opts)
+  bone.cmd.create(name, fn, opts)
+  local detail = opts and (opts.tooltip or opts.detail)
+  if detail then
+    bone.cmd.details[name] = detail
+    for _, alias in ipairs(opts.aliases or {}) do
+      bone.cmd.details[alias] = detail
+    end
+  end
+end
 
 local function error_text(e)
   return (tostring(e):gsub("^runtime error: ", ""):gsub("\nstack traceback:.*$", ""))
@@ -27,11 +39,14 @@ end, { desc = "a new chat that is never saved" })
 cmd("archive", function()
   require("bone.ui.sessions").archive_current()
   bone.action("new_session")
-end, { desc = "archive this conversation and start a new session" })
+end, { desc = "archive this conversation (hides it from the active list)" })
 
 cmd("sessions", function()
   bone.action("sessions")
-end, { desc = "pick a session to open (ctrl+o)", aliases = { "resume" } })
+end, {
+  desc = "pick a session to open (" .. (keylabel.is_gui() and keylabel.for_action("sessions") or "ctrl+o") .. ")",
+  aliases = { "resume" },
+})
 
 cmd("where", function()
   local s = bone.api.session()
@@ -48,20 +63,8 @@ end, { desc = "show the current session and directory" })
 -- sessions start there too. With none started yet it only names where the
 -- next one starts.
 
-local function home_dir()
-  local h = os.getenv("HOME")
-  if not h or h == "" then h = os.getenv("USERPROFILE") end
-  return h and h ~= "" and (h:gsub("\\", "/")) or "/"
-end
-
---- `path` with ~ for the home directory, for showing.
-local function short_dir(path)
-  local home = home_dir()
-  if home ~= "/" and path:sub(1, #home) == home and (#path == #home or path:sub(#home + 1, #home + 1) == "/") then
-    return "~" .. path:sub(#home + 1)
-  end
-  return path
-end
+local home_dir = bone.util.home_dir
+local short_dir = bone.util.short_dir
 
 --- Where /cd starts from: the session's directory, or where the next one
 --- starts.
@@ -172,7 +175,8 @@ cmd("cd", function(c)
     picker:set_items(items)
   end)
 end, {
-  desc = "move this session to another directory (new ones start there too): /cd ~/projects/x, /cd .., /cd - for the one before, or alone to pick",
+  desc = "move this chat to another folder",
+  detail = "/cd ~/projects/x, /cd .., /cd -, or alone to pick",
   complete = function(ctx)
     -- The directories under what is typed so far.
     local token = ctx.token or ""
@@ -347,7 +351,9 @@ end, { desc = "add a model provider (and catalog plugins)" })
 
 
 
-cmd("paste", function() bone.prompt.paste() end, { desc = "paste clipboard image or text (ctrl+v)" })
+cmd("paste", function() bone.prompt.paste() end, {
+  desc = "paste clipboard image or text (" .. (keylabel.is_gui() and keylabel.for_action("paste") or "ctrl+v") .. ")",
+})
 cmd("attach", function(c)
   local path = c.args:gsub("^%s+", ""):gsub("%s+$", "")
   if path == "" then return bone.notify("usage: /attach PATH (PNG, JPEG or WebP)", "error") end

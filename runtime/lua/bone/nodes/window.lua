@@ -14,6 +14,7 @@ local overlays = require("bone.nodes.overlays")
 local style = require("bone.nodes.style")
 local widgets = require("bone.nodes.widgets")
 local tray = require("bone.desktop.tray")
+local keylabel = require("bone.keylabel")
 
 local function slot(name, ctx) return bone.gui.slots.nodes(name, ctx) end
 
@@ -251,7 +252,7 @@ M.suggestions = {
 
 -- A new chat leads with the composer: a short greeting over it, places to
 -- start under it, and the keys that go elsewhere. `input` is the composer.
-local function welcome(width, input)
+local function welcome(width, input, height)
   local unset = bone.settings.get("setup.skipped")
   local compact = width < 240
   local muted = (bone.hl.get("Muted") or {}).fg and "Muted" or "Dim"
@@ -273,11 +274,12 @@ local function welcome(width, input)
       bone.gui.focus("composer-input")
     end)
   end
-  local hints = widgets.hints("ctrl+o earlier chats · / commands", { 0, 0 })
+  local hints = widgets.hints(keylabel.binding("sessions") .. " earlier chats · / commands", { 0, 0 })
   hints.justify = "center"
+  local top_pad = compact and 16 or math.max(24, math.min(180, math.floor((height or 600) * 0.22)))
   return {
-    grow = 1, direction = "column", justify = "center", align = "center", gap = compact and 12 or 22,
-    padding = { 0, 0, compact and 8 or 40, 0 },
+    grow = 1, direction = "column", align = "center", gap = compact and 12 or 22,
+    padding = { top_pad, 0, compact and 8 or 24, 0 },
     { text = unset and "Connect a model to start" or "What are we building?", hl = "Normal",
       size = compact and style.size.lead or style.size.display, medium = true, text_align = "center",
       letter_spacing = compact and 0 or -0.4 },
@@ -341,18 +343,11 @@ local function title_of(session)
   return t
 end
 
-local function short_path(cwd)
-  if not cwd or cwd == "" then return nil end
-  local home = os.getenv("HOME")
-  if home and home ~= "" and cwd:sub(1, #home) == home then cwd = "~" .. cwd:sub(#home + 1) end
-  return cwd == "~" and "~/" or cwd
-end
-
 -- A long path keeps its end: the folder's own name says more than /home.
 local function path_tail(path, max)
   if #path <= max then return path end
   local cut = path:sub(-(max - 1)):gsub("^[\128-\191]+", "")
-  return "…" .. (cut:match("/.*$") or cut)
+  return "…" .. (cut:match("[/\\].*$") or cut)
 end
 
 function M.header(session, width)
@@ -365,7 +360,8 @@ function M.header(session, width)
   -- A new chat has no folder of its own yet: it starts where bone runs,
   -- or where /cd said.
   local folder = (session and session.cwd) or bone.api.cwd()
-  local path = short_path(folder)
+  local path = folder and folder ~= "" and bone.util.short_dir(folder) or nil
+  if path == "~" then path = "~/" end
   local bar = {
     height = M.header_height, shrink = 0, direction = "row", align = "center", gap = 10,
     padding = { 0, 16, 0, sidebar.is_open() and 20 or 12 },
@@ -375,7 +371,7 @@ function M.header(session, width)
     -- seen): a dot on the button, which the sidebar's rows then explain.
     local other = require("bone.chats").elsewhere()
     local state = (other.waiting > 0 and "waiting") or (other.unread > 0 and "unread") or nil
-    local tip = "Chats (ctrl+o)"
+    local tip = "Chats (" .. keylabel.for_action("sessions") .. ")"
     if state then
       local parts = {}
       if other.waiting > 0 then parts[#parts + 1] = other.waiting .. (other.waiting == 1 and " waits" or " wait") .. " for you" end
@@ -516,7 +512,7 @@ function M.column(ctx, opts)
   if new then
     middle = { grow = 1, direction = "column", padding = { 0, gutter + scrollbar_inset, 0, gutter } }
     nodes.append(middle, top)
-    middle[#middle + 1] = welcome(usable_width, input)
+    middle[#middle + 1] = welcome(usable_width, input, ctx.height)
   end
   -- A column a window manager places (it passes `on_focus`) has the
   -- manager's title bar instead, unless it asks for `header = true`.
