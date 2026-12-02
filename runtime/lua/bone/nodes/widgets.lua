@@ -295,7 +295,7 @@ function M.search_box(query, o)
   local shown = o.typing and (query .. "▏") or (query ~= "" and query or (o.placeholder or "Search"))
   return M.press({
     direction = "row", align = "center", gap = 8, shrink = 0, height = 32, margin = { 0, 0, 6, 0 },
-    padding = { 0, style.inset }, bg = "Normal", radius = style.radius.md, border = 1,
+    padding = { 0, style.inset }, bg = "InputBackground", radius = style.radius.md, border = 1,
     border_color = o.typing and "Muted" or "PromptBorder", cursor = "text",
     require("bone.nodes.icons").node("search", { size = 15, hl = "Dim" }),
     { text = shown, hl = (o.typing or query ~= "") and "Normal" or "Dim", size = style.size.body, grow = 1, width = 0,
@@ -364,11 +364,12 @@ local function is_key(k)
   return KEYS[k] ~= nil or #k == 1 or k:match("^%a+%+.+$") ~= nil or k:match("^[fF]%d%d?$") ~= nil
 end
 
---- A key as a small outlined cap, named one way everywhere: "esc" and
---- "Esc" are "Esc", "ctrl+o" is "Ctrl O"; a single character is itself.
+--- A key as a small outlined cap, formatted for the current OS: "esc" is
+--- "Esc", "ctrl+o" is "Ctrl O" (or "⌃O" on macOS), "super+o" is "⌘O" on
+--- macOS / "Win O" on Windows; a single character is itself.
 function M.keycap(key)
-  if #key > 1 and key:match("^%a") then
-    key = key:gsub("%+", " "):gsub("%a+", function(w) return #w > 1 and (w:sub(1, 1):upper() .. w:sub(2)) or w:upper() end)
+  if key ~= "↑↓" then
+    key = require("bone.keylabel").format(key)
   end
   local cap = {
     text = key, size = style.size.micro, font = "mono", hl = "Dim", wrap = false,
@@ -493,8 +494,9 @@ function M.list(id, items, selected, opts)
   end
   local list = {
     id = id, grow = 1, fit = opts.fit,
-    -- In a dialog the scrollbar has a lane of its own, off the rows' fills.
-    padding = opts.footer and { 0, 10, 0, 0 } or nil,
+    -- In a dialog the scrollbar has a lane of its own, off the rows' fills,
+    -- and bottom padding keeps the last row clear of the footer fade.
+    padding = opts.footer and { 0, 10, not opts.fit and 24 or 0, 0 } or nil,
     list = { count = #items, estimate = opts.estimate or 56, key = id, item = function(i) return items[i] end, fit = opts.fit },
   }
   if not opts.footer then return list end
