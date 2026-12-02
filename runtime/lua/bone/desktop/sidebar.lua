@@ -638,6 +638,8 @@ local function row(i)
       bone.defer(0, function() rename(id, text, true) end)
     end
   end
+  local menu_open = st.context ~= nil or st.menu
+  local ctx_row = st.context and st.context.id == r.id
   if r.id and st.renaming == r.id then
     title[#title + 1] = style.finish({
       id = "sidebar-rename", grow = 1, size = style.size.body, hl = "Normal", bg = "Normal",
@@ -667,21 +669,21 @@ local function row(i)
     -- on the row: one slot as wide as they are, so the title keeps its
     -- width and nothing is built again.
     local id = r.id
-    local actions = id and { position = "absolute", right = 0, top = 0, direction = "row", gap = 6,
+    local actions = (id and not menu_open) and { position = "absolute", right = 0, top = 0, direction = "row", gap = 6,
       opacity = 0, group_hover = { opacity = 1 },
       action("pin", r.pinned and "Unpin" or "Pin", function() toggle_pin(id) end, id, r.pinned),
       action("edit", "Rename", function() start_rename(id, r.title) end, id) }
     if actions and chats.archivable(r.section) then
       actions[#actions + 1] = action("archive", "Archive", function() archive_chat(id, r.title) end, id)
     end
-    local n = actions and (#actions) or 0
+    local n = id and (chats.archivable(r.section) and 3 or 2) or 0
     local slot = { min_width = id and (n * 22 + (n - 1) * 6) or nil, height = 22, shrink = 0, direction = "row",
       justify = "end", align = "center", status_node(status, id) }
     if actions then slot[#slot + 1] = actions end
     title[#title + 1] = slot
   end
   -- What a row leaves out (the model, the tokens; what it needs) is its
-  -- tooltip.
+  -- tooltip. Suppressed while a sidebar menu is open so it never overlaps it.
   local tip = TIPS[status.state]
   if r.meta and r.meta ~= "" then tip = tip and (tip .. " · " .. r.meta) or r.meta end
   -- The row takes the pointer edge to edge, the card inset in it: across the
@@ -689,7 +691,7 @@ local function row(i)
   return {
     id = r.id and ("sidebar-row:" .. r.id) or nil,
     height = ROW.card, padding = { 2, 0 }, direction = "column",
-    cursor = "pointer", role = "option", selected = on, tooltip = tip,
+    cursor = "pointer", role = "option", selected = on, tooltip = not menu_open and tip or nil,
     on_click = function()
       close_catalog()
       if st.page == "running" then
@@ -727,8 +729,8 @@ local function row(i)
       -- The open chat is filled. The keyboard's row, where it is another
       -- (a search), is outlined, while the list has the keyboard.
       radius = style.radius.md, bg = current and "Selection" or nil,
-      border = 1, border_color = (on and not current and has_keys()) and "PromptBorder" or "transparent",
-      hover = not current and { bg = style.hover() } or nil, transition = style.motion.base,
+      border = 1, border_color = ctx_row and "Accent" or ((on and not current and has_keys()) and "PromptBorder" or "transparent"),
+      hover = (not current and not menu_open) and { bg = style.hover() } or nil, transition = style.motion.base,
       title,
     }),
   }
@@ -838,6 +840,7 @@ local function context_menu()
   return {
     position = "absolute", left = 0, right = 0, top = 0, bottom = 0, z = 29, block_input = true,
     on_click = function() st.context = nil redraw() end,
+    on_secondary = function() st.context = nil redraw() end,
     on_scroll = function() end,
     menu,
   }
@@ -1030,7 +1033,13 @@ function M.content()
   out[#out + 1] = {
     id = "sessions-list", grow = 1, padding = { 0, 0, 8, 0 },
     scrollbar = { width = 4, inset = 1, show = "hover" },
-    list = { count = #st.rows, estimate = ROW.card, key = st.page .. ":" .. st.version, item = row },
+    list = {
+      count = #st.rows, estimate = ROW.card,
+      key = st.page .. ":" .. st.version
+        .. (st.context and (":ctx:" .. tostring(st.context.id)) or "")
+        .. (st.menu and ":menu" or ""),
+      item = row,
+    },
   }
   nodes.append(out, bone.gui.slots.nodes("sidebar.bottom"))
   -- You, and the settings.

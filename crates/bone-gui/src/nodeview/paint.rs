@@ -59,6 +59,11 @@ impl Gui {
             self.view
                 .pointer
                 .sense(&format!("block:{key}"), visible, Sense::Drag);
+            // A blocking layer (modal, dropdown, context menu) intercepts pointer
+            // input from everything painted underneath it, so drop any underlying
+            // tooltip or hover state before painting its children.
+            frame.tooltip = None;
+            frame.hover.clear();
         }
         if let Some(id) = p.node.id.as_deref() {
             frame.leaves.push((id.to_owned(), r));
@@ -68,7 +73,8 @@ impl Gui {
         {
             fx.out.controls.push((area, visible));
         }
-        let (mut hovered, mut pressed, mut sensed) = (false, false, false);
+        let (mut hovered, mut pressed, mut sensed, mut direct_hover, mut by_child) =
+            (false, false, false, false, false);
         let styled = s.hover.is_some() || s.active.is_some() || s.focus.is_some();
         let input = matches!(p.node.kind, Kind::TextInput(_));
         if let (true, Some(f)) = (input, h.key) {
@@ -104,16 +110,18 @@ impl Gui {
                 .sense(&format!("node:{key}"), visible, sense);
             sensed = true;
             let pointer = &self.view.pointer;
-            hovered = resp.hovered;
-            // Read to keep clippy clean without modifying backend/interact.rs outside our file scope.
-            let _ = resp.contains_pointer;
+            direct_hover = resp.hovered;
+            by_child = !direct_hover && self.view.hover.contains(&key) && resp.contains_pointer;
+            hovered = direct_hover || by_child;
             let quiet = self.view.mouse_taken != super::MouseTaken::No;
             pressed = resp.pressed_on && pointer.is_down(Button::Primary) && !quiet;
             if hovered {
                 if let Some(icon) = s.cursor.as_deref().and_then(cursor_icon) {
                     fx.out.cursor = icon;
                 }
-                frame.hover.insert(key.clone());
+                if direct_hover {
+                    frame.hover.insert(key.clone());
+                }
                 if wants_focus && pointer.primary_pressed() {
                     frame.press_focus = Some(key.clone());
                 }
@@ -421,10 +429,17 @@ impl Gui {
         fx.opacity = previous_opacity;
         fx.offset = previous_offset;
         frame.group_hover = group;
-        if sensed && !hovered && frame.hover.len() > hover_before {
-            hovered = true;
-            frame.hover.insert(key.clone());
-            fx.out.repaint();
+        if sensed && !direct_hover {
+            if frame.hover.len() > hover_before {
+                hovered = true;
+                frame.hover.insert(key.clone());
+                if !by_child {
+                    fx.out.repaint();
+                }
+            } else if by_child {
+                hovered = false;
+                fx.out.repaint();
+            }
         }
         if let (Some(f), true) = (h.hover, sensed) {
             let was = self.view.hover.contains(&key);
