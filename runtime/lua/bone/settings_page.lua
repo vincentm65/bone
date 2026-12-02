@@ -222,7 +222,7 @@ function M.new(want, opts)
     local out = {
       { kind = "pfield", key = "model", label = "Model", type = "string", value = p.model, changed = changed("model") },
       { kind = "pfield", key = "models", label = "Models", type = "string", value = table.concat(p.models or {}, ", "),
-        changed = changed("models"), desc = "the models /model and alt+m switch between, by commas; empty: core.lua's" },
+        changed = changed("models"), desc = "the models /model and " .. require("bone.keylabel").for_action("next_model") .. " switch between, by commas; empty: core.lua's" },
       { kind = "pfield", key = "base_url", label = "URL", type = "string", value = p.base_url, changed = changed("base_url") },
       { kind = "pfield", key = "type", label = "Type", type = "string", value = p.type or "", changed = changed("type"),
         desc = "a Lua provider type (from a plugin); empty: OpenAI-compatible" },
@@ -651,7 +651,8 @@ function M.new(want, opts)
 
   local function allow_edit_key(row, cur, k)
     if not is_numeric(row) then return true end
-    if k == "backspace" or k == "ctrl+u" then return true end
+    -- Editing and moving the caret work in a number too.
+    if k == "backspace" or k == "delete" or k == "left" or k == "right" or k == "home" or k == "end" or k == "ctrl+u" then return true end
     if row.type == "integer" then return k:match("^%d$") ~= nil end
     if k:match("^%d$") then return true end
     if k == "." then return not cur:find(".", 1, true) end

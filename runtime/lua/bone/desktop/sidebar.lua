@@ -19,7 +19,7 @@
 -- view, so a long history costs nothing. It takes the keyboard as it opens
 -- (its search field, or the card itself on the Processes page): up/down
 -- choose (a header too), enter opens or folds, typing searches, ctrl+t
--- pins, f2 renames, ctrl+shift+a/delete archives, tab changes page, x stops a process,
+-- pins, f2 renames, ctrl+shift+a archives, tab changes page, x stops a process,
 -- esc goes back to the prompt (or closes in overlay mode), ctrl+o closes; a click opens.
 local M = {}
 
@@ -34,12 +34,10 @@ local SEARCH = "sidebar-search"
 local CARD = "sessions-card"
 M.width = tonumber(bone.state.load("sidebar-width")) or 248
 M.min_width, M.max_width = 200, 520
--- It floats over the chat, instead of pushing it, where the chat beside it
--- would be narrower than this.
+-- It docks beside the chat while the chat keeps this much room; where it
+-- cannot, it floats over the chat instead. An open one closes as the window
+-- narrows, and reopens when it widens again if it was closed that way.
 M.chat_min = 480
--- Below this window width, keep the sidebar hidden behind its toggle unless
--- the user explicitly opens it.
-M.narrow_hide = 420
 -- How far the card stands off the window's edges.
 M.inset = style.space.lg
 
@@ -48,7 +46,8 @@ local ROW = { header = 42, card = 38, none = 40 }
 local open = false
 local overlaid = false -- drawn over the chat (a narrow window), not beside it
 local last_win_w = nil
-local manual_narrow = false
+local auto_closed = false -- closed by a narrow window, not the user: reopened when it widens
+local last_docked = nil -- whether the chat had room beside it last frame
 local catalog_id = nil
 local suppress_catalog_keep = false
 local last_archived = nil
@@ -360,8 +359,10 @@ local function archive_chat(id, title)
   if not id then return end
   last_archived = { id = id, title = title }
   chats.archive(id)
+  -- The keyboard stays in the sidebar, so ctrl+z reaches its undo.
+  take_keys()
   local label = (title and title ~= "") and ('"' .. title .. '"') or "chat"
-  bone.notify(("Archived %s · %s to undo"):format(label, keylabel.for_action("undo")))
+  bone.notify(("Archived %s · %s in the sidebar undoes it"):format(label, keylabel.for_action("undo")))
 end
 
 -- Open item `i`: a chat, or fold a section's header.
@@ -382,7 +383,7 @@ local function choose(i, keep_keys)
   bone.api.open_session(id)
   if keep_keys and not overlaid then take_keys() else bone.gui.focus(nil) end
   -- Over the chat it has done its job: let the chat show.
-  if overlaid then open, manual_narrow = false, false end
+  if overlaid then open = false end
   compute()
   redraw()
 end
@@ -471,7 +472,7 @@ end
 
 local function close()
   close_catalog()
-  open, overlaid, manual_narrow = false, false, false
+  open, overlaid, auto_closed = false, false, false
   st.menu, st.context, st.renaming = false, nil, nil
   blur_to_prompt()
 end
@@ -521,13 +522,8 @@ local KEYS = {
   f2 = rename_selected,
   [keylabel.binding("rename_chat")] = rename_selected,
   [keylabel.binding("archive_chat")] = archive_selected,
-  delete = function()
-    if bone.gui.focused() == SEARCH and st.query ~= "" then return false end
-    return archive_selected()
-  end,
   [keylabel.binding("undo")] = function()
     if not last_archived then return false end
-    if bone.gui.focused() == SEARCH and st.query ~= "" then return false end
     local prev = last_archived
     last_archived = nil
     chats.unarchive(prev.id)
@@ -608,7 +604,7 @@ local function row(i)
       end,
       style.finish({
         grow = 1, direction = "row", align = "center", gap = 6, padding = { 0, 9 }, radius = style.radius.md,
-        border = 1, border_color = (r.item == st.sel and has_keys()) and "PromptBorder" or "transparent",
+        border = 1, border_color = (r.item == st.sel and has_keys()) and "Accent" or "transparent",
         hover = { bg = style.hover() }, transition = style.motion.base,
         { text = name, hl = "Dim", size = style.size.small, medium = true, wrap = false },
         { text = tostring(r.count), hl = "Dim", size = style.size.micro, wrap = false },
@@ -729,7 +725,7 @@ local function row(i)
       -- The open chat is filled. The keyboard's row, where it is another
       -- (a search), is outlined, while the list has the keyboard.
       radius = style.radius.md, bg = current and "Selection" or nil,
-      border = 1, border_color = ctx_row and "Accent" or ((on and not current and has_keys()) and "PromptBorder" or "transparent"),
+      border = 1, border_color = ctx_row and "Accent" or ((on and not current and has_keys()) and "Accent" or "transparent"),
       hover = (not current and not menu_open) and { bg = style.hover() } or nil, transition = style.motion.base,
       title,
     }),
@@ -809,7 +805,7 @@ local function context_menu()
   item("pin", c.pinned and "Unpin" or "Pin", function() toggle_pin(c.id) take_keys() end)
   item("edit", "Rename", function() start_rename(c.id, c.title) end)
   if chats.archivable(c.section) then
-    item("archive", "Archive", function() archive_chat(c.id, c.title) take_keys() end, true)
+    item("archive", "Archive", function() archive_chat(c.id, c.title) end, true)
   elseif c.section == 4 then
     item("archive", "Unarchive", function() chats.unarchive(c.id) take_keys() end)
   end
@@ -846,10 +842,16 @@ local function context_menu()
   }
 end
 
--- Cap the rendered sidebar width to fit narrow windows cleanly.
+-- Cap the rendered sidebar width to fit narrow windows cleanly (an overlay
+-- covers at most 72% of the window).
 local function capped_width(win_w)
   if not win_w then return M.width end
   return math.max(0, math.min(M.width, win_w - 48, math.max(180, math.floor(win_w * 0.72))))
+end
+
+-- Whether the chat keeps M.chat_min beside the sidebar at this window width.
+local function docks(win_w)
+  return win_w - capped_width(win_w) >= M.chat_min
 end
 
 -- How far right of the pointer the width handle's edge was when pressed.
@@ -862,21 +864,30 @@ local grab
 --- the room is 0 then. It opens and closes in one frame.
 function M.node(ctx)
   local win_w = ctx and ctx.width
+  local resized = win_w ~= nil and win_w ~= last_win_w
   if win_w then last_win_w = win_w end
+  -- Crossing the width where it docks: too narrow closes an open one (and
+  -- remembers that it did); wide enough reopens one that was closed that way.
+  -- An explicit open stays, as an overlay. Only the window resizing counts:
+  -- dragging the sidebar's own width never closes it.
+  if resized or (win_w and last_docked == nil) then
+    local docked = docks(win_w)
+    if docked ~= last_docked then
+      last_docked = docked
+      if not docked and open then
+        open, auto_closed, overlaid, st.menu, st.context, st.renaming = false, true, false, false, nil, nil
+        if has_keys() or bone.gui.focused() == "sidebar-rename" then bone.gui.focus(nil) end
+        return nil, 0
+      elseif docked and auto_closed then
+        open, auto_closed = true, false
+        compute()
+        refresh()
+      end
+    end
+  end
   if not open then
     overlaid = false
-    manual_narrow = false
     return nil, 0
-  end
-  if win_w then
-    if win_w >= M.narrow_hide then
-      manual_narrow = false
-    elseif not manual_narrow then
-      -- Below ~420px without an explicit toggle, stay hidden behind the toggle button.
-      open, overlaid, st.menu, st.context, st.renaming = false, false, false, nil, nil
-      if has_keys() or bone.gui.focused() == "sidebar-rename" then bone.gui.focus(nil) end
-      return nil, 0
-    end
   end
   local card_w = capped_width(win_w)
   overlaid = win_w ~= nil and (win_w - card_w < M.chat_min)
@@ -891,6 +902,10 @@ function M.node(ctx)
       local left = (bone.gui.rect(CARD) or { x = 0 }).x
       local w = math.floor(pos.x - left + (grab or 3))
       local max_w = last_win_w and math.min(M.max_width, math.max(M.min_width, last_win_w - 48)) or M.max_width
+      -- Docked, it stops where the chat would get too narrow beside it.
+      if last_win_w and not overlaid then
+        max_w = math.min(max_w, math.max(M.min_width, last_win_w - M.chat_min))
+      end
       w = math.max(M.min_width, math.min(max_w, w))
       if w ~= M.width then M.width = w redraw() end
     end,
@@ -902,6 +917,8 @@ function M.node(ctx)
     local below = require("bone.nodes.titlebar").offset()
     card.position, card.left, card.top, card.bottom, card.z = "absolute", M.inset, M.inset + below, M.inset, 8
     card.shadow = style.shadow.card
+    -- Its edge is lit while it has the keyboard, as a panel's is.
+    if has_keys() then card.border_color = group("WinSeparatorFocus", "Accent") end
     -- It slides in from the window's edge over a dimming chat.
     card.transition = style.appear(nil, -16)
     local backdrop = style.finish({
@@ -914,8 +931,10 @@ function M.node(ctx)
   -- a hairline between them.
   local g = bone.hl.get("Sidebar")
   card.bg = (g and g.bg) and "Sidebar" or "Panel"
-  table.insert(card, #card, { position = "absolute", top = 0, bottom = 0, right = 0, width = 1,
-    bg = style.alpha("WinSeparator", "ff", "fg", "PromptBorder") })
+  -- Lit while it has the keyboard, as a panel's bar is.
+  local lit = has_keys()
+  table.insert(card, #card, { position = "absolute", top = 0, bottom = 0, right = 0, width = lit and 2 or 1,
+    bg = lit and style.alpha("WinSeparatorFocus", "ff", "fg", "Accent") or style.alpha("WinSeparator", "ff", "fg", "PromptBorder") })
   return style.finish(card), card_w
 end
 
@@ -973,7 +992,7 @@ function M.content()
       direction = "row", align = "center", gap = 8, height = 32, padding = { 0, 6, 0, 10 },
       grow = 1, width = 0,
       -- An inset a step above the sidebar's black.
-      bg = style.alpha("WinSeparator", "ff", "fg", "Normal"), radius = style.radius.md, border = 1, border_color = "PromptBorder",
+      bg = style.alpha("WinSeparator", "ff", "fg", "Normal"), radius = style.radius.md, border = 1, border_color = has_keys() and "Accent" or "PromptBorder",
       cursor = "text", on_click = function() close_catalog() bone.gui.focus(SEARCH) end,
       icons.node("search", { hl = "Dim", size = 15 }),
       {
@@ -982,6 +1001,7 @@ function M.content()
           placeholder = "Search", value = st.query,
           on_change = function(text)
             close_catalog()
+            last_archived = nil -- typing after an archive: ctrl+z edits the text again
             if st.page ~= "chats" then st.page = "chats" end
             st.query, st.sel = text, 1
             compute(true)
@@ -1080,7 +1100,7 @@ function M.open()
     close()
     return
   end
-  manual_narrow = last_win_w ~= nil and last_win_w < M.narrow_hide
+  auto_closed = false
   open, st.loading, st.sel, st.picked, st.context = true, true, 1, false, nil
   compute()
   -- Start navigation from the conversation already on screen. Up/down then

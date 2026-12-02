@@ -612,7 +612,8 @@ async fn views_can_ask_to_be_drawn_again() {
         )
         .start()
         .await;
-    let mut tui = bone.tui_sized(40, 10).await;
+    // Wide enough that "Finished at 11:12 PM" stays one line at any hour.
+    let mut tui = bone.tui_sized(60, 10).await;
     tui.send("go");
     tui.wait_text("tick 1").await;
     tui.wait_text("tick 2").await;
