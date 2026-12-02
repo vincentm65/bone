@@ -11,15 +11,17 @@ const WHEEL_STEP: f32 = 50.0;
 impl ViewState {
     pub(crate) fn move_focus(&mut self, forward: bool) {
         let mut ring: Vec<Option<String>> = Vec::new();
-        if self.trap.is_none() {
-            ring.push(None);
-        }
         let trap = self.trap;
         ring.extend(
             (self.focusables.iter())
                 .filter(|f| trap.is_none() || f.scope == trap)
                 .map(|f| Some(f.key.clone())),
         );
+        // The prompt (no control focused) sits where the composer is in the
+        // window, so tab from it reaches the composer's own controls first.
+        if trap.is_none() {
+            ring.insert(self.prompt_at.unwrap_or(0).min(ring.len()), None);
+        }
         if ring.is_empty() {
             return;
         }

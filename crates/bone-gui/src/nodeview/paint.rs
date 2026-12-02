@@ -95,6 +95,11 @@ impl Gui {
                 key_guard: s.key_guard,
             });
         }
+        // The composer: its prompt takes its place in tab's ring here, before
+        // the controls inside it.
+        if p.node.id.as_deref() == Some("prompt") && visible.is_positive() {
+            frame.prompt_at = Some(frame.focusables.len());
+        }
         let focused = self.view.focused.as_deref() == Some(&key);
         if (h.any() || s.cursor.is_some() || styled || s.tooltip.is_some() || wants_focus)
             && visible.is_positive()

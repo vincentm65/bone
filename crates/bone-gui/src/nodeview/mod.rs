@@ -175,6 +175,9 @@ pub struct ViewState {
     pub focused: Option<String>,
     pub(crate) focus_visible: bool,
     pub(crate) focusables: Vec<Focusable>,
+    /// How many of `focusables` come before the composer (the node with id
+    /// `prompt`), where tab's ring has the prompt itself; None: first.
+    pub(crate) prompt_at: Option<usize>,
     pub(crate) trap: Option<usize>,
     pub(in crate::nodeview) autofocused: std::collections::HashSet<String>,
     pub(crate) input_keys: HashMap<String, u64>,
@@ -581,6 +584,7 @@ pub(in crate::nodeview) struct Frame {
     pub(in crate::nodeview) input_pressed: bool,
     pub(in crate::nodeview) leaves: Vec<(String, Area)>,
     pub(in crate::nodeview) focusables: Vec<Focusable>,
+    pub(in crate::nodeview) prompt_at: Option<usize>,
     pub(in crate::nodeview) input_keys: HashMap<String, u64>,
     pub(in crate::nodeview) scopes: Vec<usize>,
     pub(in crate::nodeview) scope_count: usize,
@@ -813,6 +817,7 @@ impl Gui {
             self.view.input_focus = None;
             self.view.invalidate();
         }
+        self.view.prompt_at = frame.prompt_at;
         self.settle_focus(fx, frame.focusables, frame.trap, frame.press_focus);
         if !frame.events.is_empty() {
             self.view.dirty = true;
