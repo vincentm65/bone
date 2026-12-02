@@ -94,10 +94,10 @@ map(main)
 
 if gui then
   -- Undo / Redo (native text field actions in Rust keymap).
-  pcall(bone.keymap.set, keylabel.binding("undo"), "undo")
-  pcall(bone.keymap.set, keylabel.binding("redo"), "redo")
+  bone.keymap.set(keylabel.binding("undo"), "undo")
+  bone.keymap.set(keylabel.binding("redo"), "redo")
   if os_name ~= "macos" then
-    pcall(bone.keymap.set, "ctrl+y", "redo")
+    bone.keymap.set("ctrl+y", "redo")
   end
 end
 
