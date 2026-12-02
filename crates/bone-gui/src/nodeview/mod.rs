@@ -198,10 +198,24 @@ pub struct ViewState {
     pub(crate) mono_cell: Option<(f32, f32)>,
     pub(crate) preedit: String,
     pub(crate) edits: HashMap<String, crate::nodeview::edit::EditState>,
-    pub(crate) text_selection: Option<(String, usize, usize)>,
+    pub(crate) text_selection: Option<TextSelection>,
     pub(crate) selection_text: Option<String>,
     pub(crate) tooltip_since: Option<(String, std::time::Instant)>,
     pub(crate) wheel_rest: f32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TextEndpoint {
+    pub key: String,
+    pub index: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TextSelection {
+    pub anchor: TextEndpoint,
+    pub head: TextEndpoint,
+    pub selecting: bool,
+    pub ranges: HashMap<String, (usize, usize)>,
 }
 
 impl ViewState {
@@ -602,12 +616,12 @@ impl Gui {
                 fx.out.repaint_after(t - now);
             }
         }
-        if fx.input.events.iter().any(|e| {
-            !matches!(
-                e,
-                Event::PointerMoved(_) | Event::Wheel { .. } | Event::PointerGone
-            )
-        }) {
+        if fx
+            .input
+            .events
+            .iter()
+            .any(|e| !matches!(e, Event::PointerMoved(_) | Event::Wheel { .. }))
+        {
             self.view.dirty = true;
         }
         self.wheel(fx);

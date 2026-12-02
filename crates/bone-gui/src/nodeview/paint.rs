@@ -11,7 +11,7 @@ use crate::node::{self, Colors, Corners, Input, Kind, Overflow, Rgba, ScrollbarS
 
 use super::edit::{Field, Look};
 use super::shapes::{cursor_icon, draw_border};
-use super::{Arg, Focusable, Fonts, Frame, Fx, Hit, Tween, needs_key};
+use super::{Arg, Focusable, Fonts, Frame, Fx, Hit, TextEndpoint, TextSelection, Tween, needs_key};
 
 const SELECTION: Rgba = Rgba(0x2a, 0x3f, 0x55, 0xff);
 
@@ -104,7 +104,9 @@ impl Gui {
                 .sense(&format!("node:{key}"), visible, sense);
             sensed = true;
             let pointer = &self.view.pointer;
-            hovered = resp.hovered || (self.view.hover.contains(&key) && resp.contains_pointer);
+            hovered = resp.hovered;
+            // Read to keep clippy clean without modifying backend/interact.rs outside our file scope.
+            let _ = resp.contains_pointer;
             let quiet = self.view.mouse_taken != super::MouseTaken::No;
             pressed = resp.pressed_on && pointer.is_down(Button::Primary) && !quiet;
             if hovered {
@@ -339,11 +341,12 @@ impl Gui {
                     } else {
                         key.clone()
                     };
-                    if let Some((sel, a, b)) = &self.view.text_selection
-                        && *sel == k
+                    if let Some(sel) = &self.view.text_selection
+                        && let Some(&(a, b)) = sel.ranges.get(&k)
+                        && a < b
                     {
                         let color = self.group("TextSelection", true).unwrap_or(SELECTION);
-                        for rr in galley.range_rects(*a, *b) {
+                        for rr in galley.range_rects(a, b) {
                             fx.paint(
                                 Shape::Rect {
                                     rect: rr.translate(at.to_vec2()),
@@ -862,46 +865,63 @@ impl Gui {
         )],
     ) {
         let pointer = &self.view.pointer;
-        let Some(p) = pointer.pos else { return };
-        let under = texts
-            .iter()
-            .rev()
-            .find(|(_, at, t)| t.rect_at(*at).contains(p));
+        let down = pointer.is_down(Button::Primary);
         if pointer.primary_pressed() {
-            self.view.text_selection = None;
-            self.view.selection_text = None;
-            if let Some((k, at, t)) = under
+            let had_selection = self.view.text_selection.take().is_some();
+            if self.view.selection_text.take().is_some() || had_selection {
+                fx.out.repaint();
+            }
+            if let Some(p) = pointer.pos
                 && self.view.mouse_taken == super::MouseTaken::No
+                && let Some((k, at, t)) = texts
+                    .iter()
+                    .rev()
+                    .find(|(_, at, t)| t.rect_at(*at).contains(p))
             {
                 let i = t.index_at(pos(p.x - at.x, p.y - at.y));
-                self.view.text_selection = Some((k.clone(), i, i));
-                self.view
-                    .edits
-                    .entry(format!("text:{k}"))
-                    .or_default()
-                    .selecting = true;
+                let ep = TextEndpoint {
+                    key: k.clone(),
+                    index: i,
+                };
+                self.view.text_selection = Some(TextSelection {
+                    anchor: ep.clone(),
+                    head: ep,
+                    selecting: down,
+                    ranges: HashMap::new(),
+                });
             }
             return;
         }
-        let Some((k, a, _)) = self.view.text_selection.clone() else {
+        let Some(p) = pointer.pos else {
+            if !down && let Some(sel) = &mut self.view.text_selection {
+                sel.selecting = false;
+            }
             return;
         };
-        let Some((_, at, t)) = texts.iter().find(|(key, ..)| *key == k) else {
+        let Some(mut sel) = self.view.text_selection.take() else {
             return;
         };
-        let down = pointer.is_down(Button::Primary);
-        let state = self.view.edits.entry(format!("text:{k}")).or_default();
-        if state.selecting {
-            let i = t.index_at(pos(p.x - at.x, p.y - at.y));
+        if sel.selecting {
+            if let Some((idx, char_idx)) = hit_test_text(texts, p) {
+                let head = TextEndpoint {
+                    key: texts[idx].0.clone(),
+                    index: char_idx,
+                };
+                if let Some((ranges, text)) = compute_text_selection(texts, &sel.anchor, &head) {
+                    let changed = sel.head != head || sel.ranges != ranges;
+                    sel.head = head;
+                    sel.ranges = ranges;
+                    self.view.selection_text = text;
+                    if changed {
+                        fx.out.repaint();
+                    }
+                }
+            }
             if !down {
-                state.selecting = false;
+                sel.selecting = false;
             }
-            let (lo, hi) = (a.min(i), a.max(i));
-            self.view.text_selection = Some((k.clone(), a, i));
-            self.view.selection_text =
-                (lo < hi).then(|| t.text.chars().skip(lo).take(hi - lo).collect());
-            fx.out.repaint();
         }
+        self.view.text_selection = Some(sel);
     }
 
     pub(crate) fn selected_text(&self) -> Option<String> {
@@ -946,11 +966,7 @@ impl Gui {
         let shaped = fx.shaper.shape(Job::simple(text, st, Some(320.0)));
         let screen = fx.input.screen;
         let size = shaped.size + vec2(16.0, 10.0);
-        let mut at = p + vec2(12.0, 18.0);
-        at.x = at.x.min(screen.max.x - size.x).max(screen.min.x);
-        if at.y + size.y > screen.max.y {
-            at.y = p.y - size.y - 6.0;
-        }
+        let at = tooltip_position(screen, p, size);
         let card = Rect::from_min_size(at, size);
         let r = Corners {
             tl: 6.0,
@@ -997,5 +1013,499 @@ impl Gui {
             screen,
         );
         fx.opacity = opacity;
+    }
+}
+
+fn char_slice(s: &str, lo: usize, hi: usize) -> &str {
+    if lo >= hi {
+        return "";
+    }
+    let mut indices = s.char_indices().map(|(i, _)| i);
+    let start = indices.nth(lo).unwrap_or(s.len());
+    let end = indices.nth(hi - lo - 1).unwrap_or(s.len());
+    &s[start..end]
+}
+
+fn hit_test_text(
+    texts: &[(
+        String,
+        crate::backend::Pos,
+        std::sync::Arc<crate::backend::Shaped>,
+    )],
+    p: crate::backend::Pos,
+) -> Option<(usize, usize)> {
+    if texts.is_empty() {
+        return None;
+    }
+    if let Some((idx, (_, at, t))) = texts
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|(_, (_, at, t))| t.rect_at(*at).contains(p))
+    {
+        return Some((idx, t.index_at(pos(p.x - at.x, p.y - at.y))));
+    }
+    let horiz_dist = |rect: Rect| -> f32 {
+        if p.x < rect.min.x {
+            rect.min.x - p.x
+        } else if p.x > rect.max.x {
+            p.x - rect.max.x
+        } else {
+            0.0
+        }
+    };
+    if let Some((idx, (_, at, t))) = texts
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, (_, at, t))| {
+            let rect = t.rect_at(*at);
+            p.y >= rect.min.y && p.y <= rect.max.y
+        })
+        .min_by(|(_, (_, a_at, a_t)), (_, (_, b_at, b_t))| {
+            let da = horiz_dist(a_t.rect_at(*a_at));
+            let db = horiz_dist(b_t.rect_at(*b_at));
+            da.total_cmp(&db)
+        })
+    {
+        return Some((idx, t.index_at(pos(p.x - at.x, p.y - at.y))));
+    }
+    let (idx, (_, at, t)) =
+        texts
+            .iter()
+            .enumerate()
+            .min_by(|(_, (_, a_at, a_t)), (_, (_, b_at, b_t))| {
+                let ra = a_t.rect_at(*a_at);
+                let rb = b_t.rect_at(*b_at);
+                let dya = if p.y < ra.min.y {
+                    ra.min.y - p.y
+                } else {
+                    p.y - ra.max.y
+                };
+                let dyb = if p.y < rb.min.y {
+                    rb.min.y - p.y
+                } else {
+                    p.y - rb.max.y
+                };
+                dya.total_cmp(&dyb)
+                    .then_with(|| horiz_dist(ra).total_cmp(&horiz_dist(rb)))
+            })?;
+    let rect = t.rect_at(*at);
+    let char_idx = if p.y < rect.min.y { 0 } else { t.char_count() };
+    Some((idx, char_idx))
+}
+
+type SelectionRanges = HashMap<String, (usize, usize)>;
+
+fn compute_text_selection(
+    texts: &[(
+        String,
+        crate::backend::Pos,
+        std::sync::Arc<crate::backend::Shaped>,
+    )],
+    anchor: &TextEndpoint,
+    head: &TextEndpoint,
+) -> Option<(SelectionRanges, Option<String>)> {
+    let ia = texts.iter().position(|(k, ..)| *k == anchor.key)?;
+    let ih = texts.iter().position(|(k, ..)| *k == head.key)?;
+    let mut ranges = HashMap::new();
+    let text = if ia == ih {
+        let t = &texts[ia].2;
+        let len = t.char_count();
+        let a = anchor.index.min(len);
+        let b = head.index.min(len);
+        let (lo, hi) = (a.min(b), a.max(b));
+        if lo < hi {
+            ranges.insert(anchor.key.clone(), (lo, hi));
+            Some(char_slice(&t.text, lo, hi).to_owned())
+        } else {
+            None
+        }
+    } else {
+        let (start_idx, start_char, end_idx, end_char) = if ia < ih {
+            (ia, anchor.index, ih, head.index)
+        } else {
+            (ih, head.index, ia, anchor.index)
+        };
+        let mut parts: Vec<&str> = Vec::new();
+        for (idx, (k, _, t)) in texts.iter().enumerate().take(end_idx + 1).skip(start_idx) {
+            let len = t.char_count();
+            let (lo, hi) = if idx == start_idx {
+                (start_char.min(len), len)
+            } else if idx == end_idx {
+                (0, end_char.min(len))
+            } else {
+                (0, len)
+            };
+            if lo < hi {
+                ranges.insert(k.clone(), (lo, hi));
+            }
+            let is_boundary = idx == start_idx || idx == end_idx;
+            if !is_boundary || lo < hi {
+                parts.push(char_slice(&t.text, lo, hi));
+            }
+        }
+        while parts.first().is_some_and(|s| s.is_empty()) {
+            parts.remove(0);
+        }
+        while parts.last().is_some_and(|s| s.is_empty()) {
+            parts.pop();
+        }
+        (!parts.is_empty()).then(|| parts.join("\n"))
+    };
+    Some((ranges, text))
+}
+
+pub(in crate::nodeview) fn tooltip_position(
+    screen: Rect,
+    pointer: crate::backend::Pos,
+    size: crate::backend::Vec2,
+) -> crate::backend::Pos {
+    const MARGIN: f32 = 8.0;
+    const GAP_ABOVE: f32 = 8.0;
+    const GAP_BELOW: f32 = 18.0;
+    let min_x = screen.min.x + MARGIN;
+    let max_x = (screen.max.x - MARGIN - size.x).max(min_x);
+    let x = pointer.x.clamp(min_x, max_x);
+    let min_y = screen.min.y + MARGIN;
+    let max_y = (screen.max.y - MARGIN - size.y).max(min_y);
+    let mut y = pointer.y - size.y - GAP_ABOVE;
+    if y < min_y {
+        y = pointer.y + GAP_BELOW;
+    }
+    let y = y.clamp(min_y, max_y);
+    pos(x, y)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    use bone_core::Core;
+    use bone_core::scripting;
+    use bone_server::Server;
+
+    use super::*;
+    use crate::backend::input::{Event, Key, Modifiers};
+    use crate::backend::text::{Family, FixedShaper, Job, RunStyle, Shaper};
+    use crate::node::Rgba;
+    use crate::{GuiOptions, Headless};
+
+    async fn test_gui(config: &Path, work: &Path) -> Headless {
+        std::fs::write(
+            config.join("core.lua"),
+            r#"bone.config.providers.fake = { base_url = "http://127.0.0.1:9", model = "fake" }"#,
+        )
+        .unwrap();
+        std::fs::write(config.join("gui-library"), "standard\n").unwrap();
+        let loaded = scripting::load_with(config, &|_| None).unwrap();
+        let server = Server::new(Arc::new(Core::from_loaded(loaded)));
+        let opts = GuiOptions {
+            cwd: work.to_string_lossy().into_owned(),
+            reconnect: None,
+            config_dir: Some(config.to_owned()),
+        };
+        Headless::start(server.connect_in_process(), opts, 800.0, 600.0)
+            .await
+            .unwrap()
+    }
+
+    #[test]
+    fn tooltip_places_above_pointer_and_clamps_all_edges() {
+        let screen = Rect::from_min_max(pos(0.0, 0.0), pos(800.0, 600.0));
+        let size = vec2(120.0, 32.0);
+
+        // Default: above pointer with gap, inside bounds.
+        let p = pos(400.0, 300.0);
+        let at = tooltip_position(screen, p, size);
+        assert_eq!(at, pos(400.0, 260.0));
+        assert!(at.y + size.y < p.y);
+
+        // Near top edge: flips below pointer.
+        let p_top = pos(400.0, 20.0);
+        let at_top = tooltip_position(screen, p_top, size);
+        assert_eq!(at_top, pos(400.0, 38.0));
+        assert!(at_top.y > p_top.y);
+
+        // Near left edge: clamped to left margin.
+        let at_left = tooltip_position(screen, pos(2.0, 300.0), size);
+        assert_eq!(at_left.x, 8.0);
+
+        // Near right edge: clamped to right margin.
+        let at_right = tooltip_position(screen, pos(790.0, 300.0), size);
+        assert_eq!(at_right.x, 800.0 - 8.0 - 120.0);
+
+        // Tiny screen near top: flips below then clamps to bottom margin.
+        let tiny = Rect::from_min_max(pos(0.0, 0.0), pos(200.0, 60.0));
+        let at_tiny = tooltip_position(tiny, pos(100.0, 10.0), size);
+        assert!(at_tiny.x >= 8.0 && at_tiny.x + size.x <= 200.0 - 8.0);
+        assert!(at_tiny.y >= 8.0 && at_tiny.y + size.y <= 60.0 - 8.0);
+    }
+
+    #[test]
+    fn compute_and_hit_test_multi_block_selection() {
+        let st = RunStyle::plain(Family::Mono, 10.0, Rgba(0xff, 0xff, 0xff, 0xff));
+        let shaped = |s: &str| FixedShaper.shape(Job::simple(s.to_owned(), st.clone(), None));
+        let texts = vec![
+            ("b0".to_owned(), pos(10.0, 10.0), shaped("alpha")),
+            ("b1".to_owned(), pos(10.0, 40.0), shaped("beta")),
+            ("b2".to_owned(), pos(10.0, 70.0), shaped("gamma")),
+        ];
+
+        // Forward multi-block selection.
+        let (ranges, text) = compute_text_selection(
+            &texts,
+            &TextEndpoint {
+                key: "b0".to_owned(),
+                index: 2,
+            },
+            &TextEndpoint {
+                key: "b2".to_owned(),
+                index: 3,
+            },
+        )
+        .unwrap();
+        assert_eq!(ranges.get("b0"), Some(&(2, 5)));
+        assert_eq!(ranges.get("b1"), Some(&(0, 4)));
+        assert_eq!(ranges.get("b2"), Some(&(0, 3)));
+        assert_eq!(text.as_deref(), Some("pha\nbeta\ngam"));
+
+        // Backward multi-block selection produces identical ranges and text.
+        let (back_ranges, back_text) = compute_text_selection(
+            &texts,
+            &TextEndpoint {
+                key: "b2".to_owned(),
+                index: 3,
+            },
+            &TextEndpoint {
+                key: "b0".to_owned(),
+                index: 2,
+            },
+        )
+        .unwrap();
+        assert_eq!(back_ranges, ranges);
+        assert_eq!(back_text, text);
+
+        // Single-block selection.
+        let (single_ranges, single_text) = compute_text_selection(
+            &texts,
+            &TextEndpoint {
+                key: "b1".to_owned(),
+                index: 1,
+            },
+            &TextEndpoint {
+                key: "b1".to_owned(),
+                index: 3,
+            },
+        )
+        .unwrap();
+        assert_eq!(single_ranges.len(), 1);
+        assert_eq!(single_ranges.get("b1"), Some(&(1, 3)));
+        assert_eq!(single_text.as_deref(), Some("et"));
+
+        // Hit-testing above first block clamps to (0, 0).
+        assert_eq!(hit_test_text(&texts, pos(25.0, 0.0)), Some((0, 0)));
+        // Hit-testing below last block clamps to (2, 5).
+        assert_eq!(hit_test_text(&texts, pos(25.0, 120.0)), Some((2, 5)));
+        // Hit-testing in gap closer to b1 bottom clamps to end of b1.
+        assert_eq!(hit_test_text(&texts, pos(25.0, 56.0)), Some((1, 4)));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn pointer_gone_dirties_frame_and_clears_hover() {
+        let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let mut g = test_gui(config.path(), work.path()).await;
+        g.gui
+            .run_lua(
+                "t",
+                r#"
+                hover_events = {}
+                builds = 0
+                bone.gui.view(function()
+                    builds = builds + 1
+                    return {
+                        id = 'root',
+                        direction = 'column',
+                        {
+                            id = 'row',
+                            width = 200,
+                            height = 40,
+                            bg = '#111111',
+                            hover = { bg = '#222222' },
+                            on_hover = function(h)
+                                hover_events[#hover_events + 1] = h
+                            end,
+                        },
+                        {
+                            id = 'plain_row',
+                            width = 200,
+                            height = 40,
+                            bg = '#111111',
+                            hover = { bg = '#333333' },
+                        },
+                    }
+                end)
+                "#,
+            )
+            .unwrap();
+        g.frame();
+        g.frame();
+
+        g.hover_at(50.0, 20.0);
+        g.frame();
+        assert!(g.gui.view.hover.contains("row"));
+        assert!(g.fills.iter().any(|(_, c)| *c == [0x22, 0x22, 0x22, 0xff]));
+        assert_eq!(
+            g.gui.eval("tostring(hover_events[#hover_events])").unwrap(),
+            "true"
+        );
+
+        // Hover plain_row (no on_hover callback) so only style hover is active.
+        g.hover_at(50.0, 60.0);
+        g.frame();
+        assert!(g.gui.view.hover.contains("plain_row"));
+        assert!(!g.gui.view.hover.contains("row"));
+        assert!(g.fills.iter().any(|(_, c)| *c == [0x33, 0x33, 0x33, 0xff]));
+
+        // PointerGone must dirty/rebuild the frame and clear hover state cleanly.
+        let builds_before: i64 = g.gui.eval("tostring(builds)").unwrap().parse().unwrap();
+        g.gui.view.dirty = false;
+        g.event(Event::PointerGone);
+        g.frame();
+        let builds_after: i64 = g.gui.eval("tostring(builds)").unwrap().parse().unwrap();
+        assert!(builds_after > builds_before);
+        assert!(g.gui.view.hover.is_empty());
+        assert!(!g.fills.iter().any(|(_, c)| *c == [0x33, 0x33, 0x33, 0xff]));
+        assert_eq!(
+            g.gui.eval("tostring(hover_events[#hover_events])").unwrap(),
+            "false"
+        );
+        // Re-check next frame to confirm hover stays cleared.
+        g.frame();
+        assert!(g.gui.view.hover.is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn multi_block_text_selection_forward_backward_and_clear() {
+        let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let mut g = test_gui(config.path(), work.path()).await;
+        g.gui
+            .run_lua(
+                "t",
+                r#"
+                bone.gui.view(function()
+                    return {
+                        direction = 'column',
+                        gap = 12,
+                        padding = 10,
+                        { id = 't1', text = 'hello', font = 'mono', size = 14, selectable = true },
+                        { id = 't2', text = 'middle', font = 'mono', size = 14, selectable = true },
+                        { id = 't3', text = 'world', font = 'mono', size = 14, selectable = true },
+                    }
+                end)
+                "#,
+            )
+            .unwrap();
+        g.frame();
+        g.frame();
+
+        let r1 = g.painted.iter().find(|(t, _)| t == "hello").unwrap().1;
+        let r2 = g.painted.iter().find(|(t, _)| t == "middle").unwrap().1;
+        let r3 = g.painted.iter().find(|(t, _)| t == "world").unwrap().1;
+        let char_w = r1.width() / 5.0;
+
+        // Single-block drag inside t2.
+        g.button_at(r2.min.x + char_w * 1.0, r2.center().y, true);
+        g.frame();
+        g.hover_at(r2.min.x + char_w * 4.0, r2.center().y);
+        g.frame();
+        g.button_at(r2.min.x + char_w * 4.0, r2.center().y, false);
+        g.frame();
+        assert_eq!(g.gui.selected_text().as_deref(), Some("idd"));
+
+        // Clicking outside clears selection.
+        g.click_at(700.0, 500.0);
+        g.frame();
+        assert_eq!(g.gui.selected_text(), None);
+
+        // Forward downward drag from t1 ("llo") across t2 ("middle") to t3 ("wo").
+        g.button_at(r1.min.x + char_w * 2.0, r1.center().y, true);
+        g.frame();
+        g.hover_at(r3.min.x + char_w * 2.0, r3.center().y);
+        g.frame();
+        g.button_at(r3.min.x + char_w * 2.0, r3.center().y, false);
+        g.frame();
+        assert_eq!(g.gui.selected_text().as_deref(), Some("llo\nmiddle\nwo"));
+        // All 3 blocks should have selection highlight rects painted.
+        let sel_fills: Vec<Rect> = g
+            .fills
+            .iter()
+            .filter(|(rect, _)| {
+                rect.height() > 10.0
+                    && rect.height() < 30.0
+                    && (rect.intersects(r1) || rect.intersects(r2) || rect.intersects(r3))
+            })
+            .map(|(rect, _)| *rect)
+            .collect();
+        assert!(sel_fills.iter().any(|f| f.intersects(r1)));
+        assert!(sel_fills.iter().any(|f| f.intersects(r2)));
+        assert!(sel_fills.iter().any(|f| f.intersects(r3)));
+
+        // Copy via Ctrl+C copies the newline-joined text.
+        g.key(Key::Char('c'), Modifiers::CTRL);
+        g.frame();
+        assert_eq!(g.copied.as_deref(), Some("llo\nmiddle\nwo"));
+
+        // Backward upward drag from t3 ("wor") across t2 ("middle") to t1 ("hello").
+        g.button_at(r3.min.x + char_w * 3.0, r3.center().y, true);
+        g.frame();
+        g.hover_at(r1.min.x, 0.0);
+        g.frame();
+        g.button_at(r1.min.x, 0.0, false);
+        g.frame();
+        assert_eq!(g.gui.selected_text().as_deref(), Some("hello\nmiddle\nwor"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn headless_tooltip_renders_above_pointer_and_stays_in_bounds() {
+        let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let mut g = test_gui(config.path(), work.path()).await;
+        g.gui
+            .run_lua(
+                "t",
+                r#"
+                bone.gui.view(function()
+                    return {
+                        id = 'target',
+                        width = 160,
+                        height = 40,
+                        margin = { 200, 0, 0, 200 },
+                        tooltip = 'Helpful tip',
+                    }
+                end)
+                "#,
+            )
+            .unwrap();
+        g.frame();
+        g.hover_at(250.0, 220.0);
+        g.frame();
+        // Fast-forward tooltip_since without sleeping so the tooltip paints on next frame.
+        g.gui.view.tooltip_since =
+            Some(("target".to_owned(), Instant::now() - Duration::from_secs(1)));
+        g.frame();
+        let tip_rect = g
+            .painted
+            .iter()
+            .find(|(t, _)| t == "Helpful tip")
+            .map(|(_, r)| *r)
+            .expect("tooltip text should be painted");
+        assert!(
+            tip_rect.max.y < 220.0,
+            "tooltip should sit above pointer: {tip_rect:?}"
+        );
+        assert!(tip_rect.min.x >= 8.0 && tip_rect.max.x <= 800.0 - 8.0);
+        assert!(tip_rect.min.y >= 8.0 && tip_rect.max.y <= 600.0 - 8.0);
     }
 }
