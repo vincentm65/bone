@@ -24,13 +24,13 @@ local M = {}
 -- define, saved as <scope>.<name> ("tui" or "gui"). `group(name)`, where a
 -- frontend gives one, is the place of an option's group: the rows are then
 -- a group at a time, by name in each, with `group` on every row.
-local function option_rows(scope, group)
+local function option_rows(scope, group, hide)
   local rows = {}
   local names = bone.o.names()
   table.sort(names)
   for _, name in ipairs(names) do
     local ok, info = pcall(bone.o.info, name)
-    if ok and info then
+    if ok and info and not (hide and hide(name)) then
       rows[#rows + 1] = {
         kind = "option",
         name = name,
@@ -85,8 +85,8 @@ local function field_rows(page)
   return rows
 end
 
--- Settings pages and display titles from the plugins' manifest.json files.
-local function manifest_pages(titles)
+-- Settings pages, display titles and descriptions from the plugins' manifest.json files.
+local function manifest_pages(titles, descs)
   local pages = {}
   local dir = bone.config_dir and (bone.config_dir .. "/plugins")
   for _, e in ipairs(dir and bone.fs.list(dir) or {}) do
@@ -99,6 +99,8 @@ local function manifest_pages(titles)
         local ok, m = pcall(bone.json.decode, text)
         if ok and type(m) == "table" then
           titles[e.name] = require("bone.catalog").label({ name = e.name, title = m.title })
+          local d = type(m.description) == "string" and m.description or (type(m.desc) == "string" and m.desc or nil)
+          if d and d ~= "" then descs[e.name] = d end
           if type(m.settings) == "table" and #m.settings > 0 then
             pages[#pages + 1] = { name = e.name, title = titles[e.name], fields = m.settings }
           end
@@ -109,7 +111,7 @@ local function manifest_pages(titles)
   return pages
 end
 
-local function tabs(titles)
+local function tabs(titles, descs)
   local out = {
     { name = "general", title = "General" },
     { name = "providers", title = "Providers" },
@@ -120,7 +122,7 @@ local function tabs(titles)
   for _, p in ipairs(bone._settings_pages or {}) do
     declared[#declared + 1] = p
   end
-  for _, p in ipairs(manifest_pages(titles)) do
+  for _, p in ipairs(manifest_pages(titles, descs)) do
     declared[#declared + 1] = p
   end
   table.sort(declared, function(a, b)
@@ -140,9 +142,9 @@ function M.new(want, opts)
   -- Enter uses a provider and `e` edits it; the desktop also lists a
   -- "+ New provider" row and opens a provider on a click.
   local gui = opts.scope == "gui"
-  local titles = {}
+  local titles, descs = {}, {}
   local st = {
-    tabs = tabs(titles),
+    tabs = tabs(titles, descs),
     tab = 1,
     sel = 1,
     edit = nil, -- the text being typed into a field
@@ -276,7 +278,7 @@ function M.new(want, opts)
     end
     local function add(name)
       if not by[name] then
-        by[name] = { kind = "plugin", name = name, label = titles[name] or name, tui = false, core = false }
+        by[name] = { kind = "plugin", name = name, label = titles[name] or name, desc = descs[name] or "", tui = false, core = false }
         rows[#rows + 1] = by[name]
       end
       return by[name]
@@ -297,6 +299,7 @@ function M.new(want, opts)
       if t.section == 3 then
         local r = add(t.name)
         r.label, r.page = t.title, i
+        if r.desc == "" and type(t.page.desc) == "string" then r.desc = t.page.desc end
         r.kind = (r.tui or r.core) and "plugin" or "page"
       end
     end
@@ -332,7 +335,7 @@ function M.new(want, opts)
   local function all_rows()
     local t = st.tabs[st.tab]
     if t.name == "general" then
-      local out = option_rows(opts.scope, opts.group)
+      local out = option_rows(opts.scope, opts.group, opts.hide)
       for i, page in ipairs(st.tabs) do
         if page.section == 1 then
           out[#out + 1] = { kind = "page", label = page.title, page = i }
@@ -391,11 +394,15 @@ function M.new(want, opts)
     return normalized(out)
   end
 
-  local function saved_note(err, ok_text)
+  local function saved_note(err, ok_text, meta)
     if err then
       st.note = { tostring(err), "ErrorMsg" }
     else
-      st.note = { ok_text, "Dim" }
+      local note = { ok_text, "Dim" }
+      if meta then
+        for k, v in pairs(meta) do note[k] = v end
+      end
+      st.note = note
     end
     redraw()
   end
@@ -412,7 +419,7 @@ function M.new(want, opts)
       end
     end
     bone.settings.set(row.path, value, function(_, err)
-      saved_note(err, "saved " .. row.path)
+      saved_note(err, "saved " .. row.path, { action = "saved", row = row })
     end)
   end
 
@@ -423,7 +430,7 @@ function M.new(want, opts)
       end)
     end
     bone.settings.reset(row.path, function(_, err)
-      saved_note(err, "reset " .. row.path)
+      saved_note(err, "reset " .. row.path, { action = "reset", row = row })
     end)
   end
 
@@ -456,13 +463,14 @@ function M.new(want, opts)
           if turning_on and p.name == row.name then tui_err = tui_err or p.error end
         end
       end
+      local meta = { action = turning_on and "on" or "off", row = row }
       if row.core then
         bone.request(turning_on and "plugin/load" or "plugin/unload", { name = row.name }, function(_, e)
           load_plugins()
-          saved_note(e or tui_err, row.name .. (turning_on and " on" or " off"))
+          saved_note(e or tui_err, row.name .. (turning_on and " on" or " off"), meta)
         end)
       else
-        saved_note(tui_err, row.name .. (turning_on and " on" or " off"))
+        saved_note(tui_err, row.name .. (turning_on and " on" or " off"), meta)
       end
     end
     if #list > 0 then
@@ -476,7 +484,8 @@ function M.new(want, opts)
   -- An empty text, "default" or "auto" goes back to core.lua's value.
   function save_provider_field(row, value)
     if row.key == "compact_limit" and value ~= "" then
-      value = tonumber(value)
+      local s = tostring(value)
+      value = s:match("^%d+$") and tonumber(s) or nil
       if not value or value < 0 or value % 1 ~= 0 then
         return saved_note(row.label .. " must be a nonnegative whole number")
       end
@@ -497,7 +506,7 @@ function M.new(want, opts)
     local path = "providers." .. name .. "." .. row.key
     local function after(_, err)
       load_providers()
-      saved_note(err, "saved " .. row.label:lower())
+      saved_note(err, "saved " .. row.label:lower(), { action = "saved", row = row })
     end
     if row.key == "models" then
       local list = {}
@@ -636,6 +645,19 @@ function M.new(want, opts)
     end
   end
 
+  local function is_numeric(row)
+    return row and (row.type == "integer" or row.type == "number")
+  end
+
+  local function allow_edit_key(row, cur, k)
+    if not is_numeric(row) then return true end
+    if k == "backspace" or k == "ctrl+u" then return true end
+    if row.type == "integer" then return k:match("^%d$") ~= nil end
+    if k:match("^%d$") then return true end
+    if k == "." then return not cur:find(".", 1, true) end
+    return false
+  end
+
   local function finish_edit(row)
     local text = st.edit
     st.edit = nil
@@ -644,7 +666,13 @@ function M.new(want, opts)
       return save_provider_field(row, text)
     end
     if row.type == "integer" or row.type == "number" then
-      value = tonumber(text)
+      local valid
+      if row.type == "integer" then
+        valid = text:match("^%d+$") ~= nil
+      else
+        valid = text:match("^%d+%.?%d*$") ~= nil or text:match("^%d*%.%d+$") ~= nil
+      end
+      value = valid and tonumber(text) or nil
       if not value or (row.type == "integer" and value % 1 ~= 0) then
         st.note = { row.label .. " must be " .. (row.type == "integer" and "a whole number" or "a number"), "ErrorMsg" }
         return
@@ -652,6 +680,11 @@ function M.new(want, opts)
       if (row.min and value < row.min) or (row.max and value > row.max) then
         st.note = { ("%s must be between %s and %s"):format(row.label, row.min or "…", row.max or "…"), "ErrorMsg" }
         return
+      end
+      local range = opts.range and opts.range(row)
+      if range then
+        if range.min ~= nil and value < range.min then value = range.min end
+        if range.max ~= nil and value > range.max then value = range.max end
       end
     end
     save(row, value)
@@ -670,7 +703,7 @@ function M.new(want, opts)
         finish_edit(row)
       elseif k == "esc" then
         st.edit = nil
-      else
+      elseif allow_edit_key(row, st.edit, k) then
         st.edit = bone.text.edit(st.edit, k) or st.edit
       end
       return true
@@ -791,7 +824,26 @@ function M.new(want, opts)
     --- Text pasted while a field is being typed into.
     paste = function(text)
       if st.edit then
-        st.edit = st.edit .. (text or ""):gsub("[\r\n]", "")
+        local row = rows()[st.sel]
+        local clean = (text or ""):gsub("[\r\n]", "")
+        if is_numeric(row) then
+          if row.type == "integer" then
+            clean = clean:gsub("%D", "")
+          else
+            local has_dot = st.edit:find(".", 1, true) ~= nil
+            local out = {}
+            for ch in clean:gmatch(".") do
+              if ch:match("%d") then
+                out[#out + 1] = ch
+              elseif ch == "." and not has_dot then
+                out[#out + 1] = ch
+                has_dot = true
+              end
+            end
+            clean = table.concat(out)
+          end
+        end
+        st.edit = st.edit .. clean
         redraw()
         return true
       elseif st.search then

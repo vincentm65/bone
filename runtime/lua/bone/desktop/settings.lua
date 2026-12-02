@@ -31,6 +31,120 @@ for i, g in ipairs(GROUPS) do
   for j = 2, #g do GROUP[g[j]] = i end
 end
 
+local NUM_SPECS = {
+  zoom               = { min = 0.5, max = 3,    step = 0.1 },
+  font_size          = { min = 8,   max = 40,   step = 1 },
+  opacity            = { min = 0,   max = 1,    step = 0.05 },
+  wheel_speed        = { min = 0.1, max = 10,   step = 0.1 },
+  scroll_line        = { min = 1,   max = 200,  step = 2 },
+  widget_radius      = { min = 0,   max = 24,   step = 1 },
+  window_radius      = { min = 0,   max = 24,   step = 1 },
+  tool_preview_lines = { min = 0,   max = 100,  step = 1 },
+  diff_preview_lines = { min = 0,   max = 200,  step = 1 },
+  prompt_max_height  = { min = 1,   max = 40,   step = 1 },
+  timeoutlen         = { min = 0,   max = 5000, step = 50 },
+}
+
+local LABELS = {
+  timeoutlen = "Key sequence timeout",
+}
+
+local function label_of(r)
+  if r.kind == "option" and LABELS[r.name] then
+    return LABELS[r.name]
+  end
+  return r.kind == "option" and (r.label:sub(1, 1):upper() .. r.label:sub(2)) or r.label
+end
+
+local function desc_of(r)
+  if r.kind == "option" then
+    if r.name == "autoreload" then return "reload when Lua files change" end
+    if r.name == "wheel_speed" then return "scroll distance per notch" end
+  elseif r.path == "compact.keep" then
+    return "the latest user turns always sent in full"
+  end
+  local d = r.desc or ""
+  if d == "" then return "" end
+  local kl = require("bone.keylabel")
+  d = d:gsub("ctrl%+r", kl.for_action("reasoning"))
+  d = d:gsub("ctrl%+t", kl.for_action("tool_detail"))
+  d = d:gsub("alt%+m", kl.for_action("next_model"))
+  return d
+end
+
+local function empty_text(r)
+  if r.key == "type" then return "OpenAI-compatible" end
+  local d = r.desc or ""
+  if d:find("empty: the current one", 1, true) then return "same as current" end
+  if r.kind == "option" and (r.name == "font" or r.name:match("^font_sans")) then return "built in" end
+  if d:find("empty: built in", 1, true) then return "built in" end
+  if r.kind == "option" then return "Default" end
+  return "none"
+end
+
+local function num_spec(r)
+  local s = NUM_SPECS[r.path] or NUM_SPECS[r.name]
+  if s then
+    return {
+      min = s.min ~= nil and s.min or r.min,
+      max = s.max ~= nil and s.max or r.max,
+      step = s.step,
+    }
+  end
+  local min = r.min
+  if min == nil and r.kind == "field" then min = 0 end
+  local step
+  if r.type == "integer" then
+    if r.name == "limit" or r.name:find("token", 1, true) or r.name:find("limit", 1, true) then
+      step = 1000
+    else
+      step = 1
+    end
+  else
+    step = (r.value % 1 ~= 0) and 0.1 or 1
+  end
+  return { min = min, max = r.max, step = step }
+end
+
+local function format_int(n)
+  local s = tostring(math.floor(n + 0.5))
+  if math.abs(n) < 1000 then return s end
+  local sign, digits = s:match("^(-?)(%d+)$")
+  if not digits then return s end
+  return sign .. digits:reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", "")
+end
+
+local function format_num(v, r, spec)
+  if r.type == "integer" or (spec.step >= 1 and v % 1 == 0) then
+    return format_int(v)
+  end
+  return tostring(tonumber(string.format("%.2f", v)))
+end
+
+local function round_num(n, step)
+  if step >= 1 then return math.floor(n + 0.5) end
+  return tonumber(string.format("%.2f", n))
+end
+
+local function clamp_num(n, spec)
+  if spec.min ~= nil and n < spec.min then n = spec.min end
+  if spec.max ~= nil and n > spec.max then n = spec.max end
+  return n
+end
+
+local function note_text(note)
+  if not note then return nil end
+  local r = note.row
+  if r and note.action then
+    local name = label_of(r)
+    if note.action == "saved" then return name .. " saved" end
+    if note.action == "reset" then return name .. " reset" end
+    if note.action == "on" or note.action == "off" then return name .. " " .. note.action end
+  end
+  local s = tostring(note[1] or "")
+  return s:sub(1, 1):upper() .. s:sub(2)
+end
+
 local function hints(st, t, r)
   if st.ask then return "y yes · n no" end
   if st.edit then return "enter save · esc cancel" end
@@ -57,6 +171,8 @@ function M.open(want, keep)
   page = require("bone.settings_page").new(want, {
     scope = "gui",
     group = function(name) return GROUP[name] or #GROUPS end,
+    hide = function(name) return name == "mouse" end,
+    range = function(row) return row.kind == "option" and NUM_SPECS[row.name] or nil end,
     changed = function() if id then bone.ui.update(id, {}) end end,
     close = function()
       if paste_event then bone.off(paste_event) paste_event = nil end
@@ -132,43 +248,64 @@ function M.open(want, keep)
         names[k] = tostring(c)
         if c == r.value then current = k end
       end
-      return widgets.segmented(names, current, function(k)
+      local seg = widgets.segmented(names, current, function(k)
         act(i, function() page.set(r, r.choices[k]) end)()
-      end, { padding = 1, shrink = 0, item = { size = SMALL, padding = { 1, 8 } } })
+      end, { padding = 1, shrink = 0, align_self = "center", item = { size = SMALL, padding = { 1, 8 } } })
+      return { direction = "row", align = "center", height = 26, shrink = 0, seg }
     elseif r.type == "secret" and st.prov and st.prov.new then
-      return text(r.value ~= "" and string.rep("•", math.min(#r.value, 24)) or "none")
-    elseif r.key == "type" and (r.value == nil or r.value == "") then
-      return text("OpenAI-compatible", "Normal")
+      return boxed(r.value ~= "" and string.rep("•", math.min(#r.value, 24)) or "none", r.value ~= "" and "Normal" or "Dim")
     elseif r.value == nil or r.value == "" then
-      if r.kind == "option" then return boxed("Default", "Dim") end
-      return text("none")
-    elseif r.kind == "option" and type(r.value) == "number" then
+      return boxed(empty_text(r), r.key == "type" and "Normal" or "Dim")
+    elseif (r.kind == "option" or r.kind == "field") and type(r.value) == "number" then
       -- A number steps: − and + either side of it, in one outlined box.
       local v = r.value
-      local step = (v % 1 ~= 0) and 0.1 or 1
+      local spec = num_spec(r)
+      local at_min = spec.min ~= nil and v <= spec.min + 1e-9
+      local at_max = spec.max ~= nil and v >= spec.max - 1e-9
       local function set(by)
+        if r.kind == "option" and r.name == "zoom" then
+          return act(i, function()
+            require("bone.nodes.library").zoom(by > 0 and 1 or -1)
+            st.note = { "saved gui.zoom", "Dim", action = "saved", row = r }
+          end)
+        end
         return act(i, function()
-          local n = math.floor((v + by) / step + 0.5) * step
-          page.set(r, step < 1 and tonumber(string.format("%.2f", n)) or math.floor(n + 0.5))
+          local n = math.floor((v + by) / spec.step + 0.5) * spec.step
+          page.set(r, clamp_num(round_num(n, spec.step), spec))
         end)
       end
-      local function key(glyph, by)
+      local function key(glyph, by, disabled)
+        if disabled then
+          return style.finish({
+            width = 24, height = 24, justify = "center", align = "center",
+            opacity = 0.3, role = "button", on_click = function() end,
+            { text = glyph, size = SMALL, hl = "Dim" },
+          })
+        end
         return widgets.press(style.finish({ width = 24, height = 24, justify = "center", align = "center",
           { text = glyph, size = SMALL, hl = "Dim" } }), set(by), "button")
       end
       return style.finish({
         direction = "row", align = "center", height = 26, shrink = 0,
         border = 1, border_color = "PromptBorder", radius = style.radius.md, overflow = "hidden",
-        key("−", -step),
-        { text = (step < 1 and string.format("%.1f", v) or tostring(math.floor(v))), font = "mono", size = SMALL,
-          hl = "Normal", min_width = 30, text_align = "center", padding = { 0, 6 }, wrap = false,
-          border = { 0, 1, 0, 1 }, border_color = "PromptBorder" },
-        key("+", step),
+        key("−", -spec.step, at_min),
+        {
+          width = 56, height = 24, justify = "center", align = "center",
+          border = { 0, 1, 0, 1 }, border_color = "PromptBorder",
+          { text = format_num(v, r, spec), font = "mono", size = SMALL, hl = "Normal", text_align = "center", wrap = false },
+        },
+        key("+", spec.step, at_max),
       })
-    elseif r.kind == "option" and type(r.value) == "string" then
-      return boxed(tostring(r.value), "Normal")
+    elseif r.kind == "pfield" then
+      local val = (r.type == "integer" and type(r.value) == "number") and format_int(r.value) or tostring(r.value)
+      local box = boxed(val, "Normal")
+      if not r.changed then return box end
+      return {
+        direction = "row", align = "center", gap = style.space.sm, shrink = 1, max_width = VALUE,
+        box, text("changed", "Dim", SMALL),
+      }
     end
-    return text(tostring(r.value) .. (r.changed and "  · changed" or ""), "Normal")
+    return boxed(tostring(r.value), "Normal")
   end
 
   -- The heading: the title and the sections, or, on a page of its own, a
@@ -200,7 +337,7 @@ function M.open(want, keep)
   -- The search: a box under the heading; a press (or /) types into it.
   -- It keeps a roomy gap under it: the list cuts a row in half at its top
   -- edge, and that edge should not read as the search field's own.
-  local function search()
+  local function search(legend)
     local box = widgets.search_box(st.query, {
       typing = st.search, key = "/",
       clear = function() st.query, st.search, st.sel = "", false, 1 refresh() end,
@@ -209,14 +346,20 @@ function M.open(want, keep)
         refresh()
       end,
     })
-    box.margin = { 0, 0, 14, 0 }
+    box.margin = { 0, 0, legend and 6 or 14, 0 }
     return box
   end
 
   local function node()
     local t = st.tabs[st.tab]
+    local legend = t.name == "plugins"
     -- The heading and the search stay put over the list, as help's do.
-    local top = { direction = "column", shrink = 0, heading(t, t.section or st.tab), search() }
+    local top = {
+      direction = "column", shrink = 0,
+      heading(t, t.section or st.tab),
+      search(legend),
+      legend and widgets.note("gui: this window · core: bone's core · gui + core: both", { 0, 8 }) or nil,
+    }
     local items = {}
 
     local list = page.rows()
@@ -246,20 +389,21 @@ function M.open(want, keep)
         local danger = action and (r.action == "delete" or r.action == "undo")
         -- The name takes what the control leaves; the › has a column of its
         -- own, so the controls line up whether a row opens a page or not.
+        local desc = desc_of(r)
         local row = {
           {
             direction = "row", align = "center", gap = style.space.md, min_height = 20,
             {
               direction = "column", grow = 1, width = 0,
               {
-                text = r.kind == "option" and (r.label:sub(1, 1):upper() .. r.label:sub(2)) or r.label,
+                text = label_of(r),
                 -- A provider's name is what it is called in core.lua and /provider.
                 size = SIZE, medium = true, wrap = false, font = r.kind == "provider" and "mono" or nil,
                 text_overflow = "ellipsis", hl = danger and "ErrorMsg" or "Normal",
               },
               -- What it does, under its name.
-              (r.desc and r.desc ~= "" and r.kind ~= "provider") and {
-                text = r.desc:sub(1, 1):upper() .. r.desc:sub(2), size = SMALL, hl = "Dim", wrap = false,
+              (desc ~= "" and r.kind ~= "provider") and {
+                text = desc:sub(1, 1):upper() .. desc:sub(2), size = SMALL, hl = "Dim", wrap = false,
                 text_overflow = "ellipsis", margin = { 2, 0, 0, 0 },
               } or nil,
             },
@@ -294,7 +438,7 @@ function M.open(want, keep)
         widgets.button("No", function() page.on_key("n"); refresh() end, false, false, small),
       })
     elseif st.note then
-      detail = widgets.detail(st.note[1], st.note[2] == "ErrorMsg" and "ErrorMsg" or "Dim")
+      detail = widgets.detail(note_text(st.note), st.note[2] == "ErrorMsg" and "ErrorMsg" or "Dim")
     end
     -- The one dialog size, whichever section or page it shows.
     return style.as_dialog({ direction = "column", grow = 1, top, widgets.list("settings:" .. id, items, selected, {
