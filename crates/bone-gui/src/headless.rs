@@ -239,6 +239,23 @@ impl Headless {
         self.button_at(x, y, false);
     }
 
+    pub fn right_click_at(&mut self, x: f32, y: f32) {
+        let p = pos(x, y);
+        self.events.push(Event::PointerMoved(p));
+        self.events.push(Event::PointerButton {
+            pos: p,
+            button: Button::Secondary,
+            pressed: true,
+            mods: Modifiers::NONE,
+        });
+        self.events.push(Event::PointerButton {
+            pos: p,
+            button: Button::Secondary,
+            pressed: false,
+            mods: Modifiers::NONE,
+        });
+    }
+
     pub fn drop_file(&mut self, path: PathBuf) {
         self.events.push(Event::DroppedFile(path));
     }

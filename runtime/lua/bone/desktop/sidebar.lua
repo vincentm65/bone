@@ -52,6 +52,7 @@ local manual_narrow = false
 local catalog_id = nil
 local suppress_catalog_keep = false
 local last_archived = nil
+local last_right = nil
 local st = {
   page = "chats", query = "", sel = 1, all = {}, stats = {}, loading = false,
   rows = {}, items = {}, version = 0,
@@ -702,8 +703,19 @@ local function row(i)
       st.menu = false
       local row_r = bone.gui.rect("sidebar-row:" .. r.id)
       local card_r = bone.gui.rect(CARD)
-      local px = (row_r and card_r) and (row_r.x - card_r.x + (pos and pos.x or 12)) or 12
-      local py = (row_r and card_r) and (row_r.y - card_r.y + (pos and pos.y or ROW.card)) or 100
+      local px, py
+      if pos and (pos.x ~= 0 or pos.y ~= 0) and row_r and card_r then
+        px = row_r.x - card_r.x + pos.x
+        py = row_r.y - card_r.y + pos.y
+      elseif last_right and card_r then
+        px = last_right.x - card_r.x
+        py = last_right.y - card_r.y
+      elseif row_r and card_r then
+        px = row_r.x - card_r.x + 12
+        py = row_r.y - card_r.y + ROW.card
+      else
+        px, py = 12, 100
+      end
       st.context = {
         id = r.id, item = r.item, title = r.title, pinned = r.pinned, section = r.section,
         x = px, y = py, card_w = card_r and card_r.w or M.width, card_h = card_r and card_r.h or 480,
@@ -789,7 +801,7 @@ local function context_menu()
       st.context = nil
       fn()
       redraw()
-    end, "menuitem")
+    end, "option")
   end
   item("chat", "Open", function() choose(c.item, true) end)
   item("pin", c.pinned and "Unpin" or "Pin", function() toggle_pin(c.id) take_keys() end)
@@ -1119,6 +1131,9 @@ bone.on("server/reconnected", function()
 end)
 
 bone.on("mouse", function(ev)
+  if ev.action == "down" and ev.button == "right" and ev.px then
+    last_right = { x = ev.px, y = ev.py }
+  end
   if not st.context or ev.action ~= "down" or not ev.px then return end
   local function inside(r)
     return r and ev.px >= r.x and ev.px < r.x + r.w and ev.py >= r.y and ev.py < r.y + r.h

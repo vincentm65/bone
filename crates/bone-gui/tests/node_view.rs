@@ -1868,3 +1868,51 @@ async fn undo_and_redo_work_in_composer_and_inline_fields() {
     assert_eq!(g.gui.eval("field_val").unwrap(), "");
     assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sidebar_right_click_opens_context_menu() {
+    let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut g = gui(config.path(), work.path()).await;
+    g.gui
+        .run_lua(
+            "t",
+            r#"
+      local chats = require("bone.chats")
+      chats.fetch_list = function(cb)
+        cb({ { session_id = "s-test", title = "Test chat", created_at = os.time(), cwd = "/tmp" } })
+      end
+      require("bone.desktop.sidebar").open()
+    "#,
+        )
+        .unwrap();
+    let has = |g: &mut Headless, id: &str| {
+        g.gui
+            .eval(&format!("bone.gui.rect({id:?}) ~= nil"))
+            .unwrap()
+            == "true"
+    };
+    let row_id = "sidebar-row:s-test";
+    until(&mut g, |g| has(g, row_id)).await;
+    let rect_str = g
+        .gui
+        .eval(&format!(
+            "string.format('%.1f,%.1f', bone.gui.rect({row_id:?}).x + bone.gui.rect({row_id:?}).w * 0.5, bone.gui.rect({row_id:?}).y + bone.gui.rect({row_id:?}).h * 0.5)"
+        ))
+        .unwrap();
+    let (xs, ys) = rect_str.split_once(',').unwrap();
+    let (x, y): (f32, f32) = (xs.parse().unwrap(), ys.parse().unwrap());
+    g.right_click_at(x, y);
+    for _ in 0..4 {
+        g.frame();
+    }
+    assert!(
+        g.gui.lua_errors().is_empty(),
+        "lua errors after right-click: {:?}",
+        g.gui.lua_errors()
+    );
+    assert!(
+        has(&mut g, "sidebar-context"),
+        "context menu should open on right-click; painted: {:?}",
+        g.painted.iter().map(|(t, _)| t).collect::<Vec<_>>()
+    );
+}
