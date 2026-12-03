@@ -627,3 +627,32 @@ async fn request_error_hooks_can_fall_back_to_another_provider() {
     assert_eq!(outcome["status"], "completed", "{outcome}");
     assert_eq!(seen.lock().unwrap()[0].1["model"], "spare");
 }
+
+// Plugins written for short display text return `{ display = "..." }` as
+// their third value; this core shows the output and ignores the rest.
+const SHOW: &str = r#"
+    bone.tool.register { name = "show", display = { summary = "showed" }, run = function(args)
+      if args.mode == "err" then return nil, "long model error", { display = "short error" } end
+      return "full text", nil, { display = "short" }
+    end }
+"#;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_display_table_as_third_value_is_ignored() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), &format!("{PROVIDER}\n{SHOW}"));
+    let loaded = crate::scripting::load_with(dir.path(), &no_env).unwrap();
+    let tool = lua_tool(&loaded, "show");
+    let r = tool
+        .call_with_images(json!({}), &ctx("s"))
+        .await
+        .ok()
+        .unwrap();
+    assert_eq!((r.output.as_str(), r.images.len()), ("full text", 0));
+    let e = tool
+        .call_with_images(json!({ "mode": "err" }), &ctx("s"))
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(e, "long model error");
+}

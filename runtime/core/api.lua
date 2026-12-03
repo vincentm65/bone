@@ -25,6 +25,13 @@ bone._tools = {}
 ---   name, description: strings
 ---   parameters: JSON Schema table for the arguments object
 ---   run = function(args, ctx) -> string | table   (ctx = { cwd, session_id, call_id })
+---   display = { title, output, summary, running, secret }   UI hints, all optional:
+---     title    = "arg" or { "arg", ... }   args to show in the tool's title
+---     output   = "text" | "json" | "markdown"   how to show the output
+---     summary  = "searched the web"      past tense, once the call ran
+---     running  = "searching the web"     present tense, while it runs
+---     secret   = { "token", ... }         args to hide
+---   The UI reads these with the "tool/display" RPC (see bone.rpc below).
 --- Other fields are kept for plugins to read (the approve plugin looks at
 --- `needs_approval`). Errors (error() or returning nil, "message") are
 --- reported to the model.
@@ -32,6 +39,7 @@ function bone.tool.register(spec)
   assert(type(spec) == "table", "bone.tool.register expects a table")
   assert(type(spec.name) == "string" and spec.name:match("^[%w_%-]+$"), "tool name must be [A-Za-z0-9_-]+")
   assert(type(spec.run) == "function", "tool " .. spec.name .. " needs a run function")
+  assert(spec.display == nil or type(spec.display) == "table", "tool " .. spec.name .. ": display must be a table")
   bone._tools[spec.name] = spec
 end
 
@@ -451,6 +459,20 @@ end
 function bone.rpc.unregister(name)
   bone._rpc[name] = nil
 end
+
+--- Tool display hints for the UIs: { [tool] = { display, parameters, description } },
+--- where description is its first line. Call it with lua/call { name = "tool/display" }.
+bone.rpc.register("tool/display", function()
+  local out = {}
+  for name, spec in pairs(bone._tools) do
+    out[name] = {
+      display = spec.display,
+      parameters = spec.parameters,
+      description = (spec.description or ""):match("^[^\n]*"),
+    }
+  end
+  return out
+end)
 
 function bone._rpc_entry(name, args, ctx)
   local fn = bone._rpc[name]
