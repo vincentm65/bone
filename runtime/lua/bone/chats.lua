@@ -222,6 +222,21 @@ function M.busy(id)
   return false
 end
 
+--- When chat `id`'s clock started (os.time()), or nil: the longest running
+--- of its own turn and the turns of the sessions working for it (any
+--- session it owns, whatever plugin made it), so it keeps counting while
+--- only its agents work.
+function M.since(id)
+  local t = M.live[id] and M.started[id] or nil
+  for _, a in ipairs(agents.list()) do
+    if a.id ~= id and M.live[a.id] and agents.top(a.id) == id then
+      local s = M.started[a.id] or (a.started_at and math.floor(a.started_at / 1000))
+      if s and (not t or s < t) then t = s end
+    end
+  end
+  return t
+end
+
 --- Sessions with a turn running that this frontend already knows of;
 --- returns whether that found new ones.
 function M.note_running()
@@ -313,25 +328,20 @@ function M.fetch_list(done)
         all[#all + 1] = s
       end
     end
-    for id in pairs(M.live) do
-      if M.versions[id] == before[id] then
-        M.live[id] = active[id]
-        if not active[id] then M.started[id] = nil end
+    -- A core built before SessionInfo.active lists every session without
+    -- it: that says nothing about which ones still run.
+    if agents.reports_active() then
+      for id in pairs(M.live) do
+        if M.versions[id] == before[id] then
+          M.live[id] = active[id]
+          if not active[id] then M.started[id] = nil end
+        end
       end
     end
     for id in pairs(active) do
       if M.versions[id] == before[id] then
         M.live[id] = true
         M.started[id] = active_started[id] or M.started[id] or os.time()
-      end
-    end
-    for id in pairs(active) do
-      local top = agents.top(id)
-      if top ~= id and M.versions[top] == before[top] then
-        local t = active_started[id] or M.started[id]
-        if t and (not M.started[top] or t < M.started[top]) then
-          M.started[top] = t
-        end
       end
     end
     done(all)
@@ -450,7 +460,8 @@ local WORDS = {
 function M.status(id, at)
   local state = M.state(id)
   if state == "running" then
-    local t = M.started[id] and M.clock(os.time() - M.started[id]) or "Working"
+    local since = M.since(id)
+    local t = since and M.clock(os.time() - since) or "Working"
     return { state = state, hl = "SessionWorking", text = t }
   end
   local word = WORDS[state]
@@ -568,17 +579,8 @@ local function turn_changed(ev, running)
   if not id then return end
   M.versions[id] = (M.versions[id] or 0) + 1
   M.live[id], M.touched[id] = running, os.time()
-  -- A chat waiting on its sub-agents keeps its clock through the wait
-  -- and the turn that picks their answers up.
-  local top = agents.top(id)
-  if running then
-    local at = (ev.started_at and math.floor(ev.started_at / 1000)) or os.time()
-    M.started[id] = (top == id and M.started[id]) or at
-    if top ~= id and not M.started[top] then M.started[top] = at end
-  elseif not M.busy(id) then
-    M.started[id] = nil
-  end
-  if top ~= id and not running and not M.busy(top) then M.started[top] = nil end
+  -- Each session's own turn; a chat's clock adds its agents' (M.since).
+  M.started[id] = running and ((ev.started_at and math.floor(ev.started_at / 1000)) or os.time()) or nil
   if running then M.failed[id] = nil end
   -- A turn that ends in a chat you are not looking at is new to you (an
   -- agent's ends in its own chat, which you did not start), and says so

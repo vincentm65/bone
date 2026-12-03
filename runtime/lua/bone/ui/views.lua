@@ -1239,43 +1239,6 @@ local function summary(calls, ctx)
   return spans
 end
 
--- A running call in a few words: its command, or what it works on.
-local function doing(t)
-  local args = type(t.arguments) == "table" and t.arguments or {}
-  if t.name == "shell" then
-    local action = args.action or "run"
-    if action ~= "run" and action ~= "start" then
-      return "shell " .. action .. (args.id and " " .. args.id or "")
-    end
-    local first, n = nil, 0
-    for _, l in ipairs(lines(args.command or "")) do
-      if trim(l) ~= "" then first, n = first or trim(l), n + 1 end
-    end
-    return first and "$ " .. first:gsub("\t", " ") .. (n > 1 and " …" or "") or "shell"
-  end
-  local target = args.path or args.query or args.pattern or args.task
-  return t.name .. (type(target) == "string" and " " .. target:gsub("%s+", " ") or "")
-end
-
--- Under a running summary line: the call it waits on, and for how long.
-local function running_row(calls, width)
-  -- The newest one that has started: later ones may still wait their turn.
-  local t = calls[#calls]
-  for i = #calls, 1, -1 do
-    if calls[i].started_at then
-      t = calls[i]
-      break
-    end
-  end
-  local tail = ""
-  local took = elapsed(t)
-  if took then tail = " · " .. took end
-  if #calls > 1 then tail = tail .. " · " .. (#calls - 1) .. " more" end
-  local room = math.max(width - 8 - bone.text.width(tail), 8)
-  return nest({ "      ╰ ", "ToolGutter" },
-    bone.text.clip({ { bone.text.truncate(doing(t), room), "ToolOutput" }, { tail, "Dim" } }, math.max(width - 8, 1)))
-end
-
 -- Type live summaries, preserving their common prefix when the text changes.
 -- Completed history appears immediately; keys include the session.
 local TYPE_MS = 12
@@ -1362,9 +1325,6 @@ local function summary_view(item, ctx)
   if #spans == 0 then spans[1] = { "", "ToolArgs" } end
   local mark = #running > 0 and { "  " .. running_mark(item) .. " ", "ToolRunning" } or { "    ", "Normal" }
   append(out, wrap(spans, ctx.width, { first = { mark }, rest = { { "    ", "Normal" } } }))
-  if #running > 0 and not toggled[tool_key(item)] then
-    out[#out + 1] = running_row(running, ctx.width)
-  end
   if toggled[tool_key(item)] then
     for _, t in ipairs(stretch) do
       -- The summary query omits costly output; fetch it only when expanded.

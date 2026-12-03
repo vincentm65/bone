@@ -158,6 +158,12 @@ function bone.ui.statusline(ctx)
     if clicks[it] then hits[#hits + 1] = { col, col + w - 1, clicks[it] } end
     col = col + w
   end
+  -- The chat's folder, pinned right, when it fits with a gap to spare.
+  local dir = tui and s and s.cwd and bone.util.short_dir(s.cwd)
+  if dir and dir ~= "" and items_width(out) + 2 + bone.strwidth(dir) + 1 <= (ctx.width or 0) then
+    table.insert(out, #out, "%=")
+    table.insert(out, #out, { dir, "StatusLineDim" })
+  end
   return out
 end
 

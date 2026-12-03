@@ -133,6 +133,9 @@ local function redraw()
 end
 
 local listed -- the core's sessions were asked for once
+-- The core reports a session's live turn (SessionInfo.active): seen in a
+-- list or in turn/started's start time, which came with it.
+local reports_active = false
 local syncing, sync_waiters = false, {}
 
 --- Hydrate agents from a `session/list` response; `before` (if given) is a
@@ -140,11 +143,16 @@ local syncing, sync_waiters = false, {}
 function M.hydrate(list, before)
   local seen = {}
   for _, s in ipairs(list or {}) do
+    if s.active then reports_active = true end
+  end
+  for _, s in ipairs(list or {}) do
     if s.owner then
       seen[s.session_id] = true
       local stale = before ~= nil and versions[s.session_id] ~= before[s.session_id]
       local a = M.add(s, stale)
-      if a and not stale and not s.active and a.status == "running" then
+      -- A core that never reports `active` (built before it) says nothing
+      -- about whether an agent still works: only its turn/finished does.
+      if a and reports_active and not stale and not s.active and a.status == "running" then
         a.status, a.finished_at, a.detail = "done", a.finished_at or bone.now(), "done"
       end
     end
@@ -157,6 +165,12 @@ function M.hydrate(list, before)
     end
   end
   redraw()
+end
+
+--- Whether the core reports a session's live turn (SessionInfo.active): a
+--- session listed without it is idle only then.
+function M.reports_active()
+  return reports_active
 end
 
 --- Ask the core for its sessions and hydrate running sub-agents; concurrent
@@ -199,6 +213,7 @@ function M.call_state(item)
 end
 
 bone.on("turn/started", function(ev)
+  if ev.started_at then reports_active = true end
   if ev.session_id then
     versions[ev.session_id] = (versions[ev.session_id] or 0) + 1
   end

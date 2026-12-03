@@ -1094,10 +1094,16 @@ function M.content()
   return out
 end
 
---- Open the sidebar, or close it.
+--- Open the sidebar; when it is open, give it the keyboard, or close it
+--- if it has the keyboard already.
 function M.open()
   if open then
-    close()
+    if has_keys() or bone.gui.focused() == "sidebar-rename" then
+      close()
+    else
+      take_keys()
+      redraw()
+    end
     return
   end
   auto_closed = false
