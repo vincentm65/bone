@@ -105,20 +105,40 @@ local function table_widths(rows, size)
   return widths
 end
 
--- ---- images in the text: ![description](path or URL) ------------------------
--- The parser reads `![a](b)` as a "!" then a link. The core (its Lua,
--- show_image.attach in core.lua: it has the files, also for a phone) makes
--- the picture an attachment; until then a line says it is coming. Kept by
--- source, for every reply that shows it.
-local pictures = {} -- src -> { ref } | { error } | { waiting = { redraw, ... } }
+-- ---- images in the text: ![description](/path) or a path on its own line ---
+-- The parser reads `![a](b)` as a "!" then a link. Only local files (an
+-- absolute or ~/ path): the core reads the file (attachment/upload with a
+-- path: it has the files, also for a phone) and makes it an attachment;
+-- until then a line says it is coming. Kept by source, for every reply that
+-- shows it; a failed one is tried again a little later.
+local pictures = {} -- src -> { ref } | { error, at } | { waiting = { redraw, ... } }
 local PIC_W, PIC_H = 480, 360
+local RETRY_MS = 5000
+local IMAGE_EXT = { png = true, jpg = true, jpeg = true, webp = true }
+
+local function is_local(src)
+  return type(src) == "string" and (src:sub(1, 1) == "/" or src:sub(1, 2) == "~/")
+end
+
+-- The image path a paragraph is made of alone, if it is one.
+local function bare_path(spans)
+  local t = ""
+  for _, s in ipairs(spans) do
+    if s.link then return nil end
+    t = t .. (s.text or "")
+  end
+  t = t:match("^%s*(.-)%s*$")
+  if not is_local(t) or t:find("%s") then return nil end
+  local ext = t:match("%.(%w+)$")
+  return ext and IMAGE_EXT[ext:lower()] and t or nil
+end
 
 -- Spans without their images, and the images: { src, alt }.
 local function take_images(spans)
   local rest, found, i = {}, {}, 1
   while i <= #spans do
     local s, nx = spans[i], spans[i + 1]
-    if nx and nx.link and not s.link and not s.code and (s.text or ""):sub(-1) == "!" then
+    if nx and nx.link and is_local(nx.link) and not s.link and not s.code and (s.text or ""):sub(-1) == "!" then
       if #s.text > 1 then
         local copy = {}
         for k, v in pairs(s) do copy[k] = v end
@@ -139,11 +159,17 @@ end
 
 local function picture(src, alt, redraw)
   local p = pictures[src]
+  if p and p.error and bone.now() - (p.at or 0) > RETRY_MS then p = nil end
   if not p then
     p = { waiting = {} }
     pictures[src] = p
-    bone.rpc.call("show_image.attach", { path = src }, function(ref, err)
-      if type(ref) == "table" and ref.id then p.ref = ref else p.error = tostring(err or "no picture") end
+    bone.request("attachment/upload", { path = src }, function(ref, err)
+      if type(ref) == "table" and ref.id then
+        p.ref = ref
+      else
+        p.error = type(err) == "table" and tostring(err.message or "no picture") or tostring(err or "no picture")
+        p.at = bone.now()
+      end
       local waiting = p.waiting
       p.waiting = nil
       for _, r in ipairs(waiting) do pcall(r) end
@@ -173,8 +199,9 @@ end
 -- `id` names what scrolls sideways in it (a code block, a table): with
 -- none, code wraps and a table is cut at the pane's edge. `width` is the
 -- text's, in pixels, where it is the chat's: a table wider fades at its edge.
--- `redraw` draws the text again (an image that came).
-local function paragraphs(text, group, id, width, redraw)
+-- `redraw` draws the text again (an image that came). `images`: draw the
+-- images it points to.
+local function paragraphs(text, group, id, width, redraw, images)
   group = group or "Normal"
   local out, gap, scrolls = {}, 0, 0
   local function scroll_id()
@@ -190,8 +217,10 @@ local function paragraphs(text, group, id, width, redraw)
   for _, b in ipairs(bone.markdown.parse(text)) do
     local k = b.kind
     local found
-    if k == "paragraph" or k == "item" or k == "quote" then
+    if images and (k == "paragraph" or k == "item" or k == "quote") then
       b.spans, found = take_images(b.spans or {})
+      local path = k == "paragraph" and #found == 0 and bare_path(b.spans)
+      if path then b.spans, found = {}, { { src = path, alt = "" } } end
       if #b.spans == 0 and #found > 0 then k = "images" end
     end
     if k == "images" then
@@ -345,11 +374,13 @@ end
 --- indent (px more on the left), id (a name of the window's own for this
 --- text: its code blocks and tables then scroll sideways), width (the
 --- text's in pixels, in the chat), redraw (draws the text again, for a
---- code block's copy button to show its check; default: the window).
+--- code block's copy button to show its check; default: the window),
+--- images (draw the local images it points to: `![alt](/path)` or an image
+--- path on a line of its own).
 function M.nodes(text, group, opts)
   opts = opts or {}
   local out = {}
-  for _, p in ipairs(paragraphs(text, group, opts.id, opts.width, opts.redraw)) do
+  for _, p in ipairs(paragraphs(text, group, opts.id, opts.width, opts.redraw, opts.images)) do
     if p.node then
       p.node.margin = { p.gap or 0, 0, 0, opts.indent or 0 }
       out[#out + 1] = style.finish(p.node)

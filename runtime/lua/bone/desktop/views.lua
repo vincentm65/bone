@@ -208,6 +208,7 @@ function M.assistant(item, ctx)
       id = "md:" .. tostring(ctx and ctx.list or "") .. ":" .. tostring(item.key or item.id or item.index),
       width = ctx and ctx.width_px and ctx.width_px - 8,
       redraw = redraw_of(item),
+      images = true,
     })
   end
   if item.streaming and #out > 0 then
