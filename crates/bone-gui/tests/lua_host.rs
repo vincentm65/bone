@@ -484,16 +484,21 @@ async fn images_in_the_prompt_and_the_clipboard() {
         .as_str()
         .unwrap()
         .to_owned();
-    for _ in 0..4 {
-        g.frame();
-    }
-    let at = (g.painted.iter())
-        .find(|(t, _)| t.contains(&format!("[Image: {left}")))
-        .expect("the image's row")
-        .1;
-    g.click_at(at.center().x, at.center().y);
+    // The message shows the image itself, a thumbnail; a click opens it large.
     let shown = |gui: &bone_gui::Gui| gui.image_shown(&id);
     g.wait_for(Duration::from_secs(5), shown).await.unwrap();
+    until(&mut g, |g| !g.pictures.is_empty()).await;
+    let at = *g.pictures.first().expect("the image's thumbnail");
+    g.click_at(at.center().x, at.center().y);
+    let large = |g: &Headless| {
+        g.painted
+            .iter()
+            .any(|(t, _)| t.contains("click or esc to close"))
+    };
+    until(&mut g, |g| large(g)).await;
+    assert!(large(&g), "a click on the thumbnail did not open it large");
+    g.key(bone_gui::Key::Escape, bone_gui::Modifiers::NONE);
+    g.frame();
 
     std::fs::write(work.path().join("c.png"), "not a png").unwrap();
     g.gui.run_lua("t", "bone.prompt.attach('c.png')").unwrap();

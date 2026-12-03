@@ -94,14 +94,31 @@ local function footer(item, ctx, out, o)
   return out
 end
 
--- A row for each image; a click opens it large.
+-- Each image as a thumbnail (no larger than THUMB_W×THUMB_H, its shape
+-- kept); a click opens it large. One without a size or a source is a line
+-- of text instead.
+local THUMB_W, THUMB_H = 320, 220
 local function images(item, out)
   for _, image in ipairs(item.images or {}) do
-    local row = md.text({ { ("[Image: %s · %d×%d]"):format(image.name, image.width, image.height), "Dim" } },
-      { size = md.small_size, gap = #out > 0 and 4 or 0 })
-    row.selectable, row.cursor = nil, "pointer"
-    row.on_click = function() bone.gui.preview(image) end
-    out[#out + 1] = row
+    local w, h = tonumber(image.width) or 0, tonumber(image.height) or 0
+    local name = image.name or "image"
+    local open = function() bone.gui.preview(image) end
+    if w > 0 and h > 0 and (image.id or image.path) then
+      local k = math.min(1, THUMB_W / w, THUMB_H / h)
+      out[#out + 1] = style.finish({
+        width = math.max(1, math.floor(w * k)), height = math.max(1, math.floor(h * k)),
+        radius = style.radius.md, margin = { #out > 0 and 6 or 0, 0, 0, 0 },
+        cursor = "pointer", on_click = open, role = "image",
+        label = ("%s · %d×%d, click to open"):format(name, w, h),
+        image = { id = image.id, path = image.path, width = w, height = h, fit = "contain" },
+      })
+    else
+      local row = md.text({ { ("[Image: %s · %d×%d]"):format(name, w, h), "Dim" } },
+        { size = md.small_size, gap = #out > 0 and 4 or 0 })
+      row.selectable, row.cursor = nil, "pointer"
+      row.on_click = open
+      out[#out + 1] = row
+    end
   end
 end
 
