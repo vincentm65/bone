@@ -303,7 +303,7 @@ bone.on("mouse", function(ev)
     return
   end
   local it = bone.chat.item(ev.index)
-  local a = it and it.kind == "tool" and it.name == "subagent" and agents.for_call(it.id)
+  local a = it and it.kind == "tool" and agents.for_call(it.id)
   if a then
     bone.api.open_session(a.id)
     return true
