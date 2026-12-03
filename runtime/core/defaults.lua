@@ -92,8 +92,20 @@ local function customizing(client)
   return table.concat(out, "\n")
 end
 
+-- The desktop and phone apps draw images the model points to in its reply.
+local IMAGES = [[
+
+# Showing images
+
+To show the user an image (a screenshot, a chart you rendered, a picture you
+downloaded), save it as a PNG, JPEG or WebP file and put its absolute path in
+your reply on a line of its own, as `![short description](/path/to/file.png)`
+or just the path. The app draws it in the chat.
+]]
+
 bone.config.system_prompt = function(ctx)
-  return BASE .. "\n" .. customizing(ctx.client)
+  local images = ctx.client == "bone-gui" and IMAGES or ""
+  return BASE .. "\n" .. customizing(ctx.client) .. images
 end
 
 -- A background shell job the agent started has stopped: tell that session,

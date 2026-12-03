@@ -936,9 +936,14 @@ method!(
 );
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttachmentUploadParams {
+    /// Base64 image bytes. Ignored when `path` is set.
+    #[serde(default)]
     pub data: String,
     #[serde(default)]
     pub name: String,
+    /// An absolute (or `~/`) path to a local image file the core reads itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttachmentReadParams {
