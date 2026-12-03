@@ -456,6 +456,10 @@ end
 local LABEL_MAX = 10 -- label rows before "⋮ +N lines"
 local GUTTER_MAX = 5 -- gutter rows before the first 2, "⋮ +N", last 2
 local PREVIEW_MAX = 5 -- output lines of other tools
+local FULL_MAX = 200 -- output rows of other tools when expanded
+
+-- Hints tools declare (main argument, output kind, summary phrase).
+local td = require("bone.tool_display")
 local AGENT_PREVIEW_MAX = 3 -- rendered report rows under a sub-agent's task
 
 local function detail()
@@ -691,16 +695,70 @@ local function gutter(text, width, group, gutter_group, ctx)
   return out
 end
 
---- Other tools' output, flush left: the first lines, then "⋮ +N more lines".
-local function plain(text, width, ctx)
-  local ls = trimmed_lines(text)
-  local shown = expanded(ctx) and #ls or math.min(#ls, PREVIEW_MAX)
-  local out = {}
-  for i = 1, shown do
-    append(out, wrap({ { clip_rule(ls[i], width), "ToolOutput" } }, width))
+--- Other tools' output in the gutter, the same for results and errors: the
+--- text the tool gave for the screen (`display`) or its output; JSON as
+--- "key: value" rows, Markdown when the tool says so. Collapsed, the first
+--- rows; expanded, up to FULL_MAX; then "⋮ +N more lines".
+local function output_rows(item, text, width, ctx, gutter_group)
+  local w = math.max(width - 8, 1)
+  local rows, src = {}, {} -- src[row]: the text line it comes from
+  local kind = td.kind(item.name, text)
+  if kind == "markdown" then
+    rows = markdown(trim(text), w)
+    while #rows > 0 and #rows[#rows] == 0 do rows[#rows] = nil end
+  else
+    local ls
+    if kind == "json" then
+      ls = {}
+      for _, r in ipairs(td.json_rows(td.decode(text))) do
+        local indent = string.rep("  ", math.max(r.depth - (r.item and 1 or 0), 0)) .. (r.item and "- " or "")
+        if r.cont then indent = indent .. "  " end
+        local spans = { { indent, "ToolOutput" } }
+        if r.key then spans[#spans + 1] = { r.key .. ":" .. (r.value and " " or ""), "ToolArgs" } end
+        if r.value then spans[#spans + 1] = { r.value, "ToolOutput" } end
+        ls[#ls + 1] = spans
+      end
+    else
+      ls = trimmed_lines(text)
+    end
+    for i, l in ipairs(ls) do
+      local spans = type(l) == "table" and l or { { clip_rule(l, w), "ToolOutput" } }
+      local lead = type(l) == "table" and l[1][1]:match("^[%s%-]*") or l:match("^%s*")
+      local opts
+      if #lead > 0 and #lead < w / 2 then
+        -- The indent leads the first row and the rows it wraps to, so they
+        -- hang under the text (and a long word never leaves it alone on a row).
+        local hang = { { string.rep(" ", #lead), "ToolOutput" } }
+        if type(l) == "table" then
+          spans = {}
+          for j = 2, #l do spans[#spans + 1] = l[j] end
+          opts = { first = { l[1] }, rest = hang }
+        else
+          spans = { { spans[1][1]:sub(#lead + 1), "ToolOutput" } }
+          opts = { first = { { lead, "ToolOutput" } }, rest = hang }
+        end
+      end
+      for _, r in ipairs(link_wrap(spans, w, opts)) do
+        rows[#rows + 1] = r
+        src[#rows] = i
+      end
+    end
   end
-  if shown < #ls then
-    out[#out + 1] = { { "⋮ +" .. (#ls - shown) .. " more " .. (#ls - shown == 1 and "line" or "lines") .. (expanded(ctx) and "" or HINT), "ToolOutput" } }
+  if #rows == 0 then return {} end
+  local max = expanded(ctx) and FULL_MAX or PREVIEW_MAX - 1
+  if #rows > max + 1 then
+    -- Counted in the tool's own lines, not wrapped rows, so it is the same
+    -- at any width; a line cut short counts as hidden.
+    local hidden = #rows - max
+    if src[max] then
+      hidden = src[#rows] - src[max] + (src[max + 1] == src[max] and 1 or 0)
+    end
+    for i = #rows, max + 1, -1 do rows[i] = nil end
+    rows[#rows + 1] = { { more(hidden, "line", ctx), "ToolSummary" } }
+  end
+  local out = {}
+  for i, r in ipairs(rows) do
+    out[#out + 1] = nest({ i == #rows and "      ╰ " or "      │ ", gutter_group or "ToolGutter" }, r)
   end
   return out
 end
@@ -825,7 +883,8 @@ end
 -- A delegated task is one row: what it does, then its name, model, step,
 -- tokens and time, live while it works. Collapsed (summary) that is all;
 -- otherwise its report follows, with its own hierarchy and Markdown, in a
--- gutter so it cannot be mistaken for the main assistant's answer.
+-- gutter so it cannot be mistaken for the main assistant's answer. `args`
+-- is td.agent's { task, name }.
 local function agent_content(item, ctx, args)
   local a, state = require("bone.agents").call_state(item)
   local name = a and a.name or (type(args.name) == "string" and trim(args.name)) or ""
@@ -1000,16 +1059,13 @@ function bone.ui.tool_content(item, ctx)
   local err = done and item.is_error
     and gutter(out, width, "ToolOutput", outcome(item) == "stopped" and "ToolGutter" or "ToolError", ctx) or nil
 
-  if name == "subagent" and type(args.to) == "string" and args.to ~= "" then
-    -- A message to an agent or chat, not an agent of its own.
-    return { title = { { { "message", "ToolName" }, { " " .. args.to, "ToolArgs" } } },
-      body = err or (done and plain(out, width, ctx)) or {} }
-  elseif name == "subagent" and args.list == true then
-    return { title = { { { "subagent", "ToolName" }, { " list", "ToolArgs" } } },
-      body = err or (done and plain(out, width, ctx)) or {} }
-  elseif name == "subagent" then
-    return agent_content(item, ctx, args)
-  elseif name == "shell" then
+  -- Other tools' results and errors share one gutter.
+  local function shown(group)
+    return done and output_rows(item, td.text(item), width, ctx, group) or {}
+  end
+  local failed_group = outcome(item) == "stopped" and "ToolGutter" or "ToolError"
+
+  if name == "shell" then
     local body, code = split_exit_code(out)
     local failed = item.is_error or (code ~= nil and code ~= 0)
     if not done then
@@ -1025,9 +1081,14 @@ function bone.ui.tool_content(item, ctx)
       }
     end
     local how = outcome(item)
+    local group = failed and how ~= "stopped" and "ToolError" or "ToolGutter"
+    -- start/status/read/kill answer with JSON: as rows, not raw.
+    if type(args.action) == "string" and args.action ~= "run" and td.decode(out) then
+      return { title = shell_label(args), state = how, body = output_rows(item, out, width, ctx, group) }
+    end
     return {
       title = shell_label(args), state = how,
-      body = gutter(body, width, "ToolOutput", failed and how ~= "stopped" and "ToolError" or "ToolGutter", ctx),
+      body = gutter(body, width, "ToolOutput", group, ctx),
     }
   elseif name == "read_file" then
     local rows = ok and read_rows(out, args) or {}
@@ -1069,12 +1130,27 @@ function bone.ui.tool_content(item, ctx)
     return { title = { title }, body = diff_view(rows, width) }
   end
 
-  local target = args.path or args.query or args.task
+  -- Anything else: its name, the argument it is about, then the others as
+  -- a dim key=value preview (cut short unless expanded).
+  local open = expanded(ctx)
+  local target, key = td.target(name, args)
   local title = { { name, "ToolName" } }
-  if type(target) == "string" and target ~= "" then
-    title[#title + 1] = { " " .. target, "ToolArgs" }
+  -- Collapsed, the title keeps to one row: the target gets what is left
+  -- after the name, the preview what is left after both (whole pairs only).
+  local room = width - 4 - bone.text.width(name)
+  if target then
+    local shown = open and target or bone.text.truncate(target, math.max(room - 1, 20))
+    title[#title + 1] = { " " .. shown, "ToolArgs" }
+    room = room - 1 - bone.text.width(shown)
   end
-  return { title = { title }, body = err or (done and plain(out, width, ctx)) or {} }
+  local fits = math.min(room - 2, 80)
+  local rest = (open or fits >= 12)
+    and td.preview(name, args, { skip = key, max = not open and 40 or nil, width = not open and fits or nil })
+    or ""
+  if rest ~= "" then
+    title[#title + 1] = { "  " .. rest, "Dim" }
+  end
+  return { title = { title }, body = shown(item.is_error and failed_group or nil) }
 end
 
 local function as_spans(v, group)
@@ -1094,14 +1170,10 @@ end
 
 -- ---- tool summaries ------------------------------------------------------
 
--- Folded into a summary line: everything but starting a sub-agent, which
--- gets a row of its own (messaging one, or listing them, folds). Edits fold
--- too, counted: the line ends "edited N files (+34 -234)".
-local function foldable(t)
-  if t.name ~= "subagent" then return true end
-  local args = type(t.arguments) == "table" and t.arguments or {}
-  return (type(args.to) == "string" and args.to ~= "") or args.list == true
-end
+-- Folded into a summary line: everything but a sub-agent (td.agent) or a
+-- call whose view says fold = false, which get a row of their own. Edits
+-- fold too, counted: the line ends "edited N files (+34 -234)".
+local foldable = td.folds
 
 local function arg(t, key)
   local args = type(t.arguments) == "table" and t.arguments or {}
@@ -1114,12 +1186,8 @@ end
 -- many = "loaded %d skills" too, its second result, calls that differ are
 -- said as one phrase.
 local function own_phrase(t, width)
-  local view = bone.ui.tool_views[t.name]
-  if not view then
-    return nil
-  end
-  local ok, content = pcall(view, t, { summary = true, region = "chat", width = width })
-  local s = ok and type(content) == "table" and content.summary or nil
+  local content = td.view(t, { summary = true, region = "chat", width = width })
+  local s = content and content.summary or nil
   if type(s) ~= "string" or s == "" then
     return nil
   end
@@ -1184,14 +1252,13 @@ local function summary(calls, ctx)
       end
     elseif t.name == "shell" then
       bump("shell", function(n) return "ran " .. plural(n, "shell command") end)
-    elseif t.name == "subagent" and arg(t, "to") then
-      bump("message", function(n)
-        return "messaged " .. (n == 1 and arg(t, "to") or plural(n, "agent"))
-      end, arg(t, "to"))
-    elseif t.name == "subagent" then
-      bump("agents", function() return "listed agents" end)
     else
-      bump("tool:" .. t.name, function(n) return "called " .. t.name .. (n > 1 and " " .. n .. " times" or "") end)
+      -- The tool's own phrase (display.summary / display.running), else
+      -- "called <name>"; a lone call says what it was about when it is the
+      -- whole summary (next to other phrases it stays short).
+      bump("tool:" .. t.name, function(n)
+        return td.phrase(t.name, t.arguments, n, not t.done and not halted(t, ctx), #order > 1)
+      end)
     end
   end
   local parts, tail = {}, {}
@@ -1276,7 +1343,7 @@ end
 local render_tool
 
 local function summary_view(item, ctx)
-  if not foldable(item) then
+  if not foldable(item, ctx) then
     return false
   end
   -- Not the first of its stretch: the call before it (reasoning aside)
@@ -1288,7 +1355,7 @@ local function summary_view(item, ctx)
     i = i - 1
     before = bone.chat.item(i)
   end
-  if before and before.kind == "tool" and foldable(before) then
+  if before and before.kind == "tool" and foldable(before, ctx) then
     return nil
   end
   -- This call and the ones after it (reasoning between them does not
@@ -1296,7 +1363,7 @@ local function summary_view(item, ctx)
   local stretch = {}
   for _, t in ipairs(bone.chat.items({ around = item.index, from = item.index, kind = { "tool", "reasoning" } })) do
     if t.kind == "tool" then
-      if not foldable(t) then
+      if not foldable(t, ctx) then
         break
       end
       stretch[#stretch + 1] = t
@@ -1343,14 +1410,27 @@ render_tool = function(item, ctx, full)
     -- edit stub) see it too.
     tool_expanded = full == true,
   }
-  local custom = bone.ui.tool_views[item.name]
-  local content = custom and custom(item, ctx) or bone.ui.tool_content(item, ctx)
+  -- The tool's own view, if it has one; a sub-agent (its view's `agent`,
+  -- or a call that started an agent session) is drawn as one; `output`
+  -- puts the result under a view's own title.
+  local content, has_view = td.view(item, ctx)
+  local agent = td.agent(item, ctx, content, has_view)
+  local custom = content ~= nil and not agent
+  if agent then
+    content = agent_content(item, ctx, agent)
+  elseif not content then
+    content = bone.ui.tool_content(item, ctx)
+  elseif content.output and not content.body then
+    local text = type(content.output) == "string" and content.output or (item.done and td.text(item))
+    local group = item.is_error and (outcome(item) == "stopped" and "ToolGutter" or "ToolError") or nil
+    content.body = text and output_rows(item, text, ctx.width, ctx, group) or {}
+  end
 
   -- A view may say how the call stands when that outlives the call (an
   -- agent or a background job still working, or failing later).
   local state = content.state or (not item.done and "running") or outcome(item) or "done"
   local suffix
-  if item.name ~= "subagent" then
+  if not agent then
     if state == "running" and not item.done then
       state = halted(item, ctx) or state
       suffix = state == "running" and elapsed(item) or nil
@@ -1364,7 +1444,7 @@ render_tool = function(item, ctx, full)
     marker = { "  " .. running_mark(item) .. " ", "ToolRunning" }
   elseif state == "failed" then
     marker = { "  ✕ ", "ToolError" }
-  elseif item.name == "subagent" and not foldable(item) then
+  elseif agent then
     marker = { "  ✓ ", "Accent" }
   else
     marker = { "    ", "Normal" }
@@ -1396,10 +1476,12 @@ render_tool = function(item, ctx, full)
   -- Custom views' lines sit under the label; errors always show.
   local body = {}
   for _, l in ipairs(content.lines or {}) do
-    body[#body + 1] = nest({ "    ", "Normal" }, bone.text.clip(as_spans(l, "ToolOutput"), ctx.width - 4))
+    for _, r in ipairs(wrap(as_spans(l, "ToolOutput"), math.max(ctx.width - 6, 1), { rest = { { "  ", "Normal" } } })) do
+      body[#body + 1] = nest({ "    ", "Normal" }, r)
+    end
   end
-  if custom and item.is_error and #body == 0 then
-    body = gutter(item.output or "", ctx.width, "ToolOutput", "ToolError", ctx)
+  if custom and item.is_error and #body == 0 and not (content.body and #content.body > 0) then
+    body = output_rows(item, td.text(item), ctx.width, ctx, "ToolError")
   end
   append(out, body)
   return out
@@ -1429,7 +1511,7 @@ bone.on("mouse", function(ev)
   local item = bone.chat.item(ev.index)
   if not item or not (item.kind == "tool" or item.kind == "user" and item.source) then return end
   -- A live sub-agent's title still opens its session; its report toggles.
-  if item.name == "subagent" and (ev.line or 1) <= 2 and require("bone.agents").for_call(item.id) then
+  if item.kind == "tool" and (ev.line or 1) <= 2 and require("bone.agents").for_call(item.id) then
     return
   end
   detail() -- reset local overrides after ctrl+t changes the global level

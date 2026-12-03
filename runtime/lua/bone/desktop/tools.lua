@@ -19,9 +19,12 @@ local timing = require("bone.timing")
 local keylabel = require("bone.keylabel")
 local style = require("bone.nodes.style")
 local widgets = require("bone.nodes.widgets")
+-- Hints tools declare (main argument, output kind, phrases), shared with the TUI.
+local td = require("bone.tool_display")
 
 local GUTTER_MAX = 5 -- shell output rows before the first 2, "⋯ N more", last 2
 local PREVIEW_MAX = 5 -- other output rows
+local FULL_MAX = 200 -- other output rows when expanded
 local EDIT_MAX = 24 -- diff rows of an edit
 local AGENT_MAX = 3 -- paragraphs of a sub-agent's report
 local PAD = { 5, 12 } -- a call's line, and a card's head
@@ -38,14 +41,12 @@ end
 M.labels = {
   read_file = "Read", write_file = "Wrote", edit_file = "Edited", shell = "Ran",
   grep = "Searched", rg = "Searched", glob = "Listed", list_files = "Listed",
-  web_search = "Searched the web", web_fetch = "Fetched", subagent = "Agent",
 }
 
 --- The same while the call runs.
 M.running_labels = {
   read_file = "Reading", write_file = "Writing", edit_file = "Editing", shell = "Running",
   grep = "Searching", rg = "Searching", glob = "Listing", list_files = "Listing",
-  web_search = "Searching the web", web_fetch = "Fetching", subagent = "Agent",
 }
 
 local KEYS = { "path", "file_path", "command", "pattern", "query", "url", "task", "prompt" }
@@ -58,23 +59,21 @@ end
 -- `max` characters when there is one.
 local function target(item, max)
   local a = args_of(item)
-  for _, k in ipairs(KEYS) do
-    if type(a[k]) == "string" and a[k] ~= "" then
-      local v = a[k]:gsub("%s+", " ")
-      return bone.util.short_path(v, (k == "path" or k == "file_path") and max or nil)
+  -- A tool that names its main argument (display.title) is taken at its word.
+  if not td.hints(item.name).title then
+    for _, k in ipairs(KEYS) do
+      if type(a[k]) == "string" and a[k] ~= "" then
+        local v = a[k]:gsub("%s+", " ")
+        return bone.util.short_path(v, (k == "path" or k == "file_path") and max or nil)
+      end
     end
   end
-  return ""
+  local v = td.target(item.name, a)
+  if not v then return "" end
+  if max and #v > max then v = bone.text and bone.text.truncate and bone.text.truncate(v, max) or v:sub(1, max) end
+  return v
 end
 M.target = target
-
--- A subagent call that messages an agent (`to`) or lists them, rather than
--- starting one: it folds like any call.
-local function talks(item)
-  if item.name ~= "subagent" then return false end
-  local a = args_of(item)
-  return (type(a.to) == "string" and a.to ~= "") or a.list == true
-end
 
 -- ---- text ------------------------------------------------------------------
 
@@ -94,6 +93,12 @@ end
 
 local function plural(n, noun)
   return n .. " " .. noun .. (n == 1 and "" or "s")
+end
+
+-- Text cut to `max` bytes, "…" at its end (not mid-character).
+local function cut_text(text, max)
+  if #text <= max then return text end
+  return (text:sub(1, max - 1):gsub("[\192-\255][\128-\191]*$", "")) .. "…"
 end
 
 -- The shell tool ends its output with "[exit code: N]".
@@ -447,10 +452,43 @@ local function line_spans(line, hl)
   return out
 end
 
+-- A result as a call's card shows it: JSON as rows, Markdown when the tool
+-- says so (paragraphs), else text, cut to PREVIEW_MAX rows folded and
+-- FULL_MAX opened; an error as text in the error color. Returns rows for a
+-- band, or paragraph nodes as its second result.
+local function result_nodes(item, text, expanded)
+  if item.is_error then return head_tail(text_rows(text, "ToolError"), expanded) end
+  local kind = td.kind(item.name, text)
+  if kind == "markdown" then
+    local paras = {}
+    local opts = { size = md.small_size, indent = 12, redraw = function() bone.chat.redraw(item.index) end }
+    for i, n in ipairs(md.nodes(text, "ToolOutput", opts)) do
+      if not expanded and i > AGENT_MAX then break end
+      paras[#paras + 1] = n
+    end
+    return nil, paras
+  end
+  local rows = {}
+  if kind == "json" then
+    for _, l in ipairs(td.json_lines(td.decode(text))) do rows[#rows + 1] = row(l, "ToolOutput") end
+  else
+    rows = text_rows(text, "ToolOutput")
+  end
+  return expanded and head(rows, FULL_MAX, false) or head(rows, PREVIEW_MAX, false)
+end
+
+-- Paragraph nodes as a card's report: padded the way its text is.
+local function report_node(paras)
+  local report = { direction = "column", padding = { 2, 12, 8, 0 } }
+  nodes.append(report, paras)
+  return report
+end
+
 -- A call `bone.ui.tool_views[name]` draws: its `title` (a line, or a list
 -- of them) in the window's font, and its `lines` in monospace under it;
--- or a `node` of its own.
-local function custom_card(item, content)
+-- with `output`, the result (or that text) the way other calls show theirs;
+-- or a `node` of its own. An error shows when nothing else is under it.
+local function custom_card(item, content, expanded)
   if content.node then return { content.node } end
   -- A list of lines, as the TUI tells them from one line.
   local title = content.title or item.name
@@ -462,20 +500,33 @@ local function custom_card(item, content)
     if i > 1 then rows[#rows + 1] = line_spans(t, "ToolName") end
   end
   for _, l in ipairs(content.lines or {}) do rows[#rows + 1] = line_spans(l, "ToolOutput") end
-  return { frame(line(dot(item), line_spans(title[1], "ToolName")), #rows > 0 and { band(rows) } or nil) }
+  local under = {}
+  if #rows > 0 then under[1] = band(rows) end
+  local text
+  if content.output then
+    text = type(content.output) == "string" and content.output or (item.done and td.text(item)) or nil
+  elseif item.is_error and #rows == 0 then
+    text = td.text(item)
+  end
+  if text then
+    local body, paras = result_nodes(item, text, expanded)
+    if body and #body > 0 then under[#under + 1] = band(body) end
+    if paras and #paras > 0 then under[#under + 1] = report_node(paras) end
+  end
+  local more = not expanded and #under > 0 and icons.node("chevron_right", { size = 12, hl = "Dim" }) or nil
+  return { frame(line(dot(item), line_spans(title[1], "ToolName"), nil, nil, more), #under > 0 and under or nil) }
 end
 
 -- A sub-agent: one line, what it does and at the right its name, model,
 -- step, tokens and time, live while it works (it works on after its call
 -- returns). Folded ("summary") that is all; otherwise its report, the
--- agent's last answer, under it.
-local function agent_card(item, expanded, width)
+-- agent's last answer, under it. `spec` is td.agent's { task, name }.
+local function agent_card(item, expanded, width, spec)
   local a, state = agents.call_state(item)
-  local args = args_of(item)
-  local name = a and a.name or (type(args.name) == "string" and args.name ~= "" and args.name) or "agent"
-  local task = type(args.task) == "string" and args.task:match("%S") and args.task:gsub("%s+", " ") or name
+  local name = a and a.name or spec.name or "agent"
+  local task = spec.task and spec.task:match("%S") and spec.task:gsub("%s+", " ") or name
   local title = {
-    { text = M.labels.subagent, hl = "ToolName", medium = true },
+    { text = "Agent", hl = "ToolName", medium = true },
     { text = "  " .. task, hl = "ToolPath" },
   }
   local meta = {}
@@ -530,21 +581,25 @@ end
 --- The nodes of one call: its title, then its body. `expanded`: all of the
 --- output, not the folded form.
 local function card(item, expanded, width)
-  local custom = bone.ui.tool_views[item.name]
-  local content = custom and custom(item, { width = width, region = "chat", tool_expanded = expanded })
-  if content then return custom_card(item, content) end
-  if item.name == "subagent" and not talks(item) then return agent_card(item, expanded, width) end
+  -- The tool's own view, if it has one; a sub-agent (its view's `agent`,
+  -- or a call that started an agent session) is drawn as one.
+  local ctx = { width = width, region = "chat", tool_expanded = expanded }
+  local content, has_view = td.view(item, ctx)
+  local spec = td.agent(item, ctx, content, has_view)
+  if spec then return agent_card(item, expanded, width, spec) end
+  if content then return custom_card(item, content, expanded) end
   local failed = item.is_error
   local a = args_of(item)
   local name = item.name
-  local label = (not item.done and M.running_labels[name]) or M.labels[name] or name
-  if name == "subagent" then label = a.list == true and "Listed agents" or "Messaged" end
+  local hint = td.hints(name)
+  local function cap(s) return type(s) == "string" and s ~= "" and (s:sub(1, 1):upper() .. s:sub(2)) or nil end
+  local label = (not item.done and (M.running_labels[name] or cap(hint.running)))
+    or M.labels[name] or cap(hint.summary) or name
   -- A background job the call started stands for it until it ends.
   local job = jobs.of(item)
   local job_state = job and jobs.state(job)
   -- Room for the label, the extras and the mark besides the path.
   local what = target(item, not expanded and math.min(60, math.max(24, width - 40)) or nil)
-  if name == "subagent" then what = a.list == true and "" or a.to end
   local title = { { text = label, hl = "ToolName", medium = true } }
   if what ~= "" then
     if name == "shell" then
@@ -566,8 +621,10 @@ local function card(item, expanded, width)
   local body, paras = nil, nil -- rows as one band; or nodes as they are
   local out = item.output or ""
   local ok = item.done and not failed
+  -- What other tools show: the result's display text, else its output.
+  local shown = td.text(item)
   if failed then
-    body = head_tail(text_rows(out, "ToolError"), expanded)
+    body = head_tail(text_rows(shown, "ToolError"), expanded)
   elseif job then
     if job_state == "failed" then extra(jobs.line(job, job_state):match("^%S+ %S+") or "failed", "ToolError") end
     if job_state == "running" then running_for(item, item) end
@@ -612,17 +669,22 @@ local function card(item, expanded, width)
       -- in the diff colors); the diff appears when the card is opened.
       if expanded then paras = diff_nodes(rows, EDIT_MAX, true) end
     end
-  elseif name == "subagent" then
-    if ok then
-      paras = {}
-      local opts = { size = md.small_size, indent = 12, redraw = function() bone.chat.redraw(item.index) end }
-      for i, n in ipairs(md.nodes(out, "ToolOutput", opts)) do
-        if not expanded and i > AGENT_MAX then break end
-        paras[#paras + 1] = n
+  else
+    -- Anything else: its other arguments as a short key=value preview at
+    -- the right; its output as JSON rows, Markdown when the tool says so,
+    -- else text, cut to FULL_MAX rows even when expanded.
+    local _, key = td.target(name, a)
+    if not td.hints(name).title then
+      for _, k in ipairs(KEYS) do
+        if type(a[k]) == "string" and a[k] ~= "" then key = k break end
       end
     end
-  elseif ok then
-    body = head(text_rows(out, "ToolOutput"), PREVIEW_MAX, expanded)
+    local rest = td.preview(name, a, { skip = key, max = not expanded and 32 or nil })
+    if rest ~= "" then
+      if not expanded then rest = cut_text(rest, math.max(math.floor(width / 3), 24)) end
+      extra(rest)
+    end
+    if ok then body, paras = result_nodes(item, shown, expanded) end
   end
 
   if item.done then started[tool_key(item)] = nil end
@@ -635,11 +697,12 @@ local function card(item, expanded, width)
   local under = {}
   if body and #body > 0 then under[1] = band(body) end
   if paras and #paras > 0 then
-    local report = { direction = "column", padding = { 2, 12, 8, 0 } }
     -- A report is paragraphs; a diff fills the card itself.
-    if name == "subagent" then nodes.append(report, paras) else report = nil end
-    under[#under + 1] = report
-    if not report then nodes.append(under, paras) end
+    if name == "write_file" or name == "edit_file" then
+      nodes.append(under, paras)
+    else
+      under[#under + 1] = report_node(paras)
+    end
   end
   -- A folded card with output under it shows the same mark the summary's
   -- line does, so a cut short (or "…") row reads as one you can open.
@@ -650,12 +713,12 @@ end
 
 -- ---- summaries -------------------------------------------------------------
 
--- Folded into a summary line: everything but starting a sub-agent, which
--- is a line of its own (messaging one, or listing them, folds). Edits fold
--- too, counted: the line ends "edited 5 files (+34 -234)", the counts in
--- the diff colors; a click opens the run, and each edit its diff.
-local function foldable(t)
-  return t.name ~= "subagent" or talks(t)
+-- Folded into a summary line: everything but a sub-agent (td.agent) or a
+-- call whose view says fold = false, which are lines of their own. Edits
+-- fold too, counted: the line ends "edited 5 files (+34 -234)", the counts
+-- in the diff colors; a click opens the run, and each edit its diff.
+local function foldable(t, width)
+  return td.folds(t, { width = width })
 end
 
 -- The phrase a tool view gives a call for summary lines ("loaded the money
@@ -663,10 +726,8 @@ end
 -- many = "loaded %d skills" too, its second result, calls that differ are
 -- said as one phrase.
 local function own_phrase(t, width)
-  local view = bone.ui.tool_views[t.name]
-  if not view then return nil end
-  local ok, content = pcall(view, t, { summary = true, region = "chat", width = width })
-  local s = ok and type(content) == "table" and content.summary or nil
+  local content = td.view(t, { summary = true, region = "chat", width = width })
+  local s = content and content.summary or nil
   if type(s) ~= "string" or s == "" then return nil end
   local many = content.many
   return s, type(many) == "string" and many:find("%d", 1, true) and many or nil
@@ -750,15 +811,11 @@ local function summary(calls, width)
         return { said(verb .. " "),
           { text = cut(command, COMMAND_MAX), hl = "ToolArgs", font = "mono", size = md.small_size - 1 } }
       end)
-    elseif t.name == "subagent" and type(args_of(t).to) == "string" then
-      bump("message", t, function(s)
-        return { said("messaged " .. (s.n == 1 and args_of(s.first).to or plural(s.n, "agent"))) }
-      end, args_of(t).to)
-    elseif t.name == "subagent" then
-      bump("agents", t, function() return { said("listed agents") } end)
     else
+      -- The tool's own phrase (display.summary / display.running), else
+      -- "called <name>"; a lone call says what it was about.
       bump("tool:" .. t.name, t, function(s)
-        return { said((s.running and "calling " or "called ") .. t.name .. (s.n > 1 and " " .. s.n .. " times" or "")) }
+        return { said(td.phrase(t.name, args_of(s.first), s.n, s.running)) }
       end)
     end
   end
@@ -798,18 +855,18 @@ end
 --- edits, reasoning aside); nil for the rest; false when this
 --- call is not folded. A click on the line opens every call of it.
 local function summary_nodes(item, width)
-  if not item.index or not foldable(item) then return false end
+  if not item.index or not foldable(item, width) then return false end
   local i = item.index - 1
   local before = bone.chat.item(i)
   while before and before.kind == "reasoning" do
     i = i - 1
     before = bone.chat.item(i)
   end
-  if before and before.kind == "tool" and foldable(before) then return nil end
+  if before and before.kind == "tool" and foldable(before, width) then return nil end
   local stretch = {}
   for _, t in ipairs(bone.chat.items({ around = item.index, from = item.index, kind = { "tool", "reasoning" } })) do
     if t.kind == "tool" then
-      if not foldable(t) then break end
+      if not foldable(t, width) then break end
       stretch[#stretch + 1] = t
     end
   end

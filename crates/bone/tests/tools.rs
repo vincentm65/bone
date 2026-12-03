@@ -83,17 +83,16 @@ async fn standard_tool_views_follow_the_detail_level() {
             "      ╰ hi",
             "",
             "    web_search rust ratatui",
-            "r1",
-            "r2",
-            "r3",
-            "r4",
-            "r5",
-            "⋮ +2 more lines (click or ctrl+t)",
+            "      │ r1",
+            "      │ r2",
+            "      │ r3",
+            "      │ r4",
+            "      ╰ ⋮ +3 lines (click or ctrl+t)",
             "",
             "    edit_file a.rs (+2 −1)",
             "      ⋮ +3 diff rows (click or ctrl+t)",
             "",
-            "  ✕ grep",
+            "  ✕ grep foo",
             "      │ no such dir",
             "      ╰ second",
         ])
@@ -104,7 +103,7 @@ async fn standard_tool_views_follow_the_detail_level() {
     for want in [
         "    read_file src/main.rs (lines 1-3, 3 read)\n      1   fn main() {\n      2   }\n      3   x",
         "      │ c\n      │ d\n      │ e\n      │ f\n      ╰ g",
-        "r5\nr6\nr7\n",
+        "      │ r5\n      │ r6\n      ╰ r7",
         "    edit_file a.rs (+2 −1)\n        -     old();\n        +     new();\n        +     more();",
     ] {
         assert!(full.contains(want), "{want:?} in\n{full}");
@@ -196,6 +195,7 @@ const REPORT: &str = "Implemented `session/active` in **bone-proto** and **bone-
 const SUBAGENT_TOOL: &str = r#"
 bone.tool.register { name = "subagent", run = function(args, ctx)
   if args.error then return nil, args.error end
+  if args.to then return "Delivered to " .. args.to .. "." end
   local info = assert(bone.session.create({
     title = args.task,
     owner = { session_id = ctx.session_id, call_id = ctx.call_id, name = args.name },
@@ -206,9 +206,24 @@ bone.tool.register { name = "subagent", run = function(args, ctx)
 end }
 "#;
 
+// The subagent plugin's view, in short: starting an agent draws the agent
+// (`agent`); a message is a call with its answer under it (`output`) that
+// folds into summaries.
+const SUBAGENT_VIEW: &str = r#"
+bone.ui.tool_views.subagent = function(item, ctx)
+  local a = item.arguments
+  if type(a.to) == "string" then
+    if ctx.summary then return { summary = "messaged " .. a.to, many = "messaged %d agents" } end
+    return { title = { { "message", "ToolName" }, { " " .. a.to, "ToolArgs" } }, output = true }
+  end
+  return { agent = true }
+end
+"#;
+
 async fn subagent_report(width: u16) -> (Bone, Tui) {
     let bone = Bone::setup()
         .core_lua(SUBAGENT_TOOL)
+        .tui_lua(SUBAGENT_VIEW)
         .reply(Reply::call(
             "subagent",
             json!({"task": "Expose active sessions", "name": "implementer"}),
@@ -273,6 +288,7 @@ async fn subagent_reports_have_a_task_header_and_a_markdown_preview() {
 async fn a_failed_subagent_call_shows_its_whole_report() {
     let bone = Bone::setup()
         .core_lua(SUBAGENT_TOOL)
+        .tui_lua(SUBAGENT_VIEW)
         .reply(Reply::call(
             "subagent",
             json!({"name": "", "error": REPORT}),
@@ -296,6 +312,39 @@ async fn a_failed_subagent_call_shows_its_whole_report() {
     assert!(!text.contains('⋮'), "{text}");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_view_with_output_shows_the_result_and_folds() {
+    for (detail, want) in [
+        ("rows", "message alpha"),
+        ("summary", "    Messaged alpha, ran 1 shell command"),
+    ] {
+        let bone = Bone::setup()
+            .core_lua(SUBAGENT_TOOL)
+            .tui_lua(&format!(
+                "{SUBAGENT_VIEW}\nbone.o.tool_detail = \"{detail}\""
+            ))
+            .reply(
+                Reply::call("subagent", json!({"to": "alpha", "message": "hi"}))
+                    .and_call("shell", json!({"command": "true"})),
+            )
+            .reply(Reply::text("Done."))
+            .start()
+            .await;
+        let mut tui = bone.tui_sized(80, 30).await;
+        tui.send("go");
+        tui.wait_text("Done.").await;
+        let screen = tui
+            .wait_until(want, |s| s.lines().any(|l| l.contains(want)))
+            .await;
+        if detail == "rows" {
+            assert!(screen.contains("Delivered to alpha."), "{screen}");
+            assert!(!screen.contains('✓'), "{screen}");
+        } else {
+            assert!(!screen.contains("Delivered"), "{screen}");
+        }
+    }
+}
+
 fn hold(name: &str) -> String {
     format!("until [ -e {name} ]; do sleep 0.02; done")
 }
@@ -309,6 +358,7 @@ async fn a_subagent_header_opens_the_running_session() {
     let gate = Gate::new();
     let bone = Bone::setup()
         .core_lua(SUBAGENT_TOOL)
+        .tui_lua(SUBAGENT_VIEW)
         .reply(Reply::call(
             "subagent",
             json!({"task": "Find callers", "name": "reviewer"}),
