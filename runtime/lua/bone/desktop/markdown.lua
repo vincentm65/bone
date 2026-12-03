@@ -105,11 +105,75 @@ local function table_widths(rows, size)
   return widths
 end
 
+-- ---- images in the text: ![description](path or URL) ------------------------
+-- The parser reads `![a](b)` as a "!" then a link. The core (its Lua,
+-- show_image.attach in core.lua: it has the files, also for a phone) makes
+-- the picture an attachment; until then a line says it is coming. Kept by
+-- source, for every reply that shows it.
+local pictures = {} -- src -> { ref } | { error } | { waiting = { redraw, ... } }
+local PIC_W, PIC_H = 480, 360
+
+-- Spans without their images, and the images: { src, alt }.
+local function take_images(spans)
+  local rest, found, i = {}, {}, 1
+  while i <= #spans do
+    local s, nx = spans[i], spans[i + 1]
+    if nx and nx.link and not s.link and not s.code and (s.text or ""):sub(-1) == "!" then
+      if #s.text > 1 then
+        local copy = {}
+        for k, v in pairs(s) do copy[k] = v end
+        copy.text = s.text:sub(1, -2)
+        rest[#rest + 1] = copy
+      end
+      found[#found + 1] = { src = nx.link, alt = nx.text }
+      i = i + 2
+    else
+      rest[#rest + 1] = s
+      i = i + 1
+    end
+  end
+  local any = false
+  for _, s in ipairs(rest) do any = any or (s.text or ""):match("%S") ~= nil end
+  return any and rest or {}, found
+end
+
+local function picture(src, alt, redraw)
+  local p = pictures[src]
+  if not p then
+    p = { waiting = {} }
+    pictures[src] = p
+    bone.rpc.call("show_image.attach", { path = src }, function(ref, err)
+      if type(ref) == "table" and ref.id then p.ref = ref else p.error = tostring(err or "no picture") end
+      local waiting = p.waiting
+      p.waiting = nil
+      for _, r in ipairs(waiting) do pcall(r) end
+      bone.gui.invalidate()
+    end)
+  end
+  if p.waiting and redraw then p.waiting[#p.waiting + 1] = redraw end
+  local name = (alt ~= nil and alt ~= "") and alt or src
+  local ref = p.ref
+  local w, h = ref and tonumber(ref.width) or 0, ref and tonumber(ref.height) or 0
+  if ref and w > 0 and h > 0 then
+    local k = math.min(1, PIC_W / w, PIC_H / h)
+    return style.finish({
+      width = math.max(1, math.floor(w * k)), height = math.max(1, math.floor(h * k)),
+      radius = style.radius.md, cursor = "pointer", role = "image",
+      label = name .. ", click to open",
+      on_click = function() bone.gui.preview({ id = ref.id, name = name, width = w, height = h }) end,
+      image = { id = ref.id, width = w, height = h, fit = "contain" },
+    })
+  end
+  local say = p.error and ("[Image: " .. name .. " · " .. p.error .. "]") or ("Loading image: " .. name .. "…")
+  return { text = say, hl = "Dim", size = M.small_size, selectable = true }
+end
+
 -- `text` as paragraphs: { spans, size, font, gap, indent, band, scroll }.
 -- `id` names what scrolls sideways in it (a code block, a table): with
 -- none, code wraps and a table is cut at the pane's edge. `width` is the
 -- text's, in pixels, where it is the chat's: a table wider fades at its edge.
-local function paragraphs(text, group, id, width)
+-- `redraw` draws the text again (an image that came).
+local function paragraphs(text, group, id, width, redraw)
   group = group or "Normal"
   local out, gap, scrolls = {}, 0, 0
   local function scroll_id()
@@ -124,7 +188,14 @@ local function paragraphs(text, group, id, width)
   local last
   for _, b in ipairs(bone.markdown.parse(text)) do
     local k = b.kind
-    if k == "paragraph" and last == "paragraph" and #out > 0 then
+    local found
+    if k == "paragraph" or k == "item" or k == "quote" then
+      b.spans, found = take_images(b.spans or {})
+      if #b.spans == 0 and #found > 0 then k = "images" end
+    end
+    if k == "images" then
+      -- (drawn below)
+    elseif k == "paragraph" and last == "paragraph" and #out > 0 then
       local prev = out[#out].spans
       prev[#prev + 1] = { text = " ", hl = group }
       for _, s in ipairs(M.spans(b.spans, group)) do prev[#prev + 1] = s end
@@ -237,6 +308,10 @@ local function paragraphs(text, group, id, width)
     elseif k == "blank" then
       gap = gap + 6
     end
+    for _, f in ipairs(found or {}) do
+      add({ node = picture(f.src, f.alt, redraw), gap = 6 })
+      k = "images"
+    end
     last = k
   end
   return out
@@ -273,7 +348,7 @@ end
 function M.nodes(text, group, opts)
   opts = opts or {}
   local out = {}
-  for _, p in ipairs(paragraphs(text, group, opts.id, opts.width)) do
+  for _, p in ipairs(paragraphs(text, group, opts.id, opts.width, opts.redraw)) do
     if p.node then
       p.node.margin = { p.gap or 0, 0, 0, opts.indent or 0 }
       out[#out + 1] = style.finish(p.node)
