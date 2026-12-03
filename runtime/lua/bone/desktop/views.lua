@@ -105,8 +105,9 @@ local function images(item, out)
     local open = function() bone.gui.preview(image) end
     if w > 0 and h > 0 and (image.id or image.path) then
       local k = math.min(1, THUMB_W / w, THUMB_H / h)
+      -- No wider than the bubble (a phone's is narrow); the height follows.
       out[#out + 1] = style.finish({
-        width = math.max(1, math.floor(w * k)), height = math.max(1, math.floor(h * k)),
+        width = math.max(1, math.floor(w * k)), max_width = "100%", aspect_ratio = w / h, shrink = 1,
         radius = style.radius.md, margin = { #out > 0 and 6 or 0, 0, 0, 0 },
         cursor = "pointer", on_click = open, role = "image",
         label = ("%s · %d×%d, click to open"):format(name, w, h),

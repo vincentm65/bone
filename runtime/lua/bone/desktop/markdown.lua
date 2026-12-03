@@ -156,8 +156,9 @@ local function picture(src, alt, redraw)
   local w, h = ref and tonumber(ref.width) or 0, ref and tonumber(ref.height) or 0
   if ref and w > 0 and h > 0 then
     local k = math.min(1, PIC_W / w, PIC_H / h)
+    -- No wider than the text (a phone's is narrow); the height follows.
     return style.finish({
-      width = math.max(1, math.floor(w * k)), height = math.max(1, math.floor(h * k)),
+      width = math.max(1, math.floor(w * k)), max_width = "100%", aspect_ratio = w / h, shrink = 1,
       radius = style.radius.md, cursor = "pointer", role = "image",
       label = name .. ", click to open",
       on_click = function() bone.gui.preview({ id = ref.id, name = name, width = w, height = h }) end,
