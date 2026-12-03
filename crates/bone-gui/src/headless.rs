@@ -100,6 +100,8 @@ pub struct Headless {
     pub copied: Option<String>,
     pub repaint: Duration,
     pub painted: Vec<(String, Rect)>,
+    /// Where each image was drawn in the last frame.
+    pub pictures: Vec<Rect>,
     pub boxes: Vec<Rect>,
     pub fills: Vec<(Rect, [u8; 4])>,
     pub fill_clips: Vec<Rect>,
@@ -124,6 +126,7 @@ impl Headless {
             copied: None,
             repaint: Duration::MAX,
             painted: Vec::new(),
+            pictures: Vec::new(),
             boxes: Vec::new(),
             fills: Vec::new(),
             fill_clips: Vec::new(),
@@ -149,6 +152,7 @@ impl Headless {
         let out = self.gui.frame(input, &mut self.backend);
         self.ui_secs = started.elapsed().as_secs_f64();
         self.painted.clear();
+        self.pictures.clear();
         self.boxes.clear();
         self.fills.clear();
         self.fill_clips.clear();
@@ -157,6 +161,7 @@ impl Headless {
                 Shape::Text { at, text, .. } => {
                     self.painted.push((text.text.clone(), text.rect_at(*at)));
                 }
+                Shape::Image { rect, .. } => self.pictures.push(*rect),
                 Shape::Rect { rect, fill, .. } if fill.3 > 0 => {
                     self.boxes.push(*rect);
                     self.fills.push((*rect, [fill.0, fill.1, fill.2, fill.3]));
