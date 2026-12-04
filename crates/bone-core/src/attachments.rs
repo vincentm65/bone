@@ -62,35 +62,6 @@ impl AttachmentStore {
         self.upload_bytes(&bytes, name)
     }
 
-    /// Uploads a local image file by path (absolute or `~/`).
-    pub fn upload_file(&self, path: &str, name: &str) -> Result<ImageAttachment, String> {
-        let file = match (path.strip_prefix("~/"), bone_lua::sys::home_dir()) {
-            (Some(rest), Some(home)) => home.join(rest),
-            _ => PathBuf::from(path),
-        };
-        if !file.is_absolute() {
-            return Err(format!("image path must be absolute: {path}"));
-        }
-        let mut bytes = Vec::new();
-        std::fs::File::open(&file)
-            .and_then(|f| {
-                f.take(bone_media::MAX_IMAGE_BYTES as u64 + 1)
-                    .read_to_end(&mut bytes)
-            })
-            .map_err(|e| format!("cannot read {}: {e}", file.display()))?;
-        if bytes.len() > bone_media::MAX_IMAGE_BYTES {
-            return Err("image exceeds the 20 MiB limit".into());
-        }
-        let name = if name.is_empty() {
-            file.file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default()
-        } else {
-            name.to_owned()
-        };
-        self.upload_bytes(&bytes, &name)
-    }
-
     pub fn upload_bytes(&self, bytes: &[u8], name: &str) -> Result<ImageAttachment, String> {
         let png = bone_media::normalize(bytes)?;
         let id = sha256::hex(&sha256::digest(&png.bytes));
@@ -243,23 +214,6 @@ mod tests {
             panic!()
         };
         assert_eq!(images[0].data.as_deref(), Some(data.as_str()));
-    }
-
-    #[test]
-    fn uploads_a_file_by_path() {
-        let (dir, store, data) = fixture();
-        let file = dir.path().join("chart.png");
-        std::fs::write(&file, STANDARD.decode(&data).unwrap()).unwrap();
-        let image = store.upload_file(file.to_str().unwrap(), "").unwrap();
-        assert_eq!(image.name, "chart.png");
-        assert_eq!((image.width, image.height), (2, 1));
-        assert_eq!(image.id, store.upload(&data, "x").unwrap().id);
-        assert!(store.upload_file("chart.png", "").is_err());
-        assert!(
-            store
-                .upload_file(dir.path().join("missing.png").to_str().unwrap(), "")
-                .is_err()
-        );
     }
 
     #[test]

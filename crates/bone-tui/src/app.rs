@@ -520,7 +520,6 @@ impl App {
                     let params = AttachmentUploadParams {
                         data: base64::engine::general_purpose::STANDARD.encode(bytes),
                         name,
-                        path: None,
                     };
                     app.request::<AttachmentUpload>(params, move |app, result| {
                         app.composer.finish_read(buf, epoch);

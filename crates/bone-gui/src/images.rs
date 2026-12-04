@@ -109,7 +109,6 @@ impl Gui {
                 let params = AttachmentUploadParams {
                     data: base64::engine::general_purpose::STANDARD.encode(bytes),
                     name,
-                    path: None,
                 };
                 gui.request::<AttachmentUpload>(params, move |gui, r| {
                     gui.image_reads -= 1;

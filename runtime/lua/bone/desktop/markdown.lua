@@ -107,10 +107,10 @@ end
 
 -- ---- images in the text: ![description](/path) or a path on its own line ---
 -- The parser reads `![a](b)` as a "!" then a link. Only local files (an
--- absolute or ~/ path): the core reads the file (attachment/upload with a
--- path: it has the files, also for a phone) and makes it an attachment;
--- until then a line says it is coming. Kept by source, for every reply that
--- shows it; a failed one is tried again a little later.
+-- absolute or ~/ path): core Lua (`image/attach` in runtime/core/defaults.lua:
+-- it has the files, also over SSH and on phones) reads the file and uploads it
+-- as an attachment; until then a line says it is coming. Kept by source, for
+-- every reply that shows it; a failed one is tried again a little later.
 local pictures = {} -- src -> { ref } | { error, at } | { waiting = { redraw, ... } }
 local PIC_W, PIC_H = 480, 360
 local RETRY_MS = 5000
@@ -163,7 +163,7 @@ local function picture(src, alt, redraw)
   if not p then
     p = { waiting = {} }
     pictures[src] = p
-    bone.request("attachment/upload", { path = src }, function(ref, err)
+    bone.rpc.call("image/attach", { path = src }, function(ref, err)
       if type(ref) == "table" and ref.id then
         p.ref = ref
       else

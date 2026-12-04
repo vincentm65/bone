@@ -790,3 +790,84 @@ end)
     );
     assert!(!messages.iter().any(|m| m["content"].is_array()));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn lua_image_attach_reads_local_files_and_validates() {
+    let bone = launch(vision(true)).await;
+    let client = rpc(&bone.server).await;
+    let call = |path: &str| {
+        client.request::<LuaCall>(LuaCallParams {
+            name: "image/attach".into(),
+            args: json!({ "path": path }),
+            session_id: None,
+            cwd: None,
+        })
+    };
+
+    let png_bytes = png();
+    let img_path = bone.work_path("chart.png");
+    std::fs::write(&img_path, &png_bytes).unwrap();
+    let attached = call(img_path.to_str().unwrap()).await.unwrap();
+    assert_eq!(attached["name"], "chart.png");
+    assert_eq!(attached["width"], 3);
+    assert_eq!(attached["height"], 2);
+    let id = attached["id"].as_str().unwrap().to_owned();
+    let read = client
+        .request::<bone_proto::methods::AttachmentRead>(bone_proto::methods::AttachmentReadParams {
+            id,
+        })
+        .await
+        .unwrap();
+    assert_eq!(STANDARD.decode(read.data).unwrap(), png_bytes);
+
+    // Exercise multi-chunk base64 (> 48 KiB) and varying byte lengths mod 3.
+    let mut rgba = vec![0u8; 200 * 200 * 4];
+    for (i, b) in rgba.iter_mut().enumerate() {
+        *b = ((i * 73 + (i >> 3) * 19) & 0xff) as u8;
+    }
+    let big_png = bone_media::from_rgba(200, 200, &rgba).unwrap().bytes;
+    assert!(big_png.len() > 49_152, "expected multi-chunk PNG");
+    let big_path = bone.work_path("big.png");
+    std::fs::write(&big_path, &big_png).unwrap();
+    let big = call(big_path.to_str().unwrap()).await.unwrap();
+    assert_eq!(
+        (big["width"].as_u64(), big["height"].as_u64()),
+        (Some(200), Some(200))
+    );
+    let big_read = client
+        .request::<bone_proto::methods::AttachmentRead>(bone_proto::methods::AttachmentReadParams {
+            id: big["id"].as_str().unwrap().to_owned(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(STANDARD.decode(big_read.data).unwrap(), big_png);
+
+    let err = call("chart.png").await.unwrap_err().to_string();
+    assert!(err.contains("absolute"), "{err}");
+
+    let missing = bone.work_path("missing.png");
+    let err = call(missing.to_str().unwrap())
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("cannot read"), "{err}");
+
+    let bogus = bone.work_path("bogus.png");
+    std::fs::write(&bogus, b"not an image").unwrap();
+    assert!(call(bogus.to_str().unwrap()).await.is_err());
+
+    let oversized = bone.work_path("huge.png");
+    std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(true)
+        .write(true)
+        .open(&oversized)
+        .unwrap()
+        .set_len(bone_media::MAX_IMAGE_BYTES as u64 + 1)
+        .unwrap();
+    let err = call(oversized.to_str().unwrap())
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("20 MiB"), "{err}");
+}

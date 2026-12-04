@@ -607,13 +607,10 @@ impl Core {
             AttachmentUpload::METHOD => {
                 let p = decode::<AttachmentUpload>(params)?;
                 let store = self.inner.attachments.clone();
-                let image = tokio::task::spawn_blocking(move || match &p.path {
-                    Some(path) => store.upload_file(path, &p.name),
-                    None => store.upload(&p.data, &p.name),
-                })
-                .await
-                .map_err(RpcError::internal)?
-                .map_err(RpcError::invalid_params)?;
+                let image = tokio::task::spawn_blocking(move || store.upload(&p.data, &p.name))
+                    .await
+                    .map_err(RpcError::internal)?
+                    .map_err(RpcError::invalid_params)?;
                 Ok(serde_json::to_value(image).unwrap())
             }
             AttachmentRead::METHOD => {

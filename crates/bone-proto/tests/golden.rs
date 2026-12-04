@@ -228,7 +228,6 @@ fn requests() {
         AttachmentUploadParams {
             data: "cG5n".into(),
             name: "Screenshot".into(),
-            path: None,
         },
         ImageAttachment {
             id: "a".repeat(64),
