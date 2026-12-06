@@ -489,12 +489,10 @@ async fn images_in_the_prompt_and_the_clipboard() {
     g.wait_for(Duration::from_secs(5), shown).await.unwrap();
     until(&mut g, |g| !g.pictures.is_empty()).await;
     let at = *g.pictures.first().expect("the image's thumbnail");
+    // Open large, the image has a bar under it with a Close button.
+    let large = |g: &Headless| g.painted.iter().any(|(t, _)| t == "Close");
+    assert!(!large(&g), "a Close button before the click");
     g.click_at(at.center().x, at.center().y);
-    let large = |g: &Headless| {
-        g.painted
-            .iter()
-            .any(|(t, _)| t.contains("click or esc to close"))
-    };
     until(&mut g, |g| large(g)).await;
     assert!(large(&g), "a click on the thumbnail did not open it large");
     g.key(bone_gui::Key::Escape, bone_gui::Modifiers::NONE);

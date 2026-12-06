@@ -142,32 +142,180 @@ end
 
 -- ---- an image, large (bone.gui.preview) -----------------------------------------
 
+-- It opens fitted to the window. Double-click (a double tap) goes between
+-- that and 100% at that spot; ctrl+wheel, + and - zoom, 0 fits it again;
+-- a drag or the wheel (a finger's swipe) moves it. Copy and Save take the
+-- original file, not the picture on screen. A click beside it closes it.
+
 local preview -- the image open: an item's images[i]
+local view    -- { k, x, y }: its zoom and top left once zoomed; nil: fitted
+local grab    -- the pointer at the last step of a drag
+local area    -- { w, h }: the room it had when last drawn
+local pointer -- { x, y }: the pointer in the window, for the wheel's zoom
+local BAR, MAX_ZOOM = 56, 8
 
 local function close_preview()
-  preview = nil
+  preview, view, grab = nil, nil, nil
   bone.gui.invalidate()
+end
+
+-- Its zoom and top left, kept on screen (a side smaller than the room is
+-- centered), and the zoom that fits it.
+local function placed()
+  local w, h = preview.width, preview.height
+  local fit = math.min(1, area.w * 0.92 / w, area.h * 0.92 / h)
+  local k = math.max(fit, view and view.k or fit)
+  local function axis(at, size, room)
+    if size <= room then return (room - size) / 2 end
+    return math.min(0, math.max(room - size, at))
+  end
+  return k, axis(view and view.x or 0, w * k, area.w), axis(view and view.y or 0, h * k, area.h), fit
+end
+
+-- Zoom to `to`, the point (px, py) of the room (default its middle) staying put.
+local function zoom(to, px, py)
+  local k, x, y, fit = placed()
+  px, py = px or area.w / 2, py or area.h / 2
+  to = math.max(fit, math.min(MAX_ZOOM, to))
+  view = to > fit * 1.001 and { k = to, x = px - (px - x) * to / k, y = py - (py - y) * to / k } or nil
+  bone.gui.invalidate()
+end
+
+local function pan(dx, dy)
+  if not view then return end
+  local k, x, y = placed()
+  view = { k = k, x = x + dx, y = y + dy }
+  bone.gui.invalidate()
+end
+
+-- ---- copy and save --------------------------------------------------------------
+-- Both run a shell command in the app, which has the clipboard and the files
+-- (the core may be another machine): the original's bytes come from the
+-- core as base64 (attachment/read) and `base64 -d` writes them out.
+
+local function quote(s) return "'" .. s:gsub("'", "'\\''") .. "'" end
+
+-- done(command, stdin, ext): a command that prints the image's bytes.
+local function original(image, done)
+  if not image.id then
+    return done("cat " .. quote(image.path), nil, (image.path:match("%.(%w+)$") or "png"):lower())
+  end
+  bone.request("attachment/read", { id = image.id }, function(r, err)
+    if type(r) ~= "table" or type(r.data) ~= "string" then
+      return bone.notify("cannot read the image: " .. tostring(type(err) == "table" and err.message or err), "error")
+    end
+    local head = r.data:sub(1, 4)
+    done("base64 -d", r.data, head == "/9j/" and "jpg" or head == "UklG" and "webp" or "png")
+  end)
+end
+
+local function run(cmd, stdin, ok, fail)
+  bone.system(cmd, { stdin = stdin }, function(r, err)
+    if r and r.code == 0 then return bone.notify(ok) end
+    bone.notify(fail .. ": " .. tostring(r and (r.stderr ~= "" and r.stderr or "exit " .. tostring(r.code)) or err), "error")
+  end)
+end
+
+-- The command that puts an image of type `mime` on the clipboard, if there is one.
+local function clipboard(mime)
+  if os.getenv("WAYLAND_DISPLAY") then return "wl-copy --type " .. mime end
+  if os.getenv("DISPLAY") then return "xclip -selection clipboard -t " .. mime .. " -i" end
+end
+
+local function copy_image(image)
+  if not clipboard("") then return bone.notify("no clipboard to copy an image to here", "error") end
+  original(image, function(cmd, stdin, ext)
+    -- The clipboard tool stays behind to serve it: away from bone's pipes.
+    local to = clipboard("image/" .. (ext == "jpg" and "jpeg" or ext))
+    run(cmd .. " | " .. to .. " >/dev/null 2>&1", stdin, "image copied", "cannot copy the image")
+  end)
+end
+
+local function save_image(image)
+  original(image, function(cmd, stdin, ext)
+    local name = (image.name or "image"):match("([^/\\]+)$") or "image"
+    if not name:match("%.%w+$") then name = name .. "." .. ext end
+    bone.gui.save_file({ title = "Save image", name = name }, function(path)
+      if path then run(cmd .. " > " .. quote(path), stdin, "saved " .. path, "cannot save the image") end
+    end)
+  end)
+end
+
+local function preview_key(key)
+  if key == "esc" or key == "q" then close_preview()
+  elseif key == "+" or key == "=" then zoom(placed() * 1.25)
+  elseif key == "-" then zoom(placed() / 1.25)
+  elseif key == "0" then zoom(0)
+  elseif key == "ctrl+c" then copy_image(preview)
+  elseif key == "ctrl+s" then save_image(preview)
+  end
+  return true
 end
 
 local function preview_overlay(ctx)
   if not preview then return nil end
-  local w, h = preview.width or 640, preview.height or 480
-  local k = math.min(1, ctx.width * 0.9 / w, (ctx.height - 100) * 0.9 / h)
+  preview.width, preview.height = preview.width or 640, preview.height or 480
+  area = { w = ctx.width, h = math.max(1, ctx.height - BAR) }
+  local w, h = preview.width, preview.height
+  local k, x, y = placed()
   local name = preview.name or "image"
+  local phone = bone.api_info().os == "android"
+  -- What Copy or Save said: the toast is under this, so the bar says it.
+  local said = bone.gui.status()
+  if said and said.text ~= "" and said.age_ms < 4000 then
+    bone.gui.invalidate(4000 - said.age_ms + 20)
+  else
+    said = nil
+  end
+  local function button(label, fn)
+    return widgets.button(label, fn, false, false, { padding = { 5, 12 }, size = style.size.caption, focusable = false })
+  end
   return {
     position = "absolute", left = 0, right = 0, top = 0, bottom = 0, z = 15, block_input = true,
-    bg = style.scrim.image, direction = "column", justify = "center", align = "center", gap = 10,
-    cursor = "pointer", on_click = close_preview, autofocus = true, focus = {},
-    role = "dialog", label = name .. ", click or esc to close",
-    on_key = function(key)
-      if key == "esc" or key == "q" or key == "enter" or key == "space" then close_preview() end
-      return true
-    end,
-    finish({ width = math.floor(w * k), height = math.floor(h * k), radius = style.radius.lg,
-      shadow = style.shadow.big, role = "image", label = name,
-      image = { id = preview.id, path = preview.path, width = w, height = h, fit = "contain" } }),
-    { text = name .. " · " .. w .. "×" .. h, hl = "Dim", size = style.size.caption },
-    { text = "click or esc to close", hl = "Dim", size = style.size.small },
+    bg = style.scrim.image, autofocus = true, focus = {}, on_key = preview_key,
+    role = "dialog", label = name .. ", esc to close",
+    {
+      id = "image-viewer", position = "absolute", left = 0, top = 0, right = 0, bottom = BAR, overflow = "hidden",
+      cursor = view and (grab and "grabbing" or "grab") or nil, focus = {}, on_key = preview_key,
+      on_click = function(p)
+        if p.x < x or p.y < y or p.x > x + w * k or p.y > y + h * k then close_preview() end
+      end,
+      on_double_click = function(p)
+        local now, _, _, fit = placed()
+        zoom(now > fit * 1.001 and fit or (fit < 1 and 1 or 2), p.x, p.y)
+      end,
+      -- A press is where it is in the room; a drag's step, where it is in the window.
+      on_press = function(p)
+        local r = bone.gui.rect("image-viewer") or { x = 0, y = 0 }
+        grab = { x = r.x + p.x, y = r.y + p.y }
+      end,
+      on_release = function() grab = nil bone.gui.invalidate() end,
+      on_drag = function(p)
+        if grab then pan(p.x - grab.x, p.y - grab.y) end
+        grab = p
+      end,
+      -- A notch of the wheel is about 240: ctrl and a notch zoom by about 1.2,
+      -- the spot under the pointer staying put.
+      on_scroll = function(dy, m)
+        if not m.ctrl then return pan(m.dx or 0, dy) end
+        local r, p = bone.gui.rect("image-viewer"), pointer
+        zoom(k * math.exp(math.max(-0.7, math.min(0.7, dy / 1200))), r and p and p.x - r.x, r and p and p.y - r.y)
+      end,
+      finish({ position = "absolute", left = x, top = y, width = w * k, height = h * k,
+        radius = not view and style.radius.lg or nil, shadow = style.shadow.big, role = "image", label = name,
+        image = { id = preview.id, path = preview.path, width = w, height = h, fit = "fill" } }),
+    },
+    {
+      position = "absolute", left = 0, right = 0, bottom = 0, height = BAR, padding = { 0, 16 },
+      direction = "row", align = "center", gap = 8,
+      -- The text takes the room left, so the buttons stay put as it changes.
+      { text = said and said.text or ("%s · %d×%d · %d%%"):format(name, w, h, math.floor(k * 100 + 0.5)),
+        hl = said and said.error and "ErrorMsg" or "Dim",
+        size = style.size.caption, text_overflow = "ellipsis", grow = 1, shrink = 1, margin = { 0, 8, 0, 0 } },
+      not phone and clipboard("") and button("Copy", function() copy_image(preview) end) or nil,
+      not phone and button("Save", function() save_image(preview) end) or nil,
+      button("Close", close_preview),
+    },
   }
 end
 
@@ -205,9 +353,12 @@ end
 function M.setup()
   --- Open an image attachment (an item's images[i]) large over the window.
   function bone.gui.preview(image)
-    preview = image
+    preview, view, grab = image, nil, nil
     bone.gui.invalidate()
   end
+  bone.on("mouse", function(ev)
+    if preview and ev.px then pointer = { x = ev.px, y = ev.py } end
+  end)
   bone.on("ask/requested", function(ev)
     add_ask(ev.ask_id, ev.question)
     bone.gui.invalidate()
