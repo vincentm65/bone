@@ -95,7 +95,7 @@ The model can also use `read_file` to view PNG, JPEG and WebP files on the core 
 | `/provider` | open the Providers page in `/config` |
 | `/tui`, `/tui use NAME`, `/tui create NAME [bare]`, `/tui delete NAME` | choose the built-in standard or bare library (read-only) or one of yours; create one that starts from standard (or bare) and holds only your changes, or move an inactive one aside |
 | `/new`, `/clear` | start a new session |
-| `/archive` | move this conversation to History and start a new session |
+| `/archive` | move this conversation to Archived (hidden from the active list, not deleted) and start a new session |
 | `/term [command]`, `/terminal [command]`, `/term close` | **term plugin:** open a terminal panel on the TUI's machine (Unix), or close it and stop its program |
 | `/sessions`, `/resume` | pick a session to open |
 | `/where` | show the current session's title and directory |
