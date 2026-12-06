@@ -1,9 +1,8 @@
--- Terminals (/term, ctrl+]) for the GUI: a shell, or any command, in a
+-- Terminals (/term, ctrl+]) for the TUI and the GUI: a shell, or any command, in a
 -- pseudo-terminal (bone.job with pty), drawn as a panel's content. It is
 -- the term plugin's module, over shared APIs only.
 --
--- A shell, or any command, in a pseudo-terminal,
--- drawn as a panel's content. Where it goes is the panel's business: any
+-- Where it goes is the panel's business: any
 -- bone.ui.panel option (dock, size, hidden, …) passes through, or put
 -- "panel:<id>" in bone.ui.layout. While it has the keyboard every key goes to
 -- the program except those in M.escape, which gives the keyboard back to the prompt;
