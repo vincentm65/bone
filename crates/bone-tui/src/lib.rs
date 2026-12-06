@@ -287,13 +287,13 @@ fn lua_snapshot(dir: Option<&Path>, project: Option<&Path>) -> LuaSources {
         }
     }
     for sub in ["lua", "colors"] {
-        collect_lua_files(&dir.join(sub), &mut files);
+        bone_lua::collect_lua_files(&dir.join(sub), &mut files);
     }
     if let Some(name) = bone_lua::tui_library(dir) {
-        collect_lua_files(&dir.join("libraries").join(name), &mut files);
+        bone_lua::collect_lua_files(&dir.join("libraries").join(name), &mut files);
     }
     for plugin in bone_lua::plugins(dir) {
-        collect_lua_files(&plugin, &mut files);
+        bone_lua::collect_lua_files(&plugin, &mut files);
     }
     files.sort();
     let mut tui = DefaultHasher::new();
@@ -309,7 +309,7 @@ fn lua_snapshot(dir: Option<&Path>, project: Option<&Path>) -> LuaSources {
     }
     if let Some(project) = project {
         let mut files = Vec::new();
-        collect_lua_files(project, &mut files);
+        bone_lua::collect_lua_files(project, &mut files);
         files.sort();
         for path in &files {
             hash_file(path, &mut tui);
@@ -326,22 +326,6 @@ fn hash_file(path: &Path, h: &mut DefaultHasher) {
     if let Ok(meta) = fs::metadata(path) {
         meta.len().hash(h);
         meta.modified().ok().hash(h);
-    }
-}
-
-fn collect_lua_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            if !entry.file_name().to_string_lossy().starts_with('.') {
-                collect_lua_files(&path, out);
-            }
-        } else if path.extension().is_some_and(|ext| ext == "lua") {
-            out.push(path);
-        }
     }
 }
 

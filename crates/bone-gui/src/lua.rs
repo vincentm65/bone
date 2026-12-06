@@ -752,13 +752,13 @@ pub fn lua_sources(dir: &Path) -> u64 {
         files.push(dir.join(name));
     }
     for sub in ["lua", "colors"] {
-        collect_lua_files(&dir.join(sub), &mut files);
+        bone_lua::collect_lua_files(&dir.join(sub), &mut files);
     }
     if let Some(name) = bone_lua::library(dir, Side::Gui) {
-        collect_lua_files(&dir.join("libraries").join(name), &mut files);
+        bone_lua::collect_lua_files(&dir.join("libraries").join(name), &mut files);
     }
     for plugin in bone_lua::plugins(dir) {
-        collect_lua_files(&plugin, &mut files);
+        bone_lua::collect_lua_files(&plugin, &mut files);
     }
     files.sort();
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -770,20 +770,4 @@ pub fn lua_sources(dir: &Path) -> u64 {
         }
     }
     h.finish()
-}
-
-fn collect_lua_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            if !entry.file_name().to_string_lossy().starts_with('.') {
-                collect_lua_files(&path, out);
-            }
-        } else if path.extension().is_some_and(|e| e == "lua") {
-            out.push(path);
-        }
-    }
 }
