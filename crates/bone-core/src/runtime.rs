@@ -974,7 +974,6 @@ impl Inner {
         let live = next.scripting.clone();
         *self.runtime.write().unwrap() = next;
         *source.options.lock().unwrap() = options;
-        // Only now: until the switch the old config was the one in use.
         if let Some(s) = live {
             s.start_timers();
         }

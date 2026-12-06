@@ -358,7 +358,6 @@ impl Inner {
         Ok(info)
     }
 
-    /// Title, pin or archive a session (session/set, bone.session.set).
     pub(crate) fn session_set(
         &self,
         id: &str,
@@ -477,7 +476,6 @@ impl Core {
         }
         core.inner.mcp.apply(core.inner.runtime().mcp.clone());
         core.inner.catch_up();
-        // Only now is the core ready for core.lua's timers to call.
         if let Some(s) = &core.inner.runtime().scripting {
             s.start_timers();
         }
