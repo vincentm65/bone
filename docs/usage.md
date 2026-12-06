@@ -172,7 +172,7 @@ On Windows, `--listen` and `--connect` use `\\.\pipe\bone3-<USERNAME>` by defaul
 
 ## Building from source
 
-You need Rust 1.88+ and a C toolchain (LuaJIT is built from source and compiled into the binary).
+You need Rust 1.95+ for the default build (1.88+ with `--no-default-features`, which leaves out the desktop app) and a C toolchain (LuaJIT is built from source and compiled into the binary).
 
 ```sh
 scripts/install.sh              # builds release, installs ~/.local/bin/bone3
