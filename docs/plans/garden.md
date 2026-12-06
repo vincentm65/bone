@@ -70,18 +70,21 @@ the whole repository every pass.
 
 ## A pass
 
-Worktrees live in `~/.cache/bone3-worktrees/` and are kept between passes, so
-their `target/` stays warm: `garden` integrates, `garden-a` and `garden-b` are
-gardener slots. If disk gets tight, delete a slot's `target/`; it rebuilds.
-`MMDD` below is the pass date.
+Worktrees live in `~/.cache/bone3-worktrees/` only while a pass runs (each
+builds a `target/` of about 30 GB): `garden` integrates, `garden-a` and
+`garden-b` are gardener slots. A pass ends with all three removed and only its
+branch left. `MMDD` below is the pass date.
 
 1. **Prepare.** If an earlier `garden-MMDD` branch is still unmerged, ask the
-   user whether to build on it or drop it. In `garden`,
-   `git switch -C garden-MMDD main` (create the worktree with
-   `git worktree add` if missing). Run
-   `scripts/garden.sh > /tmp/garden-MMDD.txt`. Pick the four beds.
+   user whether to build on it or drop it. From `~/projects/bone3`,
+   `git worktree add ~/.cache/bone3-worktrees/garden -b garden-MMDD main`.
+   In it, run `scripts/garden.sh > /tmp/garden-MMDD.txt`. Pick the four
+   beds.
 2. **Scout** (parallel, read-only): one subagent per bed with the scout brief
-   below.
+   below. Meanwhile add the slots (`git worktree add
+   ~/.cache/bone3-worktrees/garden-a -b garden-MMDD-a garden-MMDD`, the same
+   for `-b`) and build them (`cargo clippy` and `cargo test --no-run`, as
+   below), and run the gate once in `garden` for a baseline.
 3. **Triage** (main agent): re-check every finding's evidence and drop what
    breaks a rule. Mechanical findings from the scan (comments, stale paths)
    join the bed that owns the file. Split the rest into Do and Ask, put all
@@ -91,13 +94,15 @@ gardener slots. If disk gets tight, delete a slot's `target/`; it rebuilds.
    `garden-MMDD`. They follow the gardener brief below.
 5. **Integrate.** In `garden`, merge both slot branches into `garden-MMDD`
    and run the full gate (`docs/testing.md`). Fix or revert until it is green.
-   Then detach the slots (`git -C <slot> switch --detach`) and delete the slot
-   branches. Two tests are flaky under load (see Found): rerun a failure alone
-   before blaming a pull.
+   Two tests are flaky under load (see Found): rerun a failure alone before
+   blaming a pull. Then remove the slots (`git worktree remove --force`, after
+   checking `git status` there is clean) and delete the slot branches.
 6. **Log.** Add a row below, update **Last weeded**, and keep **Ask** and
    **Found** current; commit it on `garden-MMDD` as `Garden: log pass MMDD`.
-   Then stop: the user reviews `garden-MMDD` and merges it. Nothing is merged
-   into main or pushed by the pass.
+   Remove the `garden` worktree (the branch stays). Then stop: the user
+   reviews `garden-MMDD` and merges it. Nothing is merged into main or pushed
+   by the pass. Once it is merged, delete the branch and run
+   `~/.bone/libraries/dev/dev refresh` so the dev library has the pass's Lua.
 
 ### Scout brief
 
@@ -170,10 +175,10 @@ Bugs and larger ideas seen while weeding. Not garden work.
   `bone-tui/src/lua.rs` (824 lines) and `bone-gui/src/lua.rs` (773) implement
   the same accessors; a struct both embed would stop them drifting
   (review 5.7).
-- **Deferred until `tool-display` merges:** `sent_body`
+- **Free for the next core pass:** `sent_body`
   (`bone-core/tests/openai_chat.rs:73`) and `sent`
   (`openai_responses.rs:34`) are one helper; it belongs in
-  `tests/common/mod.rs`, which that branch changes.
-- **Outside the repo:** the dead `code_line` is also in
-  `~/.bone/libraries/dev/lua/bone/setup.lua` and bone-catalog's
-  `tuis/dev-preview/lua/bone/setup.lua` (copies of the built-in).
+  `tests/common/mod.rs`. It waited on the `tool-display` branch, deleted in
+  1206 (tagged `archive/tool-display`).
+- **Outside the repo:** the dead `code_line` is also in bone-catalog's
+  `tuis/dev-preview/lua/bone/setup.lua` (a copy of the built-in).
