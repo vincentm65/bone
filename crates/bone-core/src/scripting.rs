@@ -46,11 +46,39 @@ pub struct Scripting {
     jobs: mpsc::Sender<Job>,
     hooks: Arc<Mutex<HashSet<String>>>,
     system_prompt_fn: bool,
+    timers: Arc<Mutex<Timers>>,
 }
 
 impl Drop for Scripting {
     fn drop(&mut self) {
+        if let Ok(mut t) = self.timers.lock() {
+            t.close();
+        }
         let _ = self.jobs.send(Job::Stop);
+    }
+}
+
+/// bone.timer: one task per timer on the Lua thread's runtime. Each time
+/// it is due, `bone._timer_entry(id)` runs as a job. `generation` tells a
+/// task whether the entry for its id is still its own.
+#[derive(Default)]
+struct Timers {
+    closed: bool,
+    generation: u64,
+    tasks: HashMap<u64, (u64, tokio::task::AbortHandle)>,
+    /// True once this config is the one the core uses. A timer that is due
+    /// before then waits for it; if the load is refused, `close` aborts it
+    /// first, so it never fires.
+    live: tokio::sync::watch::Sender<bool>,
+}
+
+impl Timers {
+    /// Stops every timer for good: the core is reloading or going away.
+    fn close(&mut self) {
+        self.closed = true;
+        for (_, (_, task)) in self.tasks.drain() {
+            task.abort();
+        }
     }
 }
 
@@ -151,21 +179,36 @@ pub fn load_with_options(
     let dir = config_dir.to_owned();
     let jobs_tx = jobs.clone();
     let opts = options.clone();
+    let timers: Arc<Mutex<Timers>> = Default::default();
+    let thread_timers = timers.clone();
     std::thread::Builder::new()
         .name("bone-lua".into())
-        .spawn(move || lua_thread(dir, opts, init_tx, job_rx, jobs_tx, events_tx))
+        .spawn(move || {
+            lua_thread(
+                dir,
+                opts,
+                init_tx,
+                job_rx,
+                jobs_tx,
+                events_tx,
+                thread_timers,
+            )
+        })
         .map_err(|e| format!("cannot start the Lua thread: {e}"))?;
     let ex = init_rx
         .recv()
         .map_err(|_| "the Lua thread died while loading core.lua".to_string())??;
 
-    let config = resolve(config_dir, &ex, env)?;
     ex.hook_set.lock().unwrap().extend(ex.hooks.iter().cloned());
+    // Made before the config is checked: if it is refused, dropping this
+    // stops the Lua thread and any timers core.lua started.
     let scripting = Arc::new(Scripting {
         jobs,
         hooks: ex.hook_set.clone(),
         system_prompt_fn: ex.system_prompt_fn,
+        timers,
     });
+    let config = resolve(config_dir, &ex, env)?;
     Ok(Loaded {
         config,
         scripting,
@@ -370,7 +413,17 @@ impl Scripting {
         );
     }
 
+    /// Lets the timers core.lua started fire. The core calls it once this
+    /// config is in use: when the core is built, or on a reload right after
+    /// the switch. A refused load never gets here.
+    pub(crate) fn start_timers(&self) {
+        self.timers.lock().unwrap().live.send_replace(true);
+    }
+
     pub async fn shutdown(&self, limit: std::time::Duration) -> Vec<String> {
+        // Before anything else: a retired Scripting can live on while turns
+        // still use it, and its timers must not fire next to the new ones.
+        self.timers.lock().unwrap().close();
         if !self.has_hook("_shutdown") {
             return Vec::new();
         }
@@ -873,6 +926,7 @@ fn lua_thread(
     jobs: mpsc::Receiver<Job>,
     jobs_tx: mpsc::Sender<Job>,
     events: tokio_mpsc::UnboundedSender<AskEvent>,
+    timers: Arc<Mutex<Timers>>,
 ) {
     let rt = match tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -888,7 +942,12 @@ fn lua_thread(
     };
     let streams = Arc::new(Streams::default());
     let hook_set: Arc<Mutex<HashSet<String>>> = Default::default();
-    let lua = match setup(&dir, &streams, &opts, &hook_set) {
+    let timer_host = TimerHost {
+        rt: rt.handle().clone(),
+        jobs: jobs_tx.clone(),
+        timers: timers.clone(),
+    };
+    let lua = match setup(&dir, &streams, &opts, &hook_set, Some(timer_host)) {
         Ok(lua) => lua,
         Err(e) => {
             let _ = init.send(Err(e));
@@ -899,9 +958,13 @@ fn lua_thread(
         ex.hook_set = hook_set;
         ex
     });
+    // On an error no Scripting is made to stop this thread: end it here, which
+    // also drops `rt` and with it any timers core.lua started.
+    let failed = extracted.is_err();
     if init
         .send(extracted.map_err(|e| format!("core.lua: {e}")))
         .is_err()
+        || failed
     {
         return;
     }
@@ -925,6 +988,9 @@ fn lua_thread(
                 session_id,
                 done,
             } => {
+                if function == "_timer_entry" && timers.lock().unwrap().closed {
+                    continue;
+                }
                 let started = (|| -> mlua::Result<(Thread, MultiValue)> {
                     let bone = st.lua.globals().get::<Table>("bone")?;
                     let f = bone.get::<mlua::Function>(function)?;
@@ -1222,6 +1288,7 @@ fn setup(
     streams: &Arc<Streams>,
     opts: &LoadOptions,
     hook_set: &Arc<Mutex<HashSet<String>>>,
+    timers: Option<TimerHost>,
 ) -> Result<Lua, String> {
     let disabled = &opts.disabled;
     let lua = bone_lua::new_state(Side::Core, Some(dir)).map_err(|e| e.to_string())?;
@@ -1240,6 +1307,9 @@ fn setup(
         .map_err(|e| e.to_string())?;
     run("core/api.lua")?;
     install_helpers(&lua, dir, streams).map_err(|e| e.to_string())?;
+    if let Some(t) = timers {
+        install_timers(&lua, t).map_err(|e| e.to_string())?;
+    }
     let host = opts.host.clone();
     let servers = lua
         .create_function(move |lua, ()| to_lua(lua, &host.mcp_list()?))
@@ -1297,6 +1367,126 @@ fn setup(
         .exec()
         .map_err(|e| format!("bone.on_ready: {e}"))?;
     Ok(lua)
+}
+
+struct TimerHost {
+    rt: tokio::runtime::Handle,
+    jobs: mpsc::Sender<Job>,
+    timers: Arc<Mutex<Timers>>,
+}
+
+/// bone._timer_start(id, delay_ms, every_ms?) -> false once the core is
+/// closing; bone._timer_stop(id). api.lua builds bone.timer on these.
+fn install_timers(lua: &Lua, host: TimerHost) -> mlua::Result<()> {
+    let bone: Table = lua.globals().get("bone")?;
+    let TimerHost { rt, jobs, timers } = host;
+    let shared = timers.clone();
+    bone.set(
+        "_timer_start",
+        lua.create_function(move |_, (id, delay, every): (u64, u64, Option<u64>)| {
+            let mut t = shared.lock().unwrap();
+            if t.closed {
+                return Ok(false);
+            }
+            t.generation += 1;
+            let generation = t.generation;
+            let task = rt.spawn(run_timer(
+                id,
+                generation,
+                delay,
+                every,
+                jobs.clone(),
+                shared.clone(),
+                t.live.subscribe(),
+            ));
+            if let Some((_, old)) = t.tasks.insert(id, (generation, task.abort_handle())) {
+                old.abort();
+            }
+            Ok(true)
+        })?,
+    )?;
+    bone.set(
+        "_timer_stop",
+        lua.create_function(move |_, id: u64| {
+            if let Some((_, task)) = timers.lock().unwrap().tasks.remove(&id) {
+                task.abort();
+            }
+            Ok(())
+        })?,
+    )?;
+    Ok(())
+}
+
+async fn run_timer(
+    id: u64,
+    generation: u64,
+    delay: u64,
+    every: Option<u64>,
+    jobs: mpsc::Sender<Job>,
+    timers: Arc<Mutex<Timers>>,
+    mut live: tokio::sync::watch::Receiver<bool>,
+) {
+    let mut due = now_ms().saturating_add(delay);
+    loop {
+        sleep_until(due).await;
+        // Not before this config is in use: while core.lua loads there is no
+        // core to call yet, and on a reload the old config is still shutting
+        // down and the new one may yet be refused.
+        let gone = live.wait_for(|on| *on).await.is_err();
+        if gone {
+            return;
+        }
+        {
+            // Checked under the lock, so nothing fires once the timer is
+            // stopped or the core is closing.
+            let mut t = timers.lock().unwrap();
+            if t.closed || t.tasks.get(&id).map(|e| e.0) != Some(generation) {
+                return;
+            }
+            if every.is_none() {
+                t.tasks.remove(&id);
+            }
+            let (reply, _) = oneshot::channel();
+            let job = Job::Run {
+                function: "_timer_entry",
+                args: vec![json!(id)],
+                session_id: None,
+                done: Done::Json(reply),
+            };
+            if jobs.send(job).is_err() {
+                return;
+            }
+        }
+        let Some(every) = every else {
+            return;
+        };
+        // Keep the beat; after a suspend, go on from now rather than firing
+        // every missed run.
+        due = due.saturating_add(every);
+        let now = now_ms();
+        if due <= now {
+            due = now.saturating_add(every);
+        }
+    }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// Sleeps until the wall clock reaches `due` (ms since the epoch), looking
+/// again at least once a minute: tokio's clock stands still while the
+/// machine is suspended, the wall clock does not.
+async fn sleep_until(due: u64) {
+    loop {
+        let now = now_ms();
+        if now >= due {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis((due - now).min(60_000))).await;
+    }
 }
 
 fn install_helpers(lua: &Lua, dir: &Path, streams: &Arc<Streams>) -> mlua::Result<()> {

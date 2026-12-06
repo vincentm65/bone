@@ -603,6 +603,17 @@ impl Host {
                 let info = inner.session_cd(id, dir).map_err(|e| e.message)?;
                 return serde_json::to_value(info).map_err(|e| e.to_string());
             }
+            "set" => {
+                let info = inner
+                    .session_set(
+                        id,
+                        spec["title"].as_str(),
+                        spec["pinned"].as_bool(),
+                        spec["archived"].as_bool(),
+                    )
+                    .map_err(|e| e.message)?;
+                return serde_json::to_value(info).map_err(|e| e.to_string());
+            }
             "queue_list" => {
                 let s = session.lock().unwrap();
                 return serde_json::to_value(&s.queue).map_err(|e| e.to_string());
@@ -940,8 +951,13 @@ impl Inner {
             retired.push(Arc::downgrade(s));
         }
         self.mcp.apply(next.mcp.clone());
+        let live = next.scripting.clone();
         *self.runtime.write().unwrap() = next;
         *source.options.lock().unwrap() = options;
+        // Only now: until the switch the old config was the one in use.
+        if let Some(s) = live {
+            s.start_timers();
+        }
         let result = ReloadResult {
             plugins: mark_failed(source.plugins(), &failed),
             warnings,

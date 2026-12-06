@@ -366,6 +366,28 @@ impl Inner {
         Ok(info)
     }
 
+    /// Title, pin or archive a session (session/set, bone.session.set).
+    pub(crate) fn session_set(
+        &self,
+        id: &str,
+        title: Option<&str>,
+        pinned: Option<bool>,
+        archived: Option<bool>,
+    ) -> Result<SessionInfo, RpcError> {
+        let title = title.map(str::trim);
+        if title == Some("") {
+            return Err(RpcError::invalid_params("the title is empty"));
+        }
+        let session = self.sessions.get(id).map_err(session_error)?;
+        let mut s = session.lock().unwrap();
+        let changed = (s.set(title, pinned, archived))
+            .map_err(|e| RpcError::internal(format!("cannot save session: {e}")))?;
+        if changed {
+            self.emit::<SessionChanged>(s.info.clone());
+        }
+        Ok(s.info.clone())
+    }
+
     pub(crate) async fn settings_from_disk(&self) {
         let Some(Ok(disk)) = (self.source.as_ref()).map(|s| settings::load(&s.config_dir)) else {
             return;
@@ -459,12 +481,14 @@ impl Core {
         };
         if let Some(source) = &core.inner.source {
             source.options.lock().unwrap().host.set(&core.inner);
-        }
-        if let Some(source) = &core.inner.source {
             mcp::oauth::set_dir(source.config_dir.clone());
         }
         core.inner.mcp.apply(core.inner.runtime().mcp.clone());
         core.inner.catch_up();
+        // Only now is the core ready for core.lua's timers to call.
+        if let Some(s) = &core.inner.runtime().scripting {
+            s.start_timers();
+        }
         core
     }
 
@@ -1111,18 +1135,7 @@ impl Core {
     }
 
     fn session_set(&self, p: SessionSetParams) -> Result<SessionInfo, RpcError> {
-        let title = p.title.as_deref().map(str::trim);
-        if title == Some("") {
-            return Err(RpcError::invalid_params("the title is empty"));
-        }
-        let session = (self.inner.sessions.get(&p.session_id)).map_err(session_error)?;
-        let mut s = session.lock().unwrap();
-        let changed = (s.set(title, p.pinned, p.archived))
-            .map_err(|e| RpcError::internal(format!("cannot save session: {e}")))?;
-        if changed {
-            self.inner.emit::<SessionChanged>(s.info.clone());
-        }
-        Ok(s.info.clone())
+        (self.inner).session_set(&p.session_id, p.title.as_deref(), p.pinned, p.archived)
     }
 
     fn session_delete(&self, p: SessionRef) -> Result<(), RpcError> {

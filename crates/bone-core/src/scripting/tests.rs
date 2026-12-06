@@ -29,6 +29,7 @@ fn config_and_env_overrides() {
         &Default::default(),
         &Default::default(),
         &Default::default(),
+        None,
     )
     .unwrap();
     let ex = extract(&lua).unwrap();
@@ -74,6 +75,7 @@ fn missing_or_bad_config_is_explained() {
             &Default::default(),
             &Default::default(),
             &Default::default(),
+            None,
         )
         .unwrap(),
     )
@@ -94,6 +96,7 @@ fn missing_or_bad_config_is_explained() {
             &Default::default(),
             &Default::default(),
             &Default::default(),
+            None,
         )
         .unwrap(),
     )
@@ -655,4 +658,99 @@ async fn a_display_table_as_third_value_is_ignored() {
         .err()
         .unwrap();
     assert_eq!(e, "long model error");
+}
+
+async fn timer_counts(loaded: &Loaded) -> Json {
+    let out = (lua_tool(loaded, "counts").call(json!({}), &ctx("s")).await).unwrap();
+    serde_json::from_str(&out).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn timers_fire_wait_skip_overlaps_and_stop_at_shutdown() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        &format!(
+            r#"
+            {PROVIDER}
+            n = {{ after = 0, every = 0, stopped = 0, slow = 0, busy = 0, most = 0, bad = 0, past = 0, late = 0 }}
+            bone.timer.after(0, function() bone.sleep(10); n.after = n.after + 1 end)
+            bone.timer.every(100, function(h)
+              n.every = n.every + 1
+              if n.every == 3 then h:stop() end
+            end)
+            bone.timer.every(100, function() n.stopped = n.stopped + 1 end):stop()
+            bone.timer.every(100, function()
+              n.busy = n.busy + 1
+              n.most = math.max(n.most, n.busy)
+              bone.sleep(350)
+              n.busy = n.busy - 1
+              n.slow = n.slow + 1
+            end)
+            bone.timer.every(100, function() n.bad = n.bad + 1; error("tick failed") end)
+            bone.timer.at(os.time() - 5, function() n.past = n.past + 1 end)
+            local daily = bone.timer.at("23:59", function() end)
+            assert(not pcall(bone.timer.at, "24:00", function() end))
+            assert(not pcall(bone.timer.every, 10, function() end))
+            bone.tool.register {{ name = "counts", run = function()
+              daily:stop()
+              return n
+            end }}
+            bone.tool.register {{ name = "arm", run = function()
+              bone.timer.after(0, function() n.late = 1 end)
+              return "armed"
+            end }}
+            "#
+        ),
+    );
+    // Nothing fires until the core puts this config in use.
+    let loaded = load(dir.path()).unwrap();
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    let n = timer_counts(&loaded).await;
+    let count = |k: &str| n[k].as_u64();
+    assert_eq!(
+        (count("after"), count("every"), count("past"), count("bad")),
+        (Some(0), Some(0), Some(0), Some(0)),
+        "{n}"
+    );
+    loaded.scripting.start_timers();
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    let n = timer_counts(&loaded).await;
+    let once = |k: &str| n[k].as_u64();
+    assert_eq!(
+        (once("after"), once("every"), once("stopped"), once("past")),
+        (Some(1), Some(3), Some(0), Some(1)),
+        "{n}"
+    );
+    assert_eq!(n["most"], 1, "runs of one timer overlapped: {n}");
+    assert!(n["slow"].as_u64().unwrap() >= 1, "{n}");
+    assert!(
+        n["bad"].as_u64().unwrap() >= 3,
+        "an error stopped the timer: {n}"
+    );
+    let log = std::fs::read_to_string(dir.path().join("core.log")).unwrap();
+    assert!(
+        log.contains("bone.timer: ") && log.contains("tick failed"),
+        "{log}"
+    );
+
+    // A reload shuts the old core down while turns may still use it: from
+    // then on nothing fires, not even a timer started by work still running.
+    assert!(
+        loaded
+            .scripting
+            .shutdown(Duration::from_secs(1))
+            .await
+            .is_empty()
+    );
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let before = timer_counts(&loaded).await;
+    (lua_tool(&loaded, "arm").call(json!({}), &ctx("s")).await).unwrap();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let after = timer_counts(&loaded).await;
+    assert_eq!(
+        (&after["bad"], &after["late"]),
+        (&before["bad"], &json!(0)),
+        "{after}"
+    );
 }

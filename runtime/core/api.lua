@@ -198,6 +198,9 @@ end
 ---   bone.session.cd(id, dir)           move an idle session to another working
 ---                                      directory (relative: from its own), for
 ---                                      its next turn on. Returns its info.
+---   bone.session.set(id, opts)         title, pin or archive it, as session/set:
+---                                      opts = { title?, pinned?, archived? }.
+---                                      Returns its info.
 ---   bone.session.run(id, text)         start a turn on an idle session and wait
 ---                                      for it: { session_id, turn_id, text,
 ---                                      outcome = { status, message? } }, text
@@ -233,6 +236,12 @@ end
 function bone.session.cd(id, dir)
   assert(type(dir) == "string", "bone.session.cd(id, dir)")
   return session_op("cd", id, { cwd = dir })
+end
+function bone.session.set(id, opts)
+  assert(type(id) == "string" and type(opts) == "table", "bone.session.set(id, opts)")
+  return session_op("set", id, {
+    title = opts.title, pinned = opts.pinned, archived = opts.archived,
+  })
 end
 function bone.session.create(opts)
   opts = opts or {}
@@ -488,6 +497,135 @@ function bone.sleep(ms)
     return wait({ sleep = ms })
   end
   return bone._sleep_sync(ms)
+end
+
+--- Timers: run fn later, or again and again, while bone is open.
+---   bone.timer.after(ms, fn)   once, in ms (0: as soon as the core is free)
+---   bone.timer.every(ms, fn)   every ms (at least 100); a run is skipped
+---                              while the last one is still going
+---   bone.timer.at(when, fn)    "HH:MM" or "HH:MM:SS": every day at that
+---                              local time; a number: once, at that time
+---                              (seconds since the epoch, as os.time())
+--- Each returns a handle; handle:stop() stops it. fn(handle) runs like a
+--- hook, so it may wait (bone.sleep, bone.system, bone.http, bone.session.*,
+--- bone.queue.add...). Its errors go to core.log and the timer goes on.
+--- Timers stop when the core reloads or exits: start them again at load,
+--- and keep schedules that must last with bone.state.
+bone.timer = {}
+bone._timers = {}
+local timer_count = 0
+
+local Timer = {}
+Timer.__index = Timer
+
+function Timer:stop()
+  if bone._timers[self.id] == self then
+    bone._timers[self.id] = nil
+    bone._timer_stop(self.id)
+  end
+end
+
+local function new_timer(fn, every)
+  assert(type(fn) == "function", "a timer needs a function")
+  if not bone._timer_start then
+    error("bone.timer only works in the core", 3)
+  end
+  timer_count = timer_count + 1
+  return setmetatable({ id = timer_count, fn = fn, every = every }, Timer)
+end
+
+local function arm(t, delay)
+  if bone._timer_start(t.id, math.max(0, math.floor(delay)), t.every) then
+    bone._timers[t.id] = t
+  else
+    bone._timers[t.id] = nil -- the core is closing
+  end
+  return t
+end
+
+local function local_time(d)
+  d.isdst = nil
+  local at = os.time(d)
+  if at then
+    return at
+  end
+  d.isdst = false
+  return os.time(d)
+end
+
+-- Milliseconds from now to the next local h:m:s after `after` (default now),
+-- plus its epoch second.
+local function next_daily(h, m, s, after)
+  local now = os.time()
+  local floor = math.max(now, after or now)
+  local d = os.date("*t", floor)
+  d.hour, d.min, d.sec = h, m, s
+  local at = local_time(d)
+  if at <= floor then
+    d.day = d.day + 1
+    at = local_time(d)
+  end
+  return (at - now) * 1000, at
+end
+
+function bone.timer.after(ms, fn)
+  assert(type(ms) == "number" and ms >= 0 and ms < math.huge, "bone.timer.after(ms, fn)")
+  return arm(new_timer(fn), ms)
+end
+
+function bone.timer.every(ms, fn)
+  assert(
+    type(ms) == "number" and ms >= 100 and ms < math.huge,
+    "bone.timer.every(ms, fn): ms is 100 or more"
+  )
+  local t = new_timer(fn, math.floor(ms))
+  return arm(t, t.every)
+end
+
+function bone.timer.at(when, fn)
+  if type(when) == "number" then
+    assert(
+      when == when and math.abs(when) < math.huge,
+      'bone.timer.at(when, fn): when is "HH:MM" or a time from os.time()'
+    )
+    return arm(new_timer(fn), (when - os.time()) * 1000)
+  end
+  local h, m, s = tostring(when):match("^(%d%d?):(%d%d):(%d%d)$")
+  if not h then
+    h, m = tostring(when):match("^(%d%d?):(%d%d)$")
+  end
+  h, m, s = tonumber(h), tonumber(m), tonumber(s) or 0
+  assert(
+    h and h < 24 and m < 60 and s < 60,
+    'bone.timer.at(when, fn): when is "HH:MM" or a time from os.time()'
+  )
+  local t = new_timer(fn)
+  t.daily = { h, m, s }
+  local delay
+  delay, t.next_at = next_daily(h, m, s)
+  return arm(t, delay)
+end
+
+-- Called by the core each time a timer is due.
+function bone._timer_entry(id)
+  local t = bone._timers[id]
+  if not t or t.running then
+    return
+  end
+  if not t.every and not t.daily then
+    bone._timers[id] = nil
+  end
+  t.running = true
+  local ok, e = pcall(t.fn, t)
+  t.running = false
+  if not ok then
+    print("bone.timer: " .. tostring(e))
+  end
+  if t.daily and bone._timers[id] == t then
+    local delay
+    delay, t.next_at = next_daily(t.daily[1], t.daily[2], t.daily[3], t.next_at)
+    arm(t, delay)
+  end
 end
 
 --- An HTTP request: { url, method = "GET", headers = {}, body = string or

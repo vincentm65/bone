@@ -1800,6 +1800,147 @@ async fn core_lua_can_queue_messages() {
 }
 
 #[tokio::test]
+async fn a_timer_can_name_pin_and_wake_a_chat() {
+    let mut h = Harness::with_lua(
+        r#"bone.tool.register { name = "later", run = function(_, ctx)
+             bone.timer.after(50, function()
+               bone.session.set(ctx.session_id, { title = " Morning bot ", pinned = true })
+               bone.queue.add(ctx.session_id, "wake up", "next", nil, "schedule")
+             end)
+             return "armed"
+           end }"#,
+        vec![
+            calls(&[("c1", "later", json!({}))]),
+            text("ok"),
+            text("awake"),
+        ],
+    )
+    .await;
+    h.start("go").await;
+    let turns = h.turns(2).await;
+    assert_eq!(turns[1].0, "wake up");
+    let t = h.transcript().await;
+    assert!(
+        t.iter()
+            .any(|m| matches!(m, ChatMessage::User { source: Some(s), .. } if s == "schedule")),
+        "{t:#?}"
+    );
+    let store = crate::session::SessionStore::new(h._data.path());
+    let listed = &store.list().unwrap()[0];
+    assert_eq!(
+        (listed.title.as_deref(), listed.pinned),
+        (Some("Morning bot"), true)
+    );
+}
+
+#[tokio::test]
+async fn a_timer_started_while_loading_waits_for_the_core() {
+    let fixtures = tempfile::tempdir().unwrap();
+    let out = fixtures.path().join("out");
+    let h = Harness::with_lua(
+        &format!(
+            r#"bone.timer.after(0, function()
+                 local ok, err = pcall(bone.session.create, {{ title = "from a timer" }})
+                 local f = io.open([[{}]], "w"); f:write(ok and "ok" or tostring(err)); f:close()
+               end)"#,
+            out.display()
+        ),
+        vec![],
+    )
+    .await;
+    let mut written = String::new();
+    for _ in 0..100 {
+        written = std::fs::read_to_string(&out).unwrap_or_default();
+        if !written.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(written, "ok");
+    let store = crate::session::SessionStore::new(h._data.path());
+    assert!(
+        (store.list().unwrap().iter()).any(|s| s.title.as_deref() == Some("from a timer")),
+        "no session made by the timer"
+    );
+}
+
+#[tokio::test]
+async fn a_reload_stops_the_old_timers() {
+    let fixtures = tempfile::tempdir().unwrap();
+    let ticks = fixtures.path().join("ticks");
+    let lua = |tag: &str| {
+        format!(
+            r#"bone.timer.every(100, function()
+                 local f = io.open([[{}]], "a"); f:write("{tag}\n"); f:close()
+               end)"#,
+            ticks.display()
+        )
+    };
+    let count = |tag: &str| {
+        (std::fs::read_to_string(&ticks).unwrap_or_default().lines())
+            .filter(|l| *l == tag)
+            .count()
+    };
+    let h = Harness::with_lua(&lua("old"), vec![]).await;
+    // Held as a running turn would hold it: the old core outlives the reload.
+    let old = h.core.inner.runtime().scripting.clone();
+    tokio::time::sleep(Duration::from_millis(350)).await;
+    h.write_core_lua(&lua("new"));
+    h.core.reload().await.unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let old_ticks = count("old");
+    assert!(old_ticks >= 2, "{old_ticks}");
+    tokio::time::sleep(Duration::from_millis(450)).await;
+    assert_eq!(count("old"), old_ticks, "the old core's timer still fires");
+    assert!(count("new") >= 3, "{}", count("new"));
+    drop(old);
+}
+
+#[tokio::test]
+async fn timers_wait_until_their_config_is_in_use() {
+    let fixtures = tempfile::tempdir().unwrap();
+    let log = fixtures.path().join("log");
+    let append = |line: &str| {
+        format!(
+            r#"local f = io.open([[{}]], "a"); f:write("{line}\n"); f:close()"#,
+            log.display()
+        )
+    };
+    let lines = || {
+        (std::fs::read_to_string(&log).unwrap_or_default().lines())
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    // The old config takes a while to shut down: the new one's timer, due at
+    // once, waits until the reload has switched over.
+    let h = Harness::with_lua(
+        &format!(
+            "bone.on_shutdown(function() bone.sleep(300); {} end)",
+            append("old down")
+        ),
+        vec![],
+    )
+    .await;
+    h.write_core_lua(&format!(
+        "bone.timer.after(0, function() {} end)",
+        append("new")
+    ));
+    h.core.reload().await.unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(lines(), ["old down", "new"]);
+
+    // A refused reload never runs the timers its core.lua started.
+    h.write_core_lua(&format!(
+        "bone.timer.after(0, function() {} end)\nbone.config.providers.y = {{ type = \"nope\", model = \"m\" }}",
+        append("refused")
+    ));
+    let e = h.core.reload().await.unwrap_err();
+    assert!(e.contains("no Lua provider of type"), "{e}");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(lines(), ["old down", "new"]);
+}
+
+#[tokio::test]
 async fn settings_choose_the_model_and_are_saved_for_every_client() {
     let mut h = Harness::with_lua(
         r#"bone.config.providers.y = { base_url = "http://unused", model = "y1" }

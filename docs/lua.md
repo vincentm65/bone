@@ -357,6 +357,7 @@ bone.session.snapshot(id)                 -- info, messages, raw_messages, summa
 bone.session.append(id, { role = "user", content = "Remember: be brief." })
 bone.session.compact(id, { { role = "user", content = "Summary of earlier work: ..." } })
 bone.session.cd(id, "../other-project")   -- move an idle session; its tools run there from its next turn
+bone.session.set(id, { title = "Morning brief", pinned = true })  -- as session/set: title, pinned, archived
 ```
 
 `snapshot` reads a consistent session state under one lock. `raw_messages` contains each stored message as a JSON string, preserving nested nulls and empty arrays in opaque provider reasoning across Lua round trips. `model` is the optional saved `{ provider?, model }` object, and `summary` is `{ through, text }`.
@@ -390,6 +391,34 @@ Hooks, tools and a `system_prompt` function run as coroutines, so these wait wit
 - `bone.http({ url, method, headers, body, timeout = ms })` → `{ status, headers, body }`. A table `body` is sent as JSON. Connection errors raise; HTTP error statuses don't.
 
 If the turn is cancelled meanwhile, the command or request is stopped and the call returns `nil`. While `core.lua` loads (and inside coroutines of your own) `bone.system` and `bone.sleep` block instead, and `bone.http` is unavailable.
+
+### Timers
+
+Run something later, or again and again, without a turn to hang it on:
+
+```lua
+bone.timer.after(5000, fn)        -- once, in 5 s (0: as soon as the core is free)
+bone.timer.every(60 * 1000, fn)   -- every minute (100 ms at least)
+bone.timer.at("08:30", fn)        -- every day at 08:30 local time ("HH:MM:SS" works too)
+bone.timer.at(os.time() + 3600, fn) -- once, at that time (seconds since the epoch)
+
+local h = bone.timer.every(30 * 1000, function(h)
+  local r = bone.http({ url = "https://example.com/status" })
+  if r.body:find("done") then
+    bone.queue.add(chat_id, "The build finished.", "next", nil, "watch")
+    h:stop()
+  end
+end)
+```
+
+Each call returns a handle, and `handle:stop()` stops that timer. `fn(handle)` runs on its own, like a hook, so it may wait (`bone.sleep`, `bone.system`, `bone.http`, `bone.model.complete`) and use `bone.session.*` and `bone.queue.*`. Timers can be started anywhere in core Lua: while `core.lua` loads, in `on_ready`, or from a hook, tool or another timer. None fires before the core is running that `core.lua`: on a reload, not until the old one has shut down, and never if the new one is refused.
+
+- **Runs never overlap.** An `every` timer skips a beat while its last run is still going.
+- **Errors don't stop a timer.** They are written to `core.log`, and the timer runs again next time.
+- **A timer keeps to the clock.** Time spent with the machine asleep counts toward it. After a suspend, `every` goes on from the present instead of firing every missed run. `at("HH:MM")` works out the next day's time again after each run, so a change to or from summer time doesn't move it.
+- **Timers run only while bone does.** The core runs while a bone app is open, and timers stop when it reloads (a plugin turned on or off, `/reload`) or exits. Nothing starts bone to run them. Start them again as `core.lua` loads, and keep anything that must outlast bone (a schedule, when it last ran) with `bone.state`. One core serves every open window, so a timer fires once however many windows there are.
+
+A timer can wake a chat: `bone.queue.add(id, text, "next", nil, "schedule")` starts a turn if the chat is idle and queues the message if it isn't. Clients draw a message with a `source` as one line. App-side Lua (`tui.lua`, `ui.lua`) has no `bone.timer`: it uses `bone.defer`, which belongs to that window.
 
 ### Asking the user
 
