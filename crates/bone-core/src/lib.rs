@@ -1341,9 +1341,7 @@ pub fn dispatch<M: Method, F>(params: Option<Value>, handler: F) -> Result<Value
 where
     F: FnOnce(M::Params) -> Result<M::Result, RpcError>,
 {
-    let params =
-        serde_json::from_value(params.unwrap_or_else(|| Value::Object(Default::default())))
-            .map_err(RpcError::invalid_params)?;
+    let params = decode::<M>(params)?;
     let result = handler(params)?;
     serde_json::to_value(result).map_err(RpcError::internal)
 }
