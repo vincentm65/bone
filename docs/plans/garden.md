@@ -59,10 +59,10 @@ the whole repository every pass.
 
 | Bed | Scope | Last weeded |
 |---|---|---|
-| core | `crates/bone-core` except `provider/`, `tools/`, `mcp*`; `crates/bone-core/tests` | never |
-| ui | `crates/bone-ui`, `crates/bone-lua`, `runtime/ui/` | never |
-| lua | `runtime/lua/bone/` except `ui/`, `desktop/`, `nodes/`, `nodes.lua`, `gui.lua`; `runtime/core/`, `runtime/colors/`, `tests/ui/` | never |
-| docs | `docs/`, `README.md`, `scripts/`, `.github/`, `npm/`, the Cargo manifests, the repo root | never |
+| core | `crates/bone-core` except `provider/`, `tools/`, `mcp*`; `crates/bone-core/tests` | 1206 |
+| ui | `crates/bone-ui`, `crates/bone-lua`, `runtime/ui/` | 1206 |
+| lua | `runtime/lua/bone/` except `ui/`, `desktop/`, `nodes/`, `nodes.lua`, `gui.lua`; `runtime/core/`, `runtime/colors/`, `tests/ui/` | 1206 |
+| docs | `docs/`, `README.md`, `scripts/`, `.github/`, `npm/`, the Cargo manifests, the repo root | 1206 |
 | edges | `crates/bone-core/src/{provider,tools,mcp}`, `crates/bone-proto`, `crates/bone-server`, `crates/bone-media` | never |
 | tui | `crates/bone-tui`, `crates/bone` (CLI and scenarios), `crates/bone-testkit`, `runtime/tui/`, `runtime/lua/bone/ui/` | never |
 | gui-lua | `runtime/gui/`, `runtime/lua/bone/{desktop,nodes}/`, `nodes.lua`, `gui.lua` | never |
@@ -89,9 +89,11 @@ gardener slots. If disk gets tight, delete a slot's `target/`; it rebuilds.
 4. **Pull** (parallel): two gardeners, each with two beds' Do list, in slots
    `garden-a` and `garden-b`, branches `garden-MMDD-a` and `garden-MMDD-b` from
    `garden-MMDD`. They follow the gardener brief below.
-5. **Integrate.** In `garden`, merge both slot branches into `garden-MMDD`,
-   delete the slot branches, and run the full gate (`docs/testing.md`). Fix or
-   revert until it is green.
+5. **Integrate.** In `garden`, merge both slot branches into `garden-MMDD`
+   and run the full gate (`docs/testing.md`). Fix or revert until it is green.
+   Then detach the slots (`git -C <slot> switch --detach`) and delete the slot
+   branches. Two tests are flaky under load (see Found): rerun a failure alone
+   before blaming a pull.
 6. **Log.** Add a row below, update **Last weeded**, and keep **Ask** and
    **Found** current; commit it on `garden-MMDD` as `Garden: log pass MMDD`.
    Then stop: the user reviews `garden-MMDD` and merges it. Nothing is merged
@@ -115,7 +117,9 @@ gardener slots. If disk gets tight, delete a slot's `target/`; it rebuilds.
 
 > You are pulling weeds in bone for a garden pass. Read
 > `docs/plans/garden.md` and `docs/testing.md`. Work in SLOT on branch
-> BRANCH (already created); don't touch other worktrees or branches. Pull
+> BRANCH (already created); don't touch other worktrees or branches. Give
+> file tools absolute paths under SLOT: a relative path lands in the main
+> checkout. Pull
 > these, one commit each (`Garden: ...`): LIST. For each, re-check that it is
 > still dead or double. Make the change, `cargo fmt -p` the touched crates,
 > and run `cargo clippy -q --workspace --all-targets --locked -- -D warnings`.
@@ -129,6 +133,7 @@ gardener slots. If disk gets tight, delete a slot's `target/`; it rebuilds.
 
 | Pass | Beds | Pulled | Net lines | Branch |
 |---|---|---|---|---|
+| 1206 | core, ui, lua, docs | 22 (5 finished plans and a demo; 3 TUI/GUI Rust copies merged into bone-ui and bone-lua; 2 one-use wrappers; 19 rule comments; 5 stale doc facts; dead `code_line`, `message`, `Keymaps::get`) | -1265 | `garden-1206` |
 
 ## Ask
 
@@ -137,3 +142,38 @@ Waiting on the user. Answered items move to Do in the next pass or are struck.
 ## Found
 
 Bugs and larger ideas seen while weeding. Not garden work.
+
+- **Flaky tests under load** (1206): `default_ui_fits_narrow_screens`
+  (`crates/bone/tests/panels.rs:680`) reads `tui.screen()` right after
+  `resize()` without waiting for a redraw; `stale_socket_is_replaced`
+  (`crates/bone/tests/headless.rs:163`) failed once in a full run. Both pass
+  alone. The gate can go red for nothing.
+- **Error text cleanup three ways** (1206): `commands.lua` `error_text`,
+  `setup.lua:169`, `catalog.lua:345` and `commands.lua:482` strip `runtime
+  error:`, `rpc` prefixes and tracebacks differently. One helper would change
+  some messages users see, so it is a UX decision.
+- **Token counts** (1206): `util.tokens` prints "12.0k"; `composer.lua:202`
+  and `commands.lua` strip the ".0" in copies of their own. Making one rule
+  changes the statusline and tray text.
+- **Two embedded-docs lists** (1206, review 7.1): `bone-lua/src/lib.rs` DOCS
+  (`docs.list`/`read`) and `bone-ui/src/lua/state.rs` (help) both embed
+  `lua.md` and `architecture.md`; `docs.list` omits `usage.md` and
+  `protocol.md`.
+- **`docs/usage.md` env list** omits `BONE_APPROVAL`, which the CLI usage text
+  and `architecture.md` mention (1206).
+- **Fixed sleeps**: `scripts/test-sleeps.allow` still allows 22 (1206).
+- **`health.rs:36`** detects a local server by substring (review 2.29).
+- **`pad(s, w)`** has four copies (`catalog.lua`, `setup.lua`, `config.lua`,
+  `ui/tray.lua`); not merged in 1206 (rule 4: a new public `bone.util` export
+  for -6 lines).
+- **Share the `Host` plumbing** (1206, from the deleted gui-vs-tui plan):
+  `bone-tui/src/lua.rs` (824 lines) and `bone-gui/src/lua.rs` (773) implement
+  the same accessors; a struct both embed would stop them drifting
+  (review 5.7).
+- **Deferred until `tool-display` merges:** `sent_body`
+  (`bone-core/tests/openai_chat.rs:73`) and `sent`
+  (`openai_responses.rs:34`) are one helper; it belongs in
+  `tests/common/mod.rs`, which that branch changes.
+- **Outside the repo:** the dead `code_line` is also in
+  `~/.bone/libraries/dev/lua/bone/setup.lua` and bone-catalog's
+  `tuis/dev-preview/lua/bone/setup.lua` (copies of the built-in).

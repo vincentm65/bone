@@ -1667,7 +1667,7 @@ Call was skip (not worth the risk) or n/a (rejected, leave, keep). Kept so they 
   - **Fix:** No repo change. In the local doc, replace the `cargo test -p bone-fake-provider` and `cargo run -p bone-fake-provider` commands (lines 25, 26, 54) with a note that the crate is outside the workspace and needs `sha2 = "0.10"` plus the other `.workspace` deps restored (or move it to ring) before it builds.
   - **Lines:** about -0/+0 in repo
   - **Call:** skip — crate and doc are gitignored/untracked local files; no repo change (edit the local doc by hand if wanted).
-- [ ] 7.4 [unverified] `docs/plans/gui-vs-tui.md:65`, `gui-roadmap.md` cite files that no longer exist — archive stale plans. **Garden 1206:** gui-vs-tui.md stale section removed; gui-roadmap.md still cites missing files.
+- [ ] 7.4 [unverified] `docs/plans/gui-vs-tui.md:65`, `gui-roadmap.md` cite files that no longer exist — archive stale plans. **Garden 1206:** gui-vs-tui.md deleted (superseded by the node view); gui-roadmap.md still cites missing files.
   - **Verdict:** confirmed — docs/plans/gui-vs-tui.md:64-65 cites `view.rs` margin "24 x 16" and `lifted(canvas)`, neither exists in crates/bone-gui/src/view.rs; docs/plans/gui-roadmap.md cites `runtime/tui/api.lua` (82, 429-448; deleted by 4.7), `runtime/gui/desktop.lua` (609, does not exist) and a `block` view (610-611, being removed by 4.2). Both plans are historical (roadmap says "Status: done").
   - **Fix:** `git mv docs/plans/gui-vs-tui.md docs/plans/gui-roadmap.md docs/plans/archive/` (or `git rm` them). If keeping in place, just drop the `runtime/gui/desktop.lua` and `runtime/tui/api.lua` references.
   - **Lines:** about -0/+0 (moves) or -772 if deleted
