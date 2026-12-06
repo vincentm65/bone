@@ -196,5 +196,6 @@ as a file appearing.
   handshake against a server scripted frame by frame.
 - `crates/bone/tests/headless.rs`: the core process over stdio and sockets,
   signals, nohup.
-- `crates/bone-fake-provider` (not in the workspace): a strict stand-in for
-  the model APIs, see `docs/testing-providers.md`.
+- `crates/bone-fake-provider` (not in the workspace; private to the
+  maintainer's checkout, not in the repository): a strict stand-in for
+  the model APIs, see `docs/testing-providers.md` (also private).
