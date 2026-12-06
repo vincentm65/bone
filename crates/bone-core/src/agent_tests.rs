@@ -1799,6 +1799,19 @@ async fn core_lua_can_queue_messages() {
     assert_eq!(tool_result(&transcript[4]).0, "0");
 }
 
+/// Waits until `done` holds, checking every 10 ms; fails after 10 seconds.
+async fn eventually(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let mut tick = tokio::time::interval(Duration::from_millis(10));
+    while !done() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for {what}"
+        );
+        tick.tick().await;
+    }
+}
+
 #[tokio::test]
 async fn a_timer_can_name_pin_and_wake_a_chat() {
     let mut h = Harness::with_lua(
@@ -1848,15 +1861,9 @@ async fn a_timer_started_while_loading_waits_for_the_core() {
         vec![],
     )
     .await;
-    let mut written = String::new();
-    for _ in 0..100 {
-        written = std::fs::read_to_string(&out).unwrap_or_default();
-        if !written.is_empty() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    assert_eq!(written, "ok");
+    let written = || std::fs::read_to_string(&out).unwrap_or_default();
+    eventually("the timer's file", || !written().is_empty()).await;
+    assert_eq!(written(), "ok");
     let store = crate::session::SessionStore::new(h._data.path());
     assert!(
         (store.list().unwrap().iter()).any(|s| s.title.as_deref() == Some("from a timer")),
@@ -1884,15 +1891,15 @@ async fn a_reload_stops_the_old_timers() {
     let h = Harness::with_lua(&lua("old"), vec![]).await;
     // Held as a running turn would hold it: the old core outlives the reload.
     let old = h.core.inner.runtime().scripting.clone();
-    tokio::time::sleep(Duration::from_millis(350)).await;
+    eventually("two ticks of the old timer", || count("old") >= 2).await;
     h.write_core_lua(&lua("new"));
     h.core.reload().await.unwrap();
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    // By the new timer's first tick, a tick of the old one under way at the
+    // reload has ended; in three more, a live old timer would tick again.
+    eventually("the new timer's first tick", || count("new") >= 1).await;
     let old_ticks = count("old");
-    assert!(old_ticks >= 2, "{old_ticks}");
-    tokio::time::sleep(Duration::from_millis(450)).await;
+    eventually("three more ticks of the new timer", || count("new") >= 4).await;
     assert_eq!(count("old"), old_ticks, "the old core's timer still fires");
-    assert!(count("new") >= 3, "{}", count("new"));
     drop(old);
 }
 
@@ -1926,7 +1933,7 @@ async fn timers_wait_until_their_config_is_in_use() {
         append("new")
     ));
     h.core.reload().await.unwrap();
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    eventually("the new config's timer", || lines().len() >= 2).await;
     assert_eq!(lines(), ["old down", "new"]);
 
     // A refused reload never runs the timers its core.lua started.

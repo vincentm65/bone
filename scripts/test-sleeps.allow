@@ -1,6 +1,6 @@
 crates/bone-core/src/agent_tests.rs 6
 crates/bone-core/src/mcp/tests.rs 1
-crates/bone-core/src/scripting/tests.rs 3
+crates/bone-core/src/scripting/tests.rs 7
 crates/bone-core/src/tools/tests.rs 1
 crates/bone-gui/tests/node_view.rs 4
 crates/bone-gui/tests/perf.rs 2

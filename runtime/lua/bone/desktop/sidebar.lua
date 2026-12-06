@@ -1159,6 +1159,31 @@ chats.watch(function(kind, ev)
   end
 end)
 
+-- The core titles a chat from its first message (session.rs title_of) but
+-- tells no frontend until something else changes the chat. turn/started
+-- carries that message, as saved: make the same title from it. The next list
+-- or session/changed brings the core's own.
+bone.on("turn/started", function(ev)
+  local i = type(ev) == "table" and by_id[ev.session_id]
+  local s = i and st.all[i]
+  if not s or s.title then return end
+  local line
+  for l in (type(ev.text) == "string" and ev.text or ""):gmatch("[^\n]+") do
+    l = l:match("^%s*(.-)%s*$")
+    if l ~= "" then line = l break end
+  end
+  line = line or (type(ev.images) == "table" and ev.images[1] and ev.images[1].name)
+  if type(line) ~= "string" or line == "" then return end
+  -- At most 80 characters, cut between two (LuaJIT has no utf8 library).
+  local n = 0
+  for at in line:gmatch("()[^\128-\191]") do
+    n = n + 1
+    if n > 80 then line = line:sub(1, at - 1) .. "…" break end
+  end
+  s.title = line
+  soon()
+end)
+
 bone.on("server/reconnected", function()
   -- What changed while away is only in the list.
   list_at = 0
