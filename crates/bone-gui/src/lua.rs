@@ -10,7 +10,7 @@ use bone_ui::keymap::{Context, Keymaps};
 use bone_ui::keys::Key;
 use bone_ui::lua::{
     Autocmd, CALLBACKS, ChatStore, Geometry, Host, KeymapStore, Looks, OptionStore, Owned, Owners,
-    UserCommand, err,
+    UserCommand, err, failure_key,
 };
 use bone_ui::options::{DynamicOption, DynamicValue, Options};
 use bone_ui::theme::Theme;
@@ -60,23 +60,6 @@ pub struct LuaSide {
     pub lua_errors: Vec<String>,
     load_errors: Option<Vec<String>>,
     load_failures: HashSet<String>,
-}
-
-fn failure_key(context: &str, message: &str) -> String {
-    let mut key = format!("{context}\n");
-    let mut digits = false;
-    for c in message.chars() {
-        if c.is_ascii_digit() {
-            if !digits {
-                key.push('#');
-            }
-            digits = true;
-        } else {
-            key.push(c);
-            digits = false;
-        }
-    }
-    key
 }
 
 impl Gui {
