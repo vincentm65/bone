@@ -28,6 +28,23 @@ use crate::theme::{StyleSpec, Theme};
 
 pub const CALLBACKS: &str = "bone.callbacks";
 
+pub fn failure_key(context: &str, message: &str) -> String {
+    let mut key = format!("{context}\n");
+    let mut digits = false;
+    for c in message.chars() {
+        if c.is_ascii_digit() {
+            if !digits {
+                key.push('#');
+            }
+            digits = true;
+        } else {
+            key.push(c);
+            digits = false;
+        }
+    }
+    key
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Owned {
     Command(String, u64),

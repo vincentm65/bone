@@ -1,4 +1,4 @@
--- The node view's chat: items as nodes (see docs/plans/gui-native-view.md).
+-- The node view's chat: items as nodes.
 -- A view (bone.ui.views.<kind>) returns `node`, or only `lines` (plain
 -- monospace text). `M.chat` is the list node that shows the open chat,
 -- making only the items in view.

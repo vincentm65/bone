@@ -321,8 +321,8 @@ written, and the conformance harness runs.
 
 **Status:** done except the units, pointer-event, and capability-name
 decisions, which land with the binding groups that need them. The
-guarantees are in `docs/protocol.md` ("Multiple clients"); the design is
-`docs/plans/gui-lua-host.md`. The harness is `crates/bone/tests/conformance.rs`:
+guarantees are in `docs/protocol.md` ("Multiple clients"); the design was in the
+gui-lua-host plan (removed; git has it). The harness is `crates/bone/tests/conformance.rs`:
 it runs each `tests/ui/*.lua` against a real core in the headless TUI, through
 a `UiDriver` trait the headless GUI will implement too. A script is a chunk,
 or returns a list of steps run with events handled between them; `eq(got,
@@ -437,7 +437,7 @@ GUI-specific changes to `runtime/lua/bone/ui/`, and the conformance suite
 passes in both frontends for everything classified shared so far.
 
 **Status:** done. The shared dispatcher is `bone_ui::lua` over a `Host`
-trait (`docs/plans/gui-lua-host.md`; it replaced the `UiState` split):
+trait (the gui-lua-host plan, removed; it replaced the `UiState` split):
 options, events, commands (and running them, `/model` included), keymaps
 (set/del/context/list/current), highlights and colorschemes, chat data,
 core requests and background work, and the small frontend services

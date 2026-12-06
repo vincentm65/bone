@@ -239,9 +239,6 @@ Concrete deletions, none behavioral:
   `nodeview.rs:2298` has a collapsible `if`.
 - `panel_node` in `nodes/window.lua` passes `height = 800` to panel content.
   Pass the real window height (from #15's `ctx`) or omit it.
-- `docs/plans/gui-vs-tui.md:65` still cites `screen.rs`; the deleted-files
-  list in `gui-native-view.md:139` is accurate but should say "removed", not
-  "to remove", once this lands.
 
 ## 10. The chat cache is used as a "changed?" flag
 

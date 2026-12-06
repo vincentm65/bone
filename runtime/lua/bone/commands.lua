@@ -505,10 +505,6 @@ bone.settings.page({
   },
 })
 
-local function message(e)
-  return (tostring(e):gsub("^runtime error: ", ""):gsub("\nstack traceback:.*$", ""))
-end
-
 -- /plugins opens the plugin settings; /plugins list lists both halves of
 -- every plugin; /plugins load|unload|reload name acts on its TUI half here
 -- and its core half in the core; /plugins reload reloads the core's whole
@@ -576,7 +572,7 @@ cmd("plugins", function(c)
     end
     local ok, e = pcall(bone.project.trust, op == "trust")
     if not ok then
-      return bone.notify(message(e), "error")
+      return bone.notify(error_text(e), "error")
     end
     return bone.notify(info.file .. (op == "trust" and ": trusted and loaded" or ": no longer trusted, unloaded"))
   end
@@ -602,7 +598,7 @@ cmd("plugins", function(c)
   -- The core decides whether it has a core half.
   bone.request("plugin/" .. op, { name = name }, function(_, err)
     if not tui_ok then
-      return bone.notify(message(tui_err), "error")
+      return bone.notify(error_text(tui_err), "error")
     end
     if err then
       err = tostring(err)

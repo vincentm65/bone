@@ -40,7 +40,7 @@ An explicit `--connect [PATH]` (the default path when `PATH` is omitted) never s
 
 A nonempty `BONE_CONFIG_DIR`, `BONE_DATA_DIR`, `BONE_MODEL`, `BONE_BASE_URL`, `BONE_API_KEY`, `BONE_REASONING_EFFORT`, `BONE_SYSTEM_PROMPT`, `BONE_APPROVAL` or `BONE_DEBUG_HTTP` skips the default socket. The core stays in-process and is not served. Those variables do not turn an explicit `--connect` into a host.
 
-`bone --headless --listen [PATH]` is a different lifetime: it binds and serves until SIGINT or SIGTERM, with no UI. With `--exit-idle` it also exits when its last client disconnects, or when no first client arrives within ten seconds — the form the UIs start their shared core in. `--listen` without `--headless` is an error. `--headless` alone serves stdin/stdout.
+`bone --headless --listen [PATH]` is a different lifetime: it binds and serves until SIGINT, SIGTERM or SIGHUP, with no UI. With `--exit-idle` it also exits when its last client disconnects, or when no first client arrives within ten seconds — the form the UIs start their shared core in. `--listen` without `--headless` is an error. `--headless` alone serves stdin/stdout.
 
 ## Rules
 

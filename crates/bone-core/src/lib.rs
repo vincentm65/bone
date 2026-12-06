@@ -99,14 +99,6 @@ impl Inner {
         Ok(s)
     }
 
-    pub(crate) fn begin_turn(
-        self: &Arc<Self>,
-        session: session::SessionHandle,
-        text: String,
-    ) -> Result<bone_proto::types::TurnId, RpcError> {
-        self.begin_turn_with_images(session, text, Vec::new(), None)
-    }
-
     pub(crate) fn begin_turn_with_images(
         self: &Arc<Self>,
         session: session::SessionHandle,
@@ -366,7 +358,6 @@ impl Inner {
         Ok(info)
     }
 
-    /// Title, pin or archive a session (session/set, bone.session.set).
     pub(crate) fn session_set(
         &self,
         id: &str,
@@ -485,7 +476,6 @@ impl Core {
         }
         core.inner.mcp.apply(core.inner.runtime().mcp.clone());
         core.inner.catch_up();
-        // Only now is the core ready for core.lua's timers to call.
         if let Some(s) = &core.inner.runtime().scripting {
             s.start_timers();
         }
@@ -1349,9 +1339,7 @@ pub fn dispatch<M: Method, F>(params: Option<Value>, handler: F) -> Result<Value
 where
     F: FnOnce(M::Params) -> Result<M::Result, RpcError>,
 {
-    let params =
-        serde_json::from_value(params.unwrap_or_else(|| Value::Object(Default::default())))
-            .map_err(RpcError::invalid_params)?;
+    let params = decode::<M>(params)?;
     let result = handler(params)?;
     serde_json::to_value(result).map_err(RpcError::internal)
 }

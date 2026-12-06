@@ -522,7 +522,7 @@ impl Host {
             let session = inner.session(id).map_err(|e| e.to_string())?;
             let mut events = inner.events.subscribe();
             let turn_id = inner
-                .begin_turn(session.clone(), text)
+                .begin_turn_with_images(session.clone(), text, Vec::new(), None)
                 .map_err(|e| e.message)?;
             let mut guard = CancelTurn(Some((session.clone(), turn_id)));
             let outcome = loop {
@@ -974,7 +974,6 @@ impl Inner {
         let live = next.scripting.clone();
         *self.runtime.write().unwrap() = next;
         *source.options.lock().unwrap() = options;
-        // Only now: until the switch the old config was the one in use.
         if let Some(s) = live {
             s.start_timers();
         }

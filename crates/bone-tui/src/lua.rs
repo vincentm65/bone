@@ -5,30 +5,14 @@ use mlua::{Function, Lua, MultiValue, Table, Value};
 
 use crate::app::App;
 use crate::keymap::{Builtin, Context};
-use bone_ui::lua::{CALLBACKS, args, err, ret};
+use bone_ui::lua::{CALLBACKS, args, err, failure_key, ret};
 use serde_json::Value as Json;
 
 pub const CONFIG_FILES: [&str; 2] = ["ui.lua", "tui.lua"];
 
+use bone_ui::editor::pos_out;
 use bone_ui::lua::canonical_event;
 pub use bone_ui::lua::{Autocmd, UserCommand};
-
-fn failure_key((context, message): &(String, String)) -> String {
-    let mut key = format!("{context}\n");
-    let mut digits = false;
-    for c in message.chars() {
-        if c.is_ascii_digit() {
-            if !digits {
-                key.push('#');
-            }
-            digits = true;
-        } else {
-            key.push(c);
-            digits = false;
-        }
-    }
-    key
-}
 
 pub fn init(app: &mut App, config_dir: Option<PathBuf>) {
     let lua = match bone_ui::lua::state::new_state(Side::Tui, config_dir.as_deref()) {
@@ -88,13 +72,6 @@ fn pos_arg(app: &App, v: Value) -> mlua::Result<crate::editor::Pos> {
     }
 }
 
-fn pos_out(lua: &Lua, (row, col): crate::editor::Pos) -> mlua::Result<Table> {
-    let t = lua.create_table()?;
-    t.set("row", row)?;
-    t.set("col", col)?;
-    Ok(t)
-}
-
 impl App {
     pub fn with_api<R>(&mut self, body: impl FnOnce(&Lua) -> mlua::Result<R>) -> mlua::Result<R> {
         let Some(lua) = self.lua.clone() else {
@@ -120,7 +97,7 @@ impl App {
             .take()
             .unwrap_or_default()
             .iter()
-            .map(failure_key)
+            .map(|(context, message)| failure_key(context, message))
             .collect();
     }
 
@@ -218,7 +195,7 @@ impl App {
         let errors = self.load_errors.take().unwrap_or_default();
         let fresh = errors
             .iter()
-            .find(|e| !self.load_failures.contains(&failure_key(e)))
+            .find(|e| !self.load_failures.contains(&failure_key(&e.0, &e.1)))
             .cloned();
         if self.lua.is_none() || fresh.is_some() {
             let new = self.swap_lua_side(old);
@@ -233,7 +210,10 @@ impl App {
             ));
             return false;
         }
-        self.load_failures = errors.iter().map(failure_key).collect();
+        self.load_failures = errors
+            .iter()
+            .map(|(context, message)| failure_key(context, message))
+            .collect();
         let mut old = old;
         bone_ui::lua::handover::accept(self, &mut old.jobs);
         bone_ui::lua::handover::finish(self);

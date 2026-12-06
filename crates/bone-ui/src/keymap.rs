@@ -252,10 +252,6 @@ impl Keymaps {
         (self.descs.iter()).map(|((ctx, keys), d)| (ctx, keys.as_slice(), d.as_str()))
     }
 
-    pub fn get(&self, ctx: Context, key: Key) -> Option<&Action> {
-        self.maps.get(&(ctx, vec![key]))
-    }
-
     pub fn lookup(&self, ctx: &Context, sequence: &[Key]) -> Lookup {
         let order = self.search_order(ctx);
         let action = order.iter().find_map(|context| {
@@ -346,13 +342,14 @@ mod tests {
             .unwrap();
         let y = keys::parse("y").unwrap();
         assert_eq!(
-            k.get(Context::Popup, y),
-            Some(&Action::Builtin(Builtin::Dismiss))
+            k.lookup(&Context::Popup, &[y]).action,
+            Some(Action::Builtin(Builtin::Dismiss))
         );
-        assert_eq!(k.get(Context::Main, y), None);
+        assert_eq!(k.lookup(&Context::Main, &[y]).action, None);
         assert_eq!(
-            k.get(Context::Main, keys::parse("ctrl+r").unwrap()),
-            Some(&Action::Command("sessions".into()))
+            k.lookup(&Context::Main, &[keys::parse("ctrl+r").unwrap()])
+                .action,
+            Some(Action::Command("sessions".into()))
         );
         k.del(Context::Main, "ctrl+r").unwrap();
         assert!(k.del(Context::Main, "ctrl+r").is_err());
