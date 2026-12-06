@@ -10,7 +10,7 @@ use bone_ui::keymap::{Context, Keymaps};
 use bone_ui::keys::Key;
 use bone_ui::lua::{
     Autocmd, CALLBACKS, ChatStore, Geometry, Host, KeymapStore, Looks, OptionStore, Owned, Owners,
-    UserCommand, err,
+    UserCommand, err, failure_key,
 };
 use bone_ui::options::{DynamicOption, DynamicValue, Options};
 use bone_ui::theme::Theme;
@@ -60,23 +60,6 @@ pub struct LuaSide {
     pub lua_errors: Vec<String>,
     load_errors: Option<Vec<String>>,
     load_failures: HashSet<String>,
-}
-
-fn failure_key(context: &str, message: &str) -> String {
-    let mut key = format!("{context}\n");
-    let mut digits = false;
-    for c in message.chars() {
-        if c.is_ascii_digit() {
-            if !digits {
-                key.push('#');
-            }
-            digits = true;
-        } else {
-            key.push(c);
-            digits = false;
-        }
-    }
-    key
 }
 
 impl Gui {
@@ -516,12 +499,12 @@ impl Host for Gui {
             bone_lua::to_lua(lua, &serde_json::json!(self.images))?,
         )?;
         t.set("lines", lines)?;
-        t.set("cursor", crate::prompt::pos_out(lua, buf.cursor())?)?;
+        t.set("cursor", bone_ui::editor::pos_out(lua, buf.cursor())?)?;
         t.set("history", self.browsing_history())?;
         if let Some((a, b)) = buf.selection() {
             let sel = lua.create_table()?;
-            sel.set("start", crate::prompt::pos_out(lua, a)?)?;
-            sel.set("end", crate::prompt::pos_out(lua, b)?)?;
+            sel.set("start", bone_ui::editor::pos_out(lua, a)?)?;
+            sel.set("end", bone_ui::editor::pos_out(lua, b)?)?;
             sel.set("text", buf.range_text(a, b))?;
             t.set("selection", sel)?;
         }
@@ -769,13 +752,13 @@ pub fn lua_sources(dir: &Path) -> u64 {
         files.push(dir.join(name));
     }
     for sub in ["lua", "colors"] {
-        collect_lua_files(&dir.join(sub), &mut files);
+        bone_lua::collect_lua_files(&dir.join(sub), &mut files);
     }
     if let Some(name) = bone_lua::library(dir, Side::Gui) {
-        collect_lua_files(&dir.join("libraries").join(name), &mut files);
+        bone_lua::collect_lua_files(&dir.join("libraries").join(name), &mut files);
     }
     for plugin in bone_lua::plugins(dir) {
-        collect_lua_files(&plugin, &mut files);
+        bone_lua::collect_lua_files(&plugin, &mut files);
     }
     files.sort();
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -787,20 +770,4 @@ pub fn lua_sources(dir: &Path) -> u64 {
         }
     }
     h.finish()
-}
-
-fn collect_lua_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            if !entry.file_name().to_string_lossy().starts_with('.') {
-                collect_lua_files(&path, out);
-            }
-        } else if path.extension().is_some_and(|e| e == "lua") {
-            out.push(path);
-        }
-    }
 }

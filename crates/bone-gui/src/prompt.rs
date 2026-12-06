@@ -1,8 +1,8 @@
 use bone_proto::types::ImageAttachment;
-use bone_ui::editor::{Pos, TextBuffer};
+use bone_ui::editor::{Pos, TextBuffer, pos_out};
 use bone_ui::lua::{args, err, ret};
 use bone_ui::model::PromptMarks;
-use mlua::{Lua, MultiValue, Table, Value};
+use mlua::{Lua, MultiValue, Value};
 
 use crate::Gui;
 
@@ -102,13 +102,6 @@ fn pos_arg(t: &TextBuffer, v: Value) -> mlua::Result<Pos> {
             other.type_name()
         ))),
     }
-}
-
-pub(crate) fn pos_out(lua: &Lua, (row, col): Pos) -> mlua::Result<Table> {
-    let t = lua.create_table()?;
-    t.set("row", row)?;
-    t.set("col", col)?;
-    Ok(t)
 }
 
 impl Gui {

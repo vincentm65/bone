@@ -215,6 +215,22 @@ pub fn plugins(config_dir: &Path) -> Vec<PathBuf> {
     dirs
 }
 
+pub fn collect_lua_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if !entry.file_name().to_string_lossy().starts_with('.') {
+                collect_lua_files(&path, out);
+            }
+        } else if path.extension().is_some_and(|e| e == "lua") {
+            out.push(path);
+        }
+    }
+}
+
 pub fn run_user_plugins_each(
     lua: &Lua,
     config_dir: &Path,

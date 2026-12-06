@@ -12,9 +12,6 @@ fn main() {
         return;
     }
 
-    // LuaJIT calls __clear_cache on ARM. Rust links with -nodefaultlibs,
-    // so explicitly include the compiler runtime that Clang would supply.
-    // Use the same target-aware compiler discovery as vendored LuaJIT.
     let compiler = cc::Build::new().get_compiler();
     let output = compiler
         .to_command()
@@ -41,7 +38,6 @@ fn main() {
         .and_then(|name| name.strip_suffix(".a"))
         .expect("expected an Android compiler runtime archive named lib*.a");
 
-    // Native library metadata follows bone-lua into downstream links, including tests.
     println!(
         "cargo:rustc-link-search=native={}",
         archive.parent().unwrap().display()
@@ -50,9 +46,6 @@ fn main() {
     println!("cargo:rerun-if-changed={}", archive.display());
 }
 
-/// `RUNTIME` in `$OUT_DIR/runtime_files.rs`: every `.lua` file under the
-/// repository's `runtime/`, by relative path. Cargo scans the directory, so
-/// a file added or removed rebuilds it.
 fn embed_runtime() {
     fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
         for entry in std::fs::read_dir(dir).expect("runtime/").flatten() {
@@ -64,9 +57,6 @@ fn embed_runtime() {
             }
         }
     }
-    // Read when the script runs, not baked in when it is compiled: worktrees
-    // share the target directory, and a script compiled in one (since
-    // deleted) would otherwise read that checkout's runtime.
     let manifest = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
     let root = Path::new(&manifest).join("../../runtime");
     let root = root.canonicalize().expect("runtime/");
@@ -84,8 +74,6 @@ fn embed_runtime() {
     std::fs::write(out, src + "];\n").expect("OUT_DIR");
 }
 
-/// The git commit (and checkout) built from, for `bone --version` and
-/// update checks.
 fn record_build() {
     let git = |args: &[&str]| {
         Command::new("git")
@@ -106,7 +94,6 @@ fn record_build() {
     println!("cargo:rustc-env=BONE_GIT_COMMIT={commit}");
     let source = git(&["rev-parse", "--show-toplevel"]).unwrap_or_default();
     println!("cargo:rustc-env=BONE_SOURCE_DIR={source}");
-    // Rebuild when HEAD moves or the index changes.
     if let Some(dir) = git(&["rev-parse", "--absolute-git-dir"]) {
         println!("cargo:rerun-if-changed={dir}/HEAD");
         println!("cargo:rerun-if-changed={dir}/index");
