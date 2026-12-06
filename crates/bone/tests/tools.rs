@@ -1057,6 +1057,56 @@ async fn agents_spend_is_separate_and_scoped_to_the_root_chat() {
     );
 }
 
+// A private copy of bone.agents whose event handlers the test calls itself,
+// in an order the core can produce but rarely does: a session list that
+// already counts a reply, then that reply's message/completed.
+const AGENT_TOKENS: &str = r#"(function()
+  local on, real = {}, { on = bone.on, plugin = bone.plugin, request = bone.request }
+  local saved = package.loaded["bone.agents"]
+  bone.on = function(event, fn) on[event] = on[event] or {}; table.insert(on[event], fn); return 0 end
+  bone.plugin, bone.request = nil, function() end
+  package.loaded["bone.agents"] = nil
+  local ok, out = pcall(function()
+    local agents = require("bone.agents")
+    local function fire(event, ev) for _, fn in ipairs(on[event] or {}) do fn(ev) end end
+    local owner = { session_id = "race-top", call_id = "race-call", name = "worker" }
+    local function listed(turn, tokens)
+      agents.hydrate({ { session_id = "race-a", cwd = "/", owner = owner,
+        active = { turn_id = turn, started_at = 1, tokens = tokens } } })
+    end
+    local function reply(turn, input, output)
+      fire("message/completed", { session_id = "race-a", turn_id = turn,
+        usage = { input_tokens = input, output_tokens = output } })
+    end
+    local seen = {}
+    local function note() seen[#seen + 1] = agents.get("race-a").tokens end
+    fire("session/created", { session_id = "race-a", cwd = "/", owner = owner })
+    fire("turn/started", { session_id = "race-a", turn_id = 1, started_at = 1 })
+    listed(1, 110); note()
+    reply(1, 100, 10); note()
+    fire("turn/finished", { session_id = "race-a", turn_id = 1, outcome = { status = "completed" } })
+    fire("turn/started", { session_id = "race-a", turn_id = 2, started_at = 2 })
+    listed(2, 220); note()
+    reply(2, 200, 20); note()
+    reply(2, 300, 30); note()
+    listed(2, 550); note()
+    seen[#seen + 1] = agents.spend("race-top")
+    return table.concat(seen, " ")
+  end)
+  package.loaded["bone.agents"] = saved
+  bone.on, bone.plugin, bone.request = real.on, real.plugin, real.request
+  return ok and out or ("error: " .. tostring(out))
+end)()"#;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_counts_each_reply_once_whichever_report_comes_first() {
+    let bone = Bone::setup().start().await;
+    let mut tui = bone.tui().await;
+    // 110 after the list, still 110 after its event; turn 2 adds to turn 1
+    // instead of replacing it; a later list of the same turn changes nothing.
+    assert_eq!(tui.eval(AGENT_TOKENS), "110 110 330 330 660 660 660");
+}
+
 const ASK_ANY_TOOL: &str = r#"
 bone.hook("tool_call", function()
   bone.ask({ kind = "some_plugin_prompt", text = "?" })

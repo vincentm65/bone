@@ -3,6 +3,7 @@
 -- sidebar, the statusline and the chat:
 --   { key, id, name, title, parent, cwd, status, detail, step, tokens,
 --     started_at, finished_at (ms; nil for agents only seen in a list) }
+-- `tokens` is worked out from `turns` (see count).
 local M = {}
 
 -- session id -> agent; tool call id -> session id; session id -> live event version.
@@ -30,6 +31,26 @@ function M.call_summary(call, cwd)
   return call.name
 end
 
+-- Agent `a`'s tokens, turn by turn, from two sources: what its
+-- message/completed events added up, and the most the core reported for
+-- the live turn (SessionInfo.active.tokens). A session list can count a
+-- reply before that reply's event arrives, and a UI that started mid-turn
+-- missed earlier events, so each turn takes the larger, never the sum.
+local function count(a, turn_id, seen, reported)
+  -- A record carried from before turns were kept: its count so far stays.
+  if not a.turns then a.turns, a.base_tokens = {}, a.tokens or 0 end
+  local key = tostring(turn_id or "?")
+  local t = a.turns[key] or { seen = 0, reported = 0 }
+  a.turns[key] = t
+  t.seen = t.seen + (seen or 0)
+  t.reported = math.max(t.reported, reported or 0)
+  local n = a.base_tokens or 0
+  for _, x in pairs(a.turns) do
+    n = n + math.max(x.seen, x.reported)
+  end
+  a.tokens = n
+end
+
 local function apply_active(a, active)
   if type(active) ~= "table" then return end
   a.first_turn = a.first_turn or active.turn_id
@@ -42,8 +63,8 @@ local function apply_active(a, active)
   elseif active.step then
     a.detail = active.step
   end
-  if active.tokens and active.tokens > (a.tokens or 0) then
-    a.tokens = active.tokens
+  if (tonumber(active.tokens) or 0) > 0 then
+    count(a, active.turn_id, 0, tonumber(active.tokens))
   end
 end
 
@@ -66,6 +87,7 @@ function M.add(info, stale)
       parent = o.session_id,
       cwd = info.cwd,
       tokens = 0,
+      turns = {},
     }
     agents[info.session_id] = a
     if o.call_id then
@@ -251,7 +273,7 @@ end)
 bone.on("message/completed", function(ev)
   local a, u = agents[ev.session_id], ev.usage
   if a and u then
-    a.tokens = a.tokens + (u.input_tokens or 0) + (u.output_tokens or 0)
+    count(a, ev.turn_id, (u.input_tokens or 0) + (u.output_tokens or 0), 0)
   end
 end)
 
