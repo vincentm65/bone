@@ -85,8 +85,6 @@ impl TextBuffer {
         self.lines.len() == 1 && self.lines[0].is_empty()
     }
 
-    /// A copy of the text, cursor and selection without the undo history,
-    /// for read-only queries.
     pub fn without_history(&self) -> TextBuffer {
         TextBuffer {
             lines: self.lines.clone(),
@@ -99,7 +97,6 @@ impl TextBuffer {
         }
     }
 
-    /// Empties the buffer as one undoable edit.
     pub fn clear_undoable(&mut self) {
         if self.is_empty() {
             self.anchor = None;
