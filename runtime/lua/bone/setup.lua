@@ -767,18 +767,6 @@ local STEPS = { provider = 1, details = 2, packages = 3 }
 local STEP_NAMES = { "Provider", "Details", "Packages" }
 local SPIN = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" }
 
--- A line of `hl` text in which `code` spans take the code color.
-local function code_line(text, hl)
-  local line, on = { { "   " } }, false
-  for part in (text .. "`"):gmatch("(.-)`") do
-    if part ~= "" then
-      line[#line + 1] = { part, on and "MdCode" or hl }
-    end
-    on = not on
-  end
-  return line
-end
-
 -- "↑↓ move · enter choose": each key in the accent, what it does dimmed.
 local function hint_line(text)
   local line = { { "   " } }
