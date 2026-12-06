@@ -99,14 +99,6 @@ impl Inner {
         Ok(s)
     }
 
-    pub(crate) fn begin_turn(
-        self: &Arc<Self>,
-        session: session::SessionHandle,
-        text: String,
-    ) -> Result<bone_proto::types::TurnId, RpcError> {
-        self.begin_turn_with_images(session, text, Vec::new(), None)
-    }
-
     pub(crate) fn begin_turn_with_images(
         self: &Arc<Self>,
         session: session::SessionHandle,
