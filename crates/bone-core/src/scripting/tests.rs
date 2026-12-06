@@ -714,8 +714,22 @@ async fn timers_fire_wait_skip_overlaps_and_stop_at_shutdown() {
         "{n}"
     );
     loaded.scripting.start_timers();
-    tokio::time::sleep(Duration::from_millis(1000)).await;
-    let n = timer_counts(&loaded).await;
+    // Until each timer has had its runs: by then a timer that did not stop,
+    // or runs of one timer that overlapped, would show.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let mut tick = tokio::time::interval(Duration::from_millis(20));
+    let n = loop {
+        let n = timer_counts(&loaded).await;
+        let at_least = |k: &str, min: u64| n[k].as_u64().is_some_and(|v| v >= min);
+        if at_least("every", 3) && at_least("slow", 1) && at_least("bad", 3) {
+            break n;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the timers did not run: {n}"
+        );
+        tick.tick().await;
+    };
     let once = |k: &str| n[k].as_u64();
     assert_eq!(
         (once("after"), once("every"), once("stopped"), once("past")),
@@ -743,7 +757,7 @@ async fn timers_fire_wait_skip_overlaps_and_stop_at_shutdown() {
             .await
             .is_empty()
     );
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    // Asked on the Lua thread: after any run that was under way.
     let before = timer_counts(&loaded).await;
     (lua_tool(&loaded, "arm").call(json!({}), &ctx("s")).await).unwrap();
     tokio::time::sleep(Duration::from_millis(400)).await;
