@@ -91,7 +91,7 @@ The model can also use `read_file` to view PNG, JPEG and WebP files on the core 
 | `/paste` | paste a screenshot or text from the local clipboard |
 | `/attach PATH` | attach a PNG, JPEG or WebP file |
 | `/detach [N|all]` | remove an attachment (default: the last one) |
-| `/model [name]` | alone, a picker of every provider's models (type a name that is not there to add it); with a name, switch the on-screen session to that model of its provider and add it to the provider's list (`providers.<name>.models`); `/model rm NAME` takes one off |
+| `/model [name]` | alone, a picker of every provider's models (type a name that is not there to add it); with a name, switch the on-screen session to that model of its provider and add it to the provider's list (`providers.<name>.models`); in a sub-agent's chat only that agent switches and nothing is saved; `/model rm NAME` takes one off |
 | `/provider` | open the Providers page in `/config` |
 | `/tui`, `/tui use NAME`, `/tui create NAME [bare]`, `/tui delete NAME` | choose the built-in standard or bare library (read-only) or one of yours; create one that starts from standard (or bare) and holds only your changes, or move an inactive one aside |
 | `/new`, `/clear` | start a new session |
@@ -142,7 +142,7 @@ Implementation: `require("md_browser").open(path)` in the catalog's `plugins/md/
 | `diff_preview_lines` | 8 | rows of diff under each edit |
 | `prompt_max_height` | 10 | prompt height limit |
 
-Options are set in `~/.bone/tui.lua` (`bone.o.tool_detail = "rows"`). What you choose with `ctrl+t` and `ctrl+r` is remembered in `~/.bone/settings.json`, which bone writes for you; `tui.lua` still wins when it sets the same option. The same file remembers the default provider and provider settings (`"provider"`, `"providers": { "<name>": { "model": … } }`): `/config` edits these over what `core.lua` gives them and adds new providers. Sessions persist their own provider/model selection; selecting a provider or explicitly setting the selected provider's model in the TUI updates the on-screen session too, without moving other sessions. Resetting a model field changes the default, not an existing session's saved selection.
+Options are set in `~/.bone/tui.lua` (`bone.o.tool_detail = "rows"`). What you choose with `ctrl+t` and `ctrl+r` is remembered in `~/.bone/settings.json`, which bone writes for you; `tui.lua` still wins when it sets the same option. The same file remembers the default provider and provider settings (`"provider"`, `"providers": { "<name>": { "model": … } }`): `/config` edits these over what `core.lua` gives them and adds new providers. Sessions persist their own provider/model selection; selecting a provider or explicitly setting the selected provider's model in the TUI updates the on-screen session too, without moving other sessions. Resetting one of these does the same: the on-screen session follows the new default.
 
 ## Command line
 

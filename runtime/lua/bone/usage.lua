@@ -41,21 +41,17 @@ end
 local function load_model(key)
   bone.request("model/list", { session_id = key ~= "" and key or nil }, function(list)
     local info = state.info[key]
-    if not info then return end
-    local changed = false
-    for _, model in ipairs(list or {}) do
-      if model.current then
-        local name = model.model or model.name
-        -- What the core actually compacts at: the provider's own limit, or
-        -- compact.limit when it sets none (0 still means "never").
-        local limit = tonumber(model.compact_limit) or tonumber(bone.settings.get("compact.limit"))
-        if info.model ~= name or info.provider ~= model.name or info.limit ~= limit then
-          info.model, info.provider, info.limit = name, model.name, limit
-          changed = true
-        end
-        break
-      end
+    if not info or not list then return end
+    local cur = {}
+    for _, model in ipairs(list) do
+      if model.current then cur = model end
     end
+    -- What the core actually compacts at: the provider's own limit, or
+    -- compact.limit when it sets none (0 still means "never").
+    local limit = tonumber(cur.compact_limit) or tonumber(bone.settings.get("compact.limit"))
+    local new = { model = cur.model or cur.name, provider = cur.name, limit = limit, effort = cur.reasoning_effort, loaded = true }
+    local changed = new.model ~= info.model or new.provider ~= info.provider or limit ~= info.limit or new.effort ~= info.effort
+    for _, k in ipairs({ "model", "provider", "limit", "effort", "loaded" }) do info[k] = new[k] end
     -- A new chat paints before this returns; redraw once the model is known.
     if changed and bone.gui and bone.gui.invalidate then bone.gui.invalidate() end
   end)
@@ -86,16 +82,21 @@ if state.events then
 end
 state.events = {}
 -- Usage is indexed before these events, including the summary call's.
-for _, event in ipairs({ "turn/finished", "message/completed", "session/compacted" }) do
+-- A turn pins its session's model; a subagent's /model changes its session.
+for _, event in ipairs({ "turn/started", "turn/finished", "message/completed", "session/compacted", "session/changed" }) do
   state.events[#state.events + 1] = bone.on(event, function(ev)
-    if state.info[ev.session_id] then load_total(ev.session_id) end
+    if not state.info[ev.session_id] then return end
+    if event == "turn/started" or event == "session/changed" then load_model(ev.session_id) else load_total(ev.session_id) end
   end)
 end
-state.events[#state.events + 1] = bone.on("settings/changed", function(ev)
-  if ev.path == "provider" or tostring(ev.path):match("^providers%.") then
-    for key in pairs(state.info) do load_model(key) end
-  end
-end)
+for _, event in ipairs({ "settings/changed", "core/reloaded", "server/reconnected" }) do
+  state.events[#state.events + 1] = bone.on(event, function(ev)
+    local p = ev and ev.path
+    if not p or p == "" or p == "provider" or p == "compact.limit" or tostring(p):match("^providers%.") then
+      for key in pairs(state.info) do load_model(key) end
+    end
+  end)
+end
 
 
 return M

@@ -82,14 +82,14 @@ function bone.ui.statusline(ctx)
   local session_id = s and s.session_id
   local total = usage.of(session_id)
   if total.model then
-    left[#left + 1] = clickable({ total.model, "StatusLine" }, "model")
+    left[#left + 1] = clickable({ require("bone.models").label(total.provider, total.model), "StatusLine" }, "model")
   end
   -- ctx: what the last call sent; session: every token this chat has used.
   left[#left + 1] = clickable({ (tui and "ctx " or "curr ") .. tokens(total.curr), "StatusLineDim" }, "context")
   left[#left + 1] = clickable({ (tui and "session " or "total ") .. tokens(total.input + total.output), "StatusLineDim" }, "context")
   left[#left + 1] = clickable({ "cache " .. (total.input > 0 and string.format("%.0f%%", total.cached / total.input * 100) or "0%"), "StatusLineDim" }, "context")
   -- Sub-agents' spend this run (their own sessions, so not in total).
-  local spent = session_id and agents.spend(agents.top(session_id)) or 0
+  local spent = session_id and agents.top(session_id) == session_id and agents.spend(session_id) or 0
   if spent > 0 then
     left[#left + 1] = { "agents " .. tokens(spent), "StatusLineDim" }
   end
@@ -141,7 +141,7 @@ function bone.ui.statusline(ctx)
   -- is going on stays.
   local function fits(extra)
     local n = #left + #extra
-    return items_width(left) + items_width(extra) <= math.max((ctx.width or 1) - 3 * (n - 1), 1)
+    return items_width(left) + items_width(extra) <= math.max((ctx.width or 1) - 3 * (n - 1) - 1, 1)
   end
   while #left > 1 and not fits(keep) do
     table.remove(left)

@@ -2204,3 +2204,118 @@ async fn model_use_switches_provider_model_and_list_in_one_change() {
         assert!(e.message.contains(want), "{e:?}");
     }
 }
+
+/// The provider and model `model/list` marks current for `session_id`.
+async fn current_model(h: &Harness, session_id: &str) -> (String, String) {
+    let list = h
+        .core
+        .handle(ModelList::METHOD, Some(json!({ "session_id": session_id })))
+        .await
+        .unwrap();
+    let m = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["current"] == true)
+        .unwrap()
+        .clone();
+    (
+        m["name"].as_str().unwrap().into(),
+        m["model"].as_str().unwrap().into(),
+    )
+}
+
+async fn another_session(h: &Harness) -> String {
+    h.call::<SessionCreate>(SessionCreateParams {
+        cwd: Some(h.work.path().to_string_lossy().into()),
+        ..Default::default()
+    })
+    .await
+    .unwrap()
+    .session_id
+}
+
+const TWO_PROVIDERS: &str = r#"bone.config.providers.y = { base_url = "http://unused", model = "y1", models = { "y1", "y2" } }
+bone.config.provider = "x""#;
+
+#[tokio::test]
+async fn model_use_in_a_subagent_moves_only_that_session() {
+    let h = Harness::with_lua(TWO_PROVIDERS, vec![]).await;
+    let child = another_session(&h).await;
+    h.core
+        .inner
+        .session(&child)
+        .unwrap()
+        .lock()
+        .unwrap()
+        .info
+        .owner = Some(SessionOwner {
+        session_id: h.session_id.clone(),
+        call_id: None,
+        name: Some("helper".into()),
+    });
+    let before = h.core.handle(SettingsGet::METHOD, None).await.unwrap();
+    let reply = h
+        .core
+        .handle(
+            ModelUse::METHOD,
+            Some(json!({ "session_id": child, "provider": "y", "model": "y2" })),
+        )
+        .await
+        .unwrap();
+    assert_eq!(reply, json!({ "provider": "y", "session_only": true }));
+    assert_eq!(
+        h.core.handle(SettingsGet::METHOD, None).await.unwrap(),
+        before
+    );
+    assert_eq!(current_model(&h, &child).await, ("y".into(), "y2".into()));
+    assert_eq!(
+        current_model(&h, &h.session_id).await,
+        ("x".into(), "m".into())
+    );
+}
+
+#[tokio::test]
+async fn resetting_a_model_moves_only_the_session_that_asked() {
+    let h = Harness::with_lua(TWO_PROVIDERS, vec![]).await;
+    let other = another_session(&h).await;
+    for sid in [&h.session_id, &other] {
+        h.core
+            .handle(
+                ModelUse::METHOD,
+                Some(json!({ "session_id": sid, "provider": "y", "model": "y2" })),
+            )
+            .await
+            .unwrap();
+    }
+    h.core
+        .handle(
+            SettingsReset::METHOD,
+            Some(json!({ "path": "providers.y.model", "session_id": h.session_id })),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        current_model(&h, &h.session_id).await,
+        ("y".into(), "y1".into())
+    );
+    assert_eq!(current_model(&h, &other).await, ("y".into(), "y2".into()));
+}
+
+#[tokio::test]
+async fn adding_a_second_provider_keeps_the_first_as_default() {
+    let h = Harness::with_lua("", vec![]).await;
+    h.core
+        .handle(
+            SettingsSet::METHOD,
+            Some(json!({ "path": "providers.w", "value": { "base_url": "http://w/v1", "model": "w1" } })),
+        )
+        .await
+        .unwrap();
+    let saved = h.core.handle(SettingsGet::METHOD, None).await.unwrap();
+    assert_eq!(saved["provider"], "x");
+    assert_eq!(
+        current_model(&h, &h.session_id).await,
+        ("x".into(), "m".into())
+    );
+}

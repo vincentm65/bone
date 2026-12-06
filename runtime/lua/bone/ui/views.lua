@@ -893,7 +893,7 @@ local function agent_content(item, ctx, args)
   if task == "" then task = name end
   local usage = a and require("bone.usage").of(a.id)
   -- Its model and totals load on first use; draw again once they are in.
-  if usage and not usage.model then bone.chat.refresh_in(1000) end
+  if usage and not usage.loaded then bone.chat.refresh_in(1000) end
   -- An agent from before a restart has no clock of this run: its report's
   -- fetch says how long it took.
   if a and not a.started_at and state ~= "running" then require("bone.agents").report(a) end

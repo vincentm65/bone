@@ -44,10 +44,10 @@ bone.gui.slots.add("composer.tools", {
     local keylabel = require("bone.keylabel")
     local draw = bone.gui.draw
     local session = ctx.session and ctx.session.session_id
-    local provider = (usage.of(session) or {}).provider
-    if not provider then return nil end
-    local path = "providers." .. provider .. ".reasoning_effort"
-    local stored = bone.settings.get(path) or "default"
+    local u = usage.of(session) or {}
+    if not u.provider then return nil end
+    local path = "providers." .. u.provider .. ".reasoning_effort"
+    local stored = bone.settings.get(path) or u.effort or "default"
     if ui.pending == stored then ui.pending = nil end
     local current = ui.pending or stored
     local last = #EFFORTS

@@ -181,7 +181,7 @@ bone.settings = {
     bone.request("settings/set", { path = path, value = value, session_id = (bone.chat.session() or {}).session_id }, callback)
   end,
   reset = function(path, callback)
-    bone.request("settings/reset", { path = path }, callback)
+    bone.request("settings/reset", { path = path, session_id = (bone.chat.session() or {}).session_id }, callback)
   end,
   --- A tab of your own in /config: { name, title, fields = { { key, label,
   --- type = "boolean" | "number" | "integer" | "string", choices, default,

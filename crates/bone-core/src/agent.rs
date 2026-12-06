@@ -53,6 +53,7 @@ enum Refused {
 struct Turn<'a> {
     inner: &'a Inner,
     rt: Arc<Runtime>,
+    pin: crate::session::Pin,
     session: &'a SessionHandle,
     session_id: String,
     turn_id: TurnId,
@@ -76,7 +77,20 @@ pub(crate) async fn run_turn(
     };
     inner.settings_from_disk().await;
     let rt = inner.runtime_for(&session.lock().unwrap());
-    session.lock().unwrap().turn_rt = Some((turn_id, rt.clone()));
+    let pin = {
+        let mut s = session.lock().unwrap();
+        s.turn_rt = Some((turn_id, rt.clone()));
+        // The whole turn, compaction included, uses the model it starts with;
+        // a chat without one keeps the default it first ran on.
+        match s.model.clone() {
+            Some(pin) => pin,
+            None => {
+                let pin = rt.model_of(None, &Value::Null);
+                let _ = s.pin(pin.clone());
+                pin
+            }
+        }
+    };
     let stream = rt
         .scripting
         .clone()
@@ -84,6 +98,7 @@ pub(crate) async fn run_turn(
         .map(|s| stream_hooks(s, session_id.clone(), turn_id));
     let turn = Turn {
         rt,
+        pin,
         inner: &inner,
         session: &session,
         session_id,
@@ -184,9 +199,7 @@ impl Turn<'_> {
 
     fn compact_config(&self) -> crate::config::CompactConfig {
         let mut cfg = self.inner.compact_config();
-        let s = self.session.lock().unwrap();
-        let name = s.model.as_ref().and_then(|pin| pin.0.as_deref());
-        cfg.limit = self.rt.compact_limit(name, cfg.limit);
+        cfg.limit = self.rt.compact_limit(self.pin.0.as_deref(), cfg.limit);
         cfg
     }
 
@@ -357,14 +370,7 @@ impl Turn<'_> {
             let compact = self.compact_config();
             let mut checked = None;
             if let Some(limit) = compact.limit {
-                let pin = self
-                    .session
-                    .lock()
-                    .unwrap()
-                    .model
-                    .clone()
-                    .unwrap_or_else(|| self.rt.model_of(None, &Value::Null));
-                let provider = self.rt.pinned(&pin).map_err(Stop::Failed)?;
+                let provider = self.rt.pinned(&self.pin).map_err(Stop::Failed)?;
                 self.session
                     .lock()
                     .unwrap()
@@ -394,12 +400,7 @@ impl Turn<'_> {
             let tool_chars = crate::compact::tool_chars(&tools);
             self.session.lock().unwrap().tool_chars = tool_chars;
             let mut attempt = 0;
-            let pinned = self.session.lock().unwrap().model.clone();
-            let mut served = pinned.unwrap_or_else(|| {
-                let pin = self.rt.model_of(None, &Value::Null);
-                let _ = self.session.lock().unwrap().pin(pin.clone());
-                pin
-            });
+            let mut served = self.pin.clone();
             let mut provider = if use_provider.is_some() || use_model.is_some() || effort.is_some()
             {
                 let mut options = use_model

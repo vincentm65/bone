@@ -557,7 +557,7 @@ local function agent_card(item, expanded, width, spec)
     extra(a and a.status == "cancelled" and "stopped" or "failed", "ToolError")
   end
   -- Drawn again in a second while it works, or its model is still loading.
-  if state == "running" or (usage and not usage.model) then running_for(item, item) end
+  if state == "running" or (usage and not usage.loaded) then running_for(item, item) end
 
   local under = {}
   if expanded or detail() ~= "summary" then

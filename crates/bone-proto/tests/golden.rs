@@ -596,6 +596,7 @@ fn requests() {
         27,
         SettingPath {
             path: "web_search.num_results".into(),
+            session_id: None,
         },
         settings,
     );

@@ -522,6 +522,10 @@ impl Core {
                 )));
             }
         }
+        let (selected, solo) = {
+            let rt = self.inner.runtime();
+            (rt.selected.clone(), rt.models.len() <= 1)
+        };
         let (before, reload) = {
             let mut guard = self.inner.settings.lock().unwrap();
             let mut current = settings::load(&source.config_dir).map_err(|e| {
@@ -533,9 +537,11 @@ impl Core {
                     .map_err(RpcError::invalid_params)?;
                 if let Some(name) = path.strip_prefix("providers.")
                     && value.is_object()
+                    && solo
                     && settings::get(&current, "provider").is_none()
                 {
-                    settings::set(&mut current, "provider", Value::String(name.to_owned()))
+                    let pick = selected.as_deref().unwrap_or(name);
+                    settings::set(&mut current, "provider", Value::String(pick.to_owned()))
                         .map_err(RpcError::invalid_params)?;
                 }
             }
@@ -551,17 +557,19 @@ impl Core {
         if let Some(session) = session_id.and_then(|id| self.inner.session(&id).ok()) {
             let rt = self.inner.runtime();
             let mut s = session.lock().unwrap();
-            let default = rt.model_of(None, &Value::Null);
-            if changes.iter().any(|(p, _)| p == "provider") {
-                s.pin(default).map_err(RpcError::internal)?;
-            } else if let Some(e) = (s.model.clone().unwrap_or(default).0).filter(|e| {
-                changes
-                    .iter()
-                    .any(|(p, _)| *p == format!("providers.{e}.model"))
-            }) && let Some(p) = rt.models.get(&e)
-            {
-                s.pin((Some(e), p.model.clone()))
-                    .map_err(RpcError::internal)?;
+            let pinned = (s.model.clone()).map_or(rt.selected.clone(), |p| p.0);
+            let chosen = (changes.iter().find(|(p, _)| p == "provider")).and_then(|(_, v)| {
+                v.as_str()
+                    .map(str::to_owned)
+                    .or_else(|| rt.selected.clone())
+            });
+            let name = chosen.or(pinned.filter(|e| {
+                changes.iter().any(|(p, _)| {
+                    *p == format!("providers.{e}") || *p == format!("providers.{e}.model")
+                })
+            }));
+            if let Some(name) = name.filter(|n| rt.models.contains_key(n)) {
+                (s.pin(rt.model_of(Some(&name), &Value::Null))).map_err(RpcError::internal)?;
             }
         }
         let all = self
@@ -583,11 +591,10 @@ impl Core {
 
     async fn use_model(&self, p: ModelUseParams) -> Result<Value, RpcError> {
         let model = p.model.trim().to_owned();
-        let changes = {
+        let session = (p.session_id.as_ref()).and_then(|id| self.inner.session(id).ok());
+        let (name, changes) = {
             let rt = self.inner.runtime();
-            let pin = (p.session_id.as_ref())
-                .and_then(|id| self.inner.session(id).ok())
-                .and_then(|s| s.lock().unwrap().model.clone());
+            let pin = (session.as_ref()).and_then(|s| s.lock().unwrap().model.clone());
             let name = (p
                 .provider
                 .or(pin.and_then(|(e, _)| e))
@@ -607,12 +614,19 @@ impl Core {
             }
             let mut models = runtime::model_choices(&entry.models, &[&entry.model]);
             if !models.contains(&model) {
-                models.push(model);
+                models.push(model.clone());
                 changes.push((format!("providers.{name}.models"), Value::from(models)));
             }
-            changes.push(("provider".to_owned(), Value::from(name)));
-            changes
+            changes.push(("provider".to_owned(), Value::from(name.as_str())));
+            (name, changes)
         };
+        if let Some(s) = session.filter(|s| s.lock().unwrap().info.owner.is_some()) {
+            let mut s = s.lock().unwrap();
+            s.pin((Some(name.clone()), model))
+                .map_err(RpcError::internal)?;
+            self.inner.emit::<SessionChanged>(s.info.clone());
+            return Ok(serde_json::json!({ "provider": name, "session_only": true }));
+        }
         self.change_settings(changes, p.session_id).await
     }
 
@@ -845,7 +859,7 @@ impl Core {
             }
             SettingsReset::METHOD => {
                 let p: SettingPath = decode::<SettingsReset>(params)?;
-                self.change_settings(vec![(p.path, Value::Null)], None)
+                self.change_settings(vec![(p.path, Value::Null)], p.session_id)
                     .await
             }
             SecretsSet::METHOD => {

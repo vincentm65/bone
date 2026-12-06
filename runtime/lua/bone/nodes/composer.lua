@@ -161,12 +161,12 @@ local function toolbar(opts, running, empty, has_ghost)
       direction = "row", align = "center", gap = 6, height = 28, padding = { 0, 8 }, radius = style.radius.md,
       shrink = 1, min_width = 56, label = "Model: " .. full_name, id = not opts.chat and "composer-model" or nil,
       tooltip = provider_prefix .. "Switch the model (/model); scroll or " .. keylabel.for_action("next_model") .. " for the next",
-      on_scroll = model_wheel,
+      on_scroll = function(dy) if opts.on_focus then opts.on_focus() end model_wheel(dy) end,
       icons.node("model", { size = 13, hl = "Dim" }),
       { text = u.model, size = style.size.small, hl = muted, wrap = false, text_overflow = "ellipsis", shrink = 1 },
       icons.node("chevron_down", { size = 12, hl = "Dim" }),
     })
-    bar[#bar + 1] = widgets.press(button, function() require("bone.models").pick() end)
+    bar[#bar + 1] = widgets.press(button, function() if opts.on_focus then opts.on_focus() end require("bone.models").pick() end)
   end
   local elapsed = statusbar.elapsed(session)
   -- A question open in this chat (any bone.ask: an approval, ask_user, a

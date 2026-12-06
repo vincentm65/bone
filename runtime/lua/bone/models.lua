@@ -6,7 +6,8 @@
 local M = {}
 
 local last    -- the last model/list, for completion (which cannot wait)
-local pending -- the model being switched to: alt+m again goes on from it
+local gen = 0 -- invalidates out-of-order model/list replies
+local pending -- { session_id, model } being switched to: alt+m again goes on from it
 
 local function index(list, value)
   for i, v in ipairs(list or {}) do
@@ -37,21 +38,6 @@ function M.missing_key(p)
   return not (url:find("://localhost") or url:find("://127%.") or url:find("://%[::1%]") or url:find("://0%.0%.0%.0"))
 end
 
--- The terminal remembers which models were added by hand, to mark them: the
--- provider's list itself does not say. State "models": { custom = { ["p/m"] = true } }.
-local function custom_models()
-  if is_gui() then return {} end
-  local state = bone.state.load("models")
-  return type(state) == "table" and type(state.custom) == "table" and state.custom or {}
-end
-
-local function set_custom(provider, model, on)
-  if is_gui() then return end
-  local all = custom_models()
-  all[provider .. "/" .. model] = on or nil
-  bone.state.save("models", { custom = all })
-end
-
 -- model/list for the on-screen chat, its provider first: cb(providers).
 local function list(cb)
   bone.model.list(function(providers, err)
@@ -60,39 +46,46 @@ local function list(cb)
       if a.current ~= b.current then return a.current end
       return a.name < b.name
     end)
-    last = providers
+    gen = gen + 1; last = providers
     cb(providers)
+  end)
+end
+
+-- Completion cannot wait: keep `last` the shown chat's.
+for _, event in ipairs({ "chat/shown", "settings/changed", "session/changed", "core/reloaded" }) do
+  bone.on(event, function(ev)
+    local p = ev and ev.path
+    if not p or p == "" or p == "provider" or tostring(p):match("^providers%.") then
+      gen = gen + 1; local g = gen; last = nil
+      bone.model.list(function(r) if g == gen then last = r end end)
+    end
   end)
 end
 
 --- Switch the on-screen chat to `model` of `provider` (nil: the chat's).
 function M.use(provider, model)
-  pending = model
-  local function send()
-    bone.request("model/use", { session_id = (bone.chat.session() or {}).session_id, provider = provider, model = model },
-      function(all, err)
-        pending, last = nil, nil
-        local name = M.label((all or {}).provider or provider, model)
-        bone.notify(err and ("cannot switch the model: " .. tostring(err))
-          or ((is_gui() and "model: " or "Saved · Model = ") .. name), err and "error" or nil)
-      end)
-  end
-  if provider or is_gui() then return send() end
-  -- /model NAME: a name the list lacks is a custom one.
-  list(function(providers)
-    local p = current(providers)
-    if p and not index(p.models, model) then set_custom(p.name, model, true) end
-    send()
+  local mine = { session_id = (bone.chat.session() or {}).session_id, model = model }
+  pending = mine
+  bone.request("model/use", { session_id = mine.session_id, provider = provider, model = model }, function(all, err)
+    if pending == mine then pending = nil end
+    last = nil
+    local name = M.label((all or {}).provider or provider, model)
+    -- A sub-agent's chat switches alone: nothing is saved.
+    bone.notify(err and ("cannot switch the model: " .. tostring(err))
+      or (all or {}).session_only and ("model: " .. name .. " (this agent only)")
+      or ((is_gui() and "model: " or "Saved · Model = ") .. name), err and "error" or nil)
   end)
 end
 
 --- The chat's provider's next model (step -1: the one before), round its list.
 function M.cycle(step)
+  local sid = (bone.chat.session() or {}).session_id
   list(function(providers)
-    local p = current(providers)
+    local p = (bone.chat.session() or {}).session_id == sid and current(providers)
     if not p then return end
     if #p.models < 2 then return bone.notify(p.name .. " has one model; /model NAME adds another") end
-    local at = index(p.models, pending) or index(p.models, p.model)
+    local going = pending and pending.session_id == sid and pending.model
+    local at = index(p.models, going) or index(p.models, p.model)
     M.use(p.name, p.models[(at - 1 + step) % #p.models + 1])
   end)
 end
@@ -100,18 +93,27 @@ end
 --- Take `model` off the chat's provider's list (not the one in use).
 function M.remove(model)
   list(function(providers)
-    local p = current(providers)
-    if not p then return end
-    if model == p.model then return bone.notify(model .. " is in use; switch to another first", "error") end
-    if not index(p.models, model) then return bone.notify(p.name .. " has no model " .. model, "error") end
-    local rest = {}
-    for _, m in ipairs(p.models) do
-      if m ~= model then rest[#rest + 1] = m end
-    end
-    bone.settings.set("providers." .. p.name .. ".models", rest, function(_, err)
-      last = nil
-      if not err then set_custom(p.name, model, false) end
-      bone.notify(err and ("cannot save: " .. tostring(err)) or ("removed " .. model), err and "error" or nil)
+    local here = current(providers)
+    if not here then return end
+    if model == here.model then return bone.notify(model .. " is in use; switch to another first", "error") end
+    -- The provider's saved list, not this chat's (which counts the chat's own model).
+    bone.request("model/list", {}, function(all)
+      local p
+      for _, q in ipairs(all or {}) do if q.name == here.name then p = q end end
+      if not p then return end
+      if model == p.model then
+        return bone.notify(model .. " is " .. p.name .. "'s default model; make another the default first"
+          .. " (/model in a main chat, or /config)", "error")
+      end
+      if not index(p.models, model) then return bone.notify(p.name .. " has no model " .. model, "error") end
+      local rest = {}
+      for _, m in ipairs(p.models) do
+        if m ~= model then rest[#rest + 1] = m end
+      end
+      bone.settings.set("providers." .. p.name .. ".models", rest, function(_, err)
+        last = nil
+        bone.notify(err and ("cannot save: " .. tostring(err)) or ("removed " .. model), err and "error" or nil)
+      end)
     end)
   end)
 end
@@ -193,7 +195,6 @@ function M.pick()
   local picker = select_in_chat({
     prompt = "Model",
     loading = true,
-    empty = "no model provider is configured",
     format = function(it) return it.text end,
     section = function(it) return it.section end,
     create = function(query)
@@ -202,10 +203,7 @@ function M.pick()
         return "+ add " .. query, here.name
       end
     end,
-    on_create = function(query)
-      set_custom(here.name, trim(query), true)
-      M.use(here.name, trim(query))
-    end,
+    on_create = function(query) M.use(here.name, trim(query)) end,
     on_choice = function(it)
       if it and it.edit then return require("bone.config").open("providers") end
       if it and not it.current then M.use(it.provider, it.model) end
@@ -223,14 +221,12 @@ function M.pick()
   list(function(providers)
     here = current(providers)
     local items = {}
-    local custom = custom_models()
     for _, p in ipairs(providers) do
       by_name[p.name] = p
       for _, m in ipairs(p.models) do
         local on = p.current and m == p.model
         items[#items + 1] = { provider = p.name, model = m, current = on,
-          text = (on and "● " or "  ") .. (p.current and m or M.label(p.name, m))
-            .. (custom[p.name .. "/" .. m] and " (custom)" or ""),
+          text = (on and "● " or "  ") .. (p.current and m or M.label(p.name, m)),
           section = p.current and p.name or "Other providers" }
       end
     end
@@ -243,11 +239,9 @@ end
 function M.complete(token)
   if not last then list(function() end) end
   local p, out = current(last), {}
-  local custom = custom_models()
   for _, m in ipairs(p and p.models or {}) do
     if m:sub(1, #token) == token then
-      local mine = custom[p.name .. "/" .. m] and "(custom)" or nil
-      out[#out + 1] = { value = m, desc = m == p.model and (mine and "in use (custom)" or "in use") or mine }
+      out[#out + 1] = { value = m, desc = m == p.model and "in use" or nil }
     end
   end
   return out

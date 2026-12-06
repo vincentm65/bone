@@ -1048,7 +1048,7 @@ bone.config.providers.extra = { base_url = base, model = "e1" }
     tui.press("enter");
     tui.wait_text("Saved · Model = fake · q9").await;
     tui.wait_until("the statusline to name the model", |s| {
-        s.lines().any(|l| l.starts_with("q9 · "))
+        s.lines().any(|l| l.starts_with("fake · q9 · "))
     })
     .await;
     tui.send("one");
@@ -1080,7 +1080,7 @@ bone.config.providers.extra = { base_url = base, model = "e1" }
 
     tui.press("alt+m");
     tui.wait_until("alt+m to switch models", |s| {
-        s.lines().any(|l| l.starts_with("d1 · "))
+        s.lines().any(|l| l.starts_with("ds · d1 · "))
     })
     .await;
     tui.send("four");

@@ -88,7 +88,16 @@ impl Runtime {
     }
 
     pub fn model_list(&self, pin: Option<Pin>) -> Vec<ModelInfo> {
-        let (selected, model) = pin.unwrap_or_else(|| self.model_of(None, &Json::Null));
+        let (selected, model) = pin.map_or_else(
+            || self.model_of(None, &Json::Null),
+            |(p, m)| {
+                (
+                    p.filter(|n| self.models.contains_key(n))
+                        .or_else(|| self.selected.clone()),
+                    m,
+                )
+            },
+        );
         let mut out: Vec<ModelInfo> = self
             .models
             .iter()
@@ -775,14 +784,25 @@ fn session_create(inner: &Arc<Inner>, spec: &Json) -> Result<Json, String> {
     if summary.as_ref().is_some_and(|s| s.through > messages.len()) {
         return Err("summary.through exceeds the message count".into());
     }
-    let model = if spec["model"].is_object() {
-        json!([spec["model"]["provider"], spec["model"]["model"]])
-    } else {
-        spec["model"].clone()
+    let rt = inner.runtime();
+    let owner_pin = (owner.as_ref()).and_then(|o| owned(o).ok()?.lock().unwrap().model.clone());
+    let model = match &spec["model"] {
+        Json::Null => owner_pin,
+        m if m.is_object() => {
+            let str_or_null = |v: &Json| v.is_null() || v.is_string();
+            if !str_or_null(&m["provider"]) || !str_or_null(&m["model"]) {
+                return Err("bad model: provider and model must be strings".into());
+            }
+            let name = (m["provider"].as_str().map(str::to_owned))
+                .or(owner_pin.and_then(|p| p.0))
+                .or(rt.selected.clone());
+            if let Some(n) = name.as_deref().filter(|n| !rt.models.contains_key(*n)) {
+                return Err(format!("no provider {n:?}"));
+            }
+            Some(rt.model_of(name.as_deref(), m))
+        }
+        m => serde_json::from_value(m.clone()).map_err(|e| format!("bad model: {e}"))?,
     };
-    let model: Option<Pin> =
-        serde_json::from_value(model).map_err(|e| format!("bad model: {e}"))?;
-    let model = model.or_else(|| owned(owner.as_ref()?).ok()?.lock().unwrap().model.clone());
     let incognito = spec["incognito"].as_bool().unwrap_or(false)
         || owner
             .as_ref()
