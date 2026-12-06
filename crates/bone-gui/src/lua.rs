@@ -499,12 +499,12 @@ impl Host for Gui {
             bone_lua::to_lua(lua, &serde_json::json!(self.images))?,
         )?;
         t.set("lines", lines)?;
-        t.set("cursor", crate::prompt::pos_out(lua, buf.cursor())?)?;
+        t.set("cursor", bone_ui::editor::pos_out(lua, buf.cursor())?)?;
         t.set("history", self.browsing_history())?;
         if let Some((a, b)) = buf.selection() {
             let sel = lua.create_table()?;
-            sel.set("start", crate::prompt::pos_out(lua, a)?)?;
-            sel.set("end", crate::prompt::pos_out(lua, b)?)?;
+            sel.set("start", bone_ui::editor::pos_out(lua, a)?)?;
+            sel.set("end", bone_ui::editor::pos_out(lua, b)?)?;
             sel.set("text", buf.range_text(a, b))?;
             t.set("selection", sel)?;
         }

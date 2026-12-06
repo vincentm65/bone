@@ -1,6 +1,15 @@
 use std::collections::VecDeque;
 
+use mlua::{Lua, Table};
+
 pub type Pos = (usize, usize);
+
+pub fn pos_out(lua: &Lua, (row, col): Pos) -> mlua::Result<Table> {
+    let t = lua.create_table()?;
+    t.set("row", row)?;
+    t.set("col", col)?;
+    Ok(t)
+}
 
 const MAX_HISTORY: usize = 200;
 

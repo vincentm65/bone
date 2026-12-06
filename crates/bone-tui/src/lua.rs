@@ -10,6 +10,7 @@ use serde_json::Value as Json;
 
 pub const CONFIG_FILES: [&str; 2] = ["ui.lua", "tui.lua"];
 
+use bone_ui::editor::pos_out;
 use bone_ui::lua::canonical_event;
 pub use bone_ui::lua::{Autocmd, UserCommand};
 
@@ -69,13 +70,6 @@ fn pos_arg(app: &App, v: Value) -> mlua::Result<crate::editor::Pos> {
             other.type_name()
         ))),
     }
-}
-
-fn pos_out(lua: &Lua, (row, col): crate::editor::Pos) -> mlua::Result<Table> {
-    let t = lua.create_table()?;
-    t.set("row", row)?;
-    t.set("col", col)?;
-    Ok(t)
 }
 
 impl App {
