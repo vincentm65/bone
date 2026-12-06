@@ -22,7 +22,7 @@ usage: bone [-r [ID]] [--connect [PATH]]
   -r, --resume [ID] reopen session ID, or the newest session
   --connect [PATH]  open the TUI on a server started with --listen
   --gui             open the desktop GUI instead of the TUI, on the same
-                    core (needs a bone built with --features gui). A GUI
+                    core (not in a --no-default-features build). A GUI
                     already running opens the window there, without
                     starting over
   --headless        run the core without a UI and serve the bone API
