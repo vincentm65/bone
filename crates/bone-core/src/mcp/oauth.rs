@@ -125,18 +125,11 @@ fn b64url(bytes: &[u8]) -> String {
 }
 
 fn random(n: usize) -> Vec<u8> {
-    use std::io::Read;
+    use ring::rand::SecureRandom;
     let mut buf = vec![0u8; n];
-    if std::fs::File::open("/dev/urandom")
-        .and_then(|mut f| f.read_exact(&mut buf))
-        .is_err()
-    {
-        let mut bytes = Vec::new();
-        while bytes.len() < n {
-            bytes.extend_from_slice(uuid::Uuid::now_v7().as_bytes());
-        }
-        buf.copy_from_slice(&bytes[..n]);
-    }
+    ring::rand::SystemRandom::new()
+        .fill(&mut buf)
+        .expect("the system random number generator failed");
     buf
 }
 
