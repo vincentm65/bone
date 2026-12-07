@@ -52,6 +52,16 @@ impl Gui {
         } else {
             ctx
         };
+        if trapped
+            && ctx == Context::Popup
+            && self.view.input_focus.is_some()
+            && matches!(
+                self.lua.keymaps.lookup(&Context::Main, &[k]).action,
+                Some(Action::Builtin(b)) if NATIVE.contains(&b)
+            )
+        {
+            return Route::Native;
+        }
         let native = ctx != Context::Popup && (trapped || self.focused_panel().is_none());
         if self.view.input_focus.is_some() && native {
             let lookup = self.lua.keymaps.lookup(&ctx, &[k]);

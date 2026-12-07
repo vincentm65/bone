@@ -837,6 +837,64 @@ async fn a_modal_text_field_edits_before_a_focused_panel() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_clicked_text_field_in_a_popup_keeps_its_editing_keys() {
+    use bone_gui::{Key, Modifiers};
+    let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut g = gui(config.path(), work.path()).await;
+    g.frame();
+    g.gui
+        .run_lua(
+            "t",
+            r#"
+      value, dialog_keys = '', {}
+      local function on_key(k)
+        if bone.gui.focused() == 'field' then return false end
+        dialog_keys[#dialog_keys + 1] = k
+        return true
+      end
+      bone.ui.popup({ width = 40, height = 12, on_key = on_key, node = function()
+        return { id = 'dialog', autofocus = true, focus = {}, on_key = on_key,
+          { text = 'A question' },
+          { id = 'field', width = 300, height = 40, on_key = on_key, text_input = {
+            value = value, on_change = function(text) value = text end,
+          } },
+        }
+      end })
+    "#,
+        )
+        .unwrap();
+    until(&mut g, |g| {
+        g.gui
+            .eval("tostring(bone.gui.rect('field') ~= nil)")
+            .unwrap()
+            == "true"
+    })
+    .await;
+    assert_eq!(
+        g.gui.eval("tostring(bone.gui.focused())").unwrap(),
+        "dialog"
+    );
+    let at = g
+        .gui
+        .eval("(function() local r = bone.gui.rect('field') return (r.x + r.w / 2) .. ',' .. (r.y + r.h / 2) end)()")
+        .unwrap();
+    let (x, y) = at.split_once(',').expect("the field");
+    g.click_at(x.parse().unwrap(), y.parse().unwrap());
+    for _ in 0..3 {
+        g.frame();
+    }
+    g.text("abc");
+    g.frame();
+    g.key(Key::ArrowLeft, Modifiers::NONE);
+    g.frame();
+    g.key(Key::Backspace, Modifiers::NONE);
+    g.frame();
+    assert_eq!(g.gui.eval("value").unwrap(), "ac");
+    assert_eq!(g.gui.eval("table.concat(dialog_keys, ',')").unwrap(), "");
+    assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_sidebar_rows_take_clicks_on_their_text() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let mut g = gui(config.path(), work.path()).await;

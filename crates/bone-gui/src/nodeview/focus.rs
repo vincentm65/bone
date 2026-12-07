@@ -74,7 +74,7 @@ impl Gui {
             (focusables.iter())
                 .any(|f| Some(&f.key) == id.as_ref() && (scope.is_none() || f.scope == scope))
         };
-        if trap.is_some() && !here(&vs.focused, trap) {
+        if trap.is_some() && !here(&vs.focused, trap) && vs.input_focus.is_none() {
             vs.focused = (focusables.iter())
                 .find(|f| f.scope == trap)
                 .map(|f| f.key.clone());
