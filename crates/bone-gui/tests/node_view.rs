@@ -1448,6 +1448,28 @@ async fn a_canvas_is_drawn_by_lua() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn endless_delays_and_tiny_frame_rates_do_not_panic() {
+    let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut g = gui(config.path(), work.path()).await;
+    g.gui
+        .run_lua(
+            "t",
+            r#"
+      bone.gui.view(function()
+        return { focusable = true, autofocus = true, key_guard = math.huge,
+          { width = 50, height = 20, canvas = { fps = 1e-30, draw = function() return {} end } },
+          { text = "still here" } }
+      end)
+      bone.gui.invalidate(math.huge)
+    "#,
+        )
+        .unwrap();
+    g.frame();
+    g.frame();
+    assert!(shows(&g, "still here"), "{:?}", g.painted);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_running_calls_icon_stays_while_its_output_streams() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let mut g = gui(config.path(), work.path()).await;

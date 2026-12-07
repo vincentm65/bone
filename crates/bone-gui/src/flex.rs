@@ -56,6 +56,7 @@ fn resolve(d: Dim, base: f32) -> Option<f32> {
 
 fn clamp(v: f32, min: Dim, max: Dim, base: f32) -> f32 {
     let v = resolve(max, base).map_or(v, |m| v.min(m));
+    let base = if base.is_nan() { 0.0 } else { base };
     resolve(min, base).map_or(v, |m| v.max(m)).max(0.0)
 }
 
@@ -187,7 +188,7 @@ fn natural_of(n: &Node, avail: Option<f32>, definite: bool, m: &dyn Metrics) -> 
             }
         }
     };
-    let base_w = avail.unwrap_or(0.0);
+    let base_w = avail.unwrap_or(f32::NAN);
     let explicit_h = resolve(s.height, 0.0).filter(|_| matches!(s.height, Dim::Px(_)));
     let mut w = explicit_w.unwrap_or(content.w + inset.horizontal());
     let mut h = explicit_h.unwrap_or(content.h + inset.vertical());
@@ -200,7 +201,7 @@ fn natural_of(n: &Node, avail: Option<f32>, definite: bool, m: &dyn Metrics) -> 
     }
     Size {
         w: clamp(w, s.min_width, s.max_width, base_w),
-        h: clamp(h, s.min_height, s.max_height, 0.0),
+        h: clamp(h, s.min_height, s.max_height, f32::NAN),
     }
 }
 
@@ -609,7 +610,7 @@ fn content_height(n: &Node, w: f32, m: &dyn Metrics) -> f32 {
                     .unwrap_or_else(|| natural_at(c, cw, m).h),
                 cs.min_height,
                 cs.max_height,
-                0.0,
+                f32::NAN,
             );
             ch + mg.vertical()
         })
@@ -628,7 +629,7 @@ fn content_width(n: &Node, m: &dyn Metrics) -> f32 {
             let w = resolve(cs.width, 0.0)
                 .filter(|_| matches!(cs.width, Dim::Px(_)))
                 .unwrap_or_else(|| natural(c, None, m).w);
-            clamp(w, cs.min_width, cs.max_width, 0.0) + cs.margin.horizontal()
+            clamp(w, cs.min_width, cs.max_width, f32::NAN) + cs.margin.horizontal()
         })
         .sum();
     widths + s.main_gap() * flowing.len().saturating_sub(1) as f32
@@ -815,6 +816,24 @@ mod tests {
                 (50.0, 75.0, 40.0, 20.0)
             ]
         );
+    }
+
+    #[test]
+    fn a_percent_bound_with_nothing_to_be_a_percent_of_does_not_apply() {
+        let n = tree("{ text = 'hello', max_width = 'calc(50% - 10px)', max_height = '50%' }");
+        let z = natural(&n, None, &Fixed);
+        assert_eq!((z.w, z.h), (50.0, 20.0));
+        let n = tree("{ text = 'hello', min_width = 'calc(50% + 80px)' }");
+        assert_eq!(natural(&n, None, &Fixed).w, 80.0);
+        let n = tree(
+            "{ overflow = 'scroll', { text = 'a', max_height = '50%' }, { text = 'b', max_height = '50%' } }",
+        );
+        let p = lay(&n, 100.0, 30.0);
+        assert_eq!((p.content, p.children[0].rect.h), (Some(40.0), 20.0));
+        let n = tree(
+            "{ direction = 'row', overflow = 'scroll', { text = 'hello', max_width = '50%' } }",
+        );
+        assert_eq!(lay(&n, 20.0, 50.0).content, Some(50.0));
     }
 
     #[test]

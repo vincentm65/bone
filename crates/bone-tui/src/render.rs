@@ -693,6 +693,11 @@ mod tests {
         })
         .unwrap();
         assert!(app.ui_expiry.unwrap() <= std::time::Instant::now());
+        app.ui_expiry = None;
+        app.with_api(|lua| lua.load("bone.ui.refresh_in(math.huge)").exec())
+            .unwrap();
+        let day = std::time::Duration::from_secs(86_400);
+        assert!(app.ui_expiry.unwrap() <= std::time::Instant::now() + day);
     }
     #[test]
     fn prompt_rows_map_the_cursor() {
