@@ -752,15 +752,15 @@ fn open_pty() -> std::io::Result<(Stdio, Stdio, Master)> {
     Ok((slave2.into(), slave.into(), Master::Pty(master)))
 }
 
-fn read_blocking(mut file: impl Read + Send + 'static) -> mpsc::UnboundedReceiver<Vec<u8>> {
-    let (tx, rx) = mpsc::unbounded_channel();
+fn read_blocking(mut file: impl Read + Send + 'static) -> mpsc::Receiver<Vec<u8>> {
+    let (tx, rx) = mpsc::channel(64);
     std::thread::spawn(move || {
         let mut buf = [0u8; 16 * 1024];
         loop {
             match file.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => {
-                    if tx.send(buf[..n].to_vec()).is_err() {
+                    if tx.blocking_send(buf[..n].to_vec()).is_err() {
                         break;
                     }
                 }
@@ -775,7 +775,7 @@ fn read_blocking(mut file: impl Read + Send + 'static) -> mpsc::UnboundedReceive
 enum Output {
     #[cfg(unix)]
     Pipe(pipe::Receiver),
-    Thread(mpsc::UnboundedReceiver<Vec<u8>>),
+    Thread(mpsc::Receiver<Vec<u8>>),
 }
 
 impl Output {
