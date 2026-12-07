@@ -371,7 +371,7 @@ fn resolve(
     }
     let data_dir = env("BONE_DATA_DIR")
         .or_else(|| ex.data_dir.clone())
-        .map(|d| expand_home(&d))
+        .map(|d| bone_lua::expand_home(&d))
         .unwrap_or_else(|| config_dir.to_owned());
     Ok(CoreConfig {
         parallel_tools: ex.parallel,
@@ -380,13 +380,6 @@ fn resolve(
         system_prompt: env("BONE_SYSTEM_PROMPT").or_else(|| ex.system_prompt.clone()),
         data_dir,
     })
-}
-
-fn expand_home(p: &str) -> PathBuf {
-    match (p.strip_prefix("~/"), bone_lua::sys::home_dir()) {
-        (Some(rest), Some(home)) => home.join(rest),
-        _ => PathBuf::from(p),
-    }
 }
 
 impl Scripting {

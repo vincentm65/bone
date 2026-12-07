@@ -342,9 +342,9 @@ async fn wait_idle(mut count: tokio::sync::watch::Receiver<usize>, listener: &Li
         if count.wait_for(|n| *n == 0).await.is_err() {
             return;
         }
-        listener.unlink();
         tokio::time::sleep(grace).await;
         if *count.borrow_and_update() == 0 {
+            listener.unlink();
             return;
         }
     }
@@ -353,10 +353,11 @@ async fn wait_idle(mut count: tokio::sync::watch::Receiver<usize>, listener: &Li
 async fn spawn_core(path: &Path) -> StartupResult<Connection> {
     let exe = std::env::current_exe()
         .map_err(|e| (1, format!("cannot find this bone to start the core: {e}")))?;
-    let log = path.with_file_name("core.log");
-    if let Some(dir) = log.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
+    let log = if cfg!(windows) {
+        std::env::temp_dir().join("bone3-core.log")
+    } else {
+        path.with_file_name("core.log")
+    };
     let log_file = std::fs::File::create(&log)
         .map_err(|e| (1, format!("cannot write {}: {e}", log.display())))?;
     let mut cmd = std::process::Command::new(exe);
@@ -470,6 +471,9 @@ async fn attach(connect: Option<PathBuf>, config_dir: &Path) -> StartupResult<At
             path: None,
         });
     };
+    #[cfg(unix)]
+    bone_proto::transport::own_socket_dir(&path)
+        .map_err(|e| (1, format!("cannot use {}: {e}", path.display())))?;
     let conn = match bone_proto::client::connect(&path).await {
         Ok(conn) => conn,
         Err(e) if explicit => {

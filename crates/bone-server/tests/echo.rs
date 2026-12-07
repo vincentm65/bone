@@ -159,3 +159,17 @@ async fn a_slow_request_does_not_hold_up_others() {
     assert_eq!(reply.text, "quick");
     assert!(!slow.is_finished());
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_listener_leaves_a_newer_socket_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("bone.sock");
+    let old = bone_server::Listener::bind(&path).await.unwrap();
+    std::fs::remove_file(&path).unwrap();
+    let new = bone_server::Listener::bind(&path).await.unwrap();
+    drop(old);
+    assert!(path.exists());
+    drop(new);
+    assert!(!path.exists());
+}

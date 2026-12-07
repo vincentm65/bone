@@ -163,6 +163,23 @@ async fn stale_socket_is_replaced() {
     client.initialize("test").await.unwrap();
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn a_linked_default_socket_directory_is_refused() {
+    let data = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(data.path(), data.path().join("bone3")).unwrap();
+    let mut cmd = bone(data.path());
+    cmd.env("XDG_RUNTIME_DIR", data.path())
+        .args(["--headless", "--listen"]);
+    let output = timeout(Duration::from_secs(5), cmd.output())
+        .await
+        .unwrap()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("not your own directory"), "{stderr}");
+}
+
 #[tokio::test]
 async fn explicit_connect_failure_does_not_load_core_or_start_one() {
     let data = tempfile::tempdir().unwrap();

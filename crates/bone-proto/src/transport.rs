@@ -156,6 +156,37 @@ pub fn default_socket_path() -> PathBuf {
     dir.join("bone.sock")
 }
 
+#[cfg(unix)]
+pub fn own_socket_dir(path: &std::path::Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+    // SAFETY: this is geteuid's C signature on every Unix (uid_t is a u32), and it cannot fail.
+    unsafe extern "C" {
+        safe fn geteuid() -> u32;
+    }
+    let default = default_socket_path();
+    let Some(dir) = default.parent().filter(|_| path == default) else {
+        return Ok(());
+    };
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)?;
+    let meta = std::fs::symlink_metadata(dir)?;
+    if !meta.is_dir() || meta.uid() != geteuid() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            format!(
+                "{} is not your own directory (another user's, or a link)",
+                dir.display()
+            ),
+        ));
+    }
+    if meta.mode() & 0o077 != 0 {
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;

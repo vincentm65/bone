@@ -1078,6 +1078,10 @@ fn gui_socket_path() -> PathBuf {
 pub fn request_window() -> bool {
     #[cfg(unix)]
     {
+        use bone_proto::transport::{default_socket_path, own_socket_dir};
+        if own_socket_dir(&default_socket_path()).is_err() {
+            return false;
+        }
         let path = gui_socket_path();
         let Ok(mut stream) = std::os::unix::net::UnixStream::connect(&path) else {
             return false;
