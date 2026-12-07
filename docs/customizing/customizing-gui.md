@@ -283,19 +283,12 @@ under it. `bone.gui.focus(id)` gives a node or text input the keyboard
 text input that has it. Keymaps (`bone.keymap`) still apply to everything a focused node does
 not take.
 
-### Screen readers
+### Roles
 
-Text is read as it is. A node with `on_click` is a button named by the text in
-it (said once, not again as text). `role` says what else a node is:
-`"button"`, `"link"`, `"checkbox"`, `"radio"`, `"option"` (one of a set to
-choose from, such as a list entry), `"image"`, `"dialog"`, `"text"`, or
-`"none"` (neither it nor its text is read). The node with the keyboard focus
-has the screen reader's too.
-
-```lua
-{ role = "option", on_click = pick, { text = name } }
-{ role = "image", image = { path = "/tmp/g.png" } }
-```
+`role` says what a node is: `"button"`, `"link"`, `"checkbox"`, `"radio"`,
+`"option"` (one of a set to choose from, such as a list entry), `"image"`,
+`"dialog"`, `"text"` or `"none"`. `widgets.press` sets one. The desktop app
+has no screen reader support, so a role changes nothing you see.
 
 ### Scrolling
 
@@ -655,8 +648,8 @@ panels), `checklist(items)` (`{ text, state = "todo"|"active"|"done" }`),
 `diff(rows, { cap, expanded, numbers })` (rows `{ sign = "+"|"-"|" ", text,
 old, new }`, `{ separator = true }` or a `{ text, hl }` note; the look of an
 edit's diff in the chat), `surface(o)` (a raised card), `divider()` and
-`spinner(size)`. Whatever answers a press gets the pointer cursor, a name for
-screen readers, a hover look and a fade from `widgets.press(node, click)`; an
+`spinner(size)`. Whatever answers a press gets the pointer cursor, a hover
+look and a fade from `widgets.press(node, click)`; an
 `o` table replaces any field of the node a widget makes.
 `require("bone.nodes.popups").menu{ title, note, items, selected, choose,
 hints }` opens a window of choices (`/gui` is one). The picker, pager and
