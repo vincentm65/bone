@@ -1150,12 +1150,9 @@ impl Core {
     }
 
     fn session_delete(&self, p: SessionRef) -> Result<(), RpcError> {
-        let session = self
-            .inner
-            .sessions
-            .get(&p.session_id)
-            .map_err(session_error)?;
-        if let Some(active) = &session.lock().unwrap().active {
+        if let Ok(session) = self.inner.sessions.get(&p.session_id)
+            && let Some(active) = &session.lock().unwrap().active
+        {
             return Err(RpcError::new(
                 RpcError::BUSY,
                 format!("turn {} is still running", active.turn_id),
