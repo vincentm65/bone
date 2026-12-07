@@ -262,10 +262,6 @@ pub struct Style {
     pub focusable: Option<bool>,
     pub autofocus: bool,
     pub role: Option<Role>,
-    #[allow(dead_code)]
-    pub label: Option<String>,
-    #[allow(dead_code)]
-    pub selected: Option<bool>,
     pub key_guard: f32,
     pub window_control: Option<WindowControl>,
     pub shadows: Vec<Shadow>,
@@ -1101,8 +1097,6 @@ pub fn parse(
             .clamp(0.0, 86_400_000.0),
         window_control: p.choice("window_control")?,
         role: p.choice("role")?,
-        label: p.get("label")?,
-        selected: p.get("selected")?,
         shadows: shadows(&p, colors)?,
     };
     let handlers = Handlers {

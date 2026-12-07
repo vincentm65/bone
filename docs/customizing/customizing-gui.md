@@ -289,13 +289,12 @@ Text is read as it is. A node with `on_click` is a button named by the text in
 it (said once, not again as text). `role` says what else a node is:
 `"button"`, `"link"`, `"checkbox"`, `"radio"`, `"option"` (one of a set to
 choose from, such as a list entry), `"image"`, `"dialog"`, `"text"`, or
-`"none"` (neither it nor its text is read); `label` names it in place of its
-text (an image needs one), and `selected` says whether a checkbox, radio or
-option is on. The node with the keyboard focus has the screen reader's too.
+`"none"` (neither it nor its text is read). The node with the keyboard focus
+has the screen reader's too.
 
 ```lua
-{ role = "option", selected = i == sel, on_click = pick, { text = name } }
-{ role = "image", label = "the build graph", image = { path = "/tmp/g.png" } }
+{ role = "option", on_click = pick, { text = name } }
+{ role = "image", image = { path = "/tmp/g.png" } }
 ```
 
 ### Scrolling
