@@ -1095,7 +1095,10 @@ pub fn parse(
         block_input: p.get("block_input")?.unwrap_or(false),
         focusable: p.get("focusable")?,
         autofocus: p.get("autofocus")?.unwrap_or(false),
-        key_guard: p.get("key_guard")?.unwrap_or(0.0),
+        key_guard: p
+            .get::<f32>("key_guard")?
+            .unwrap_or(0.0)
+            .clamp(0.0, 86_400_000.0),
         window_control: p.choice("window_control")?,
         role: p.choice("role")?,
         label: p.get("label")?,
@@ -1167,7 +1170,7 @@ pub fn parse(
             draw: c
                 .on("draw", sink)?
                 .ok_or("canvas: draw must be a function")?,
-            fps: c.get("fps")?.unwrap_or(0.0),
+            fps: (c.get::<f32>("fps")?.filter(|f| *f > 0.0)).map_or(0.0, |f| f.max(1.0 / 86_400.0)),
         })
     } else if let Some(ti) = ti {
         Kind::TextInput(TextInput {

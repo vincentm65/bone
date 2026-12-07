@@ -223,8 +223,8 @@ pub(crate) fn dispatch(
         "gui_invalidate" => args::<Option<f64>>(lua, a).and_then(|ms| {
             match ms {
                 Some(ms) if ms > 0.0 => {
-                    let at =
-                        std::time::Instant::now() + std::time::Duration::from_secs_f64(ms / 1000.0);
+                    let secs = (ms / 1000.0).min(86_400.0);
+                    let at = std::time::Instant::now() + std::time::Duration::from_secs_f64(secs);
                     let vs = &mut gui.view;
                     vs.wake = Some(vs.wake.map_or(at, |w| w.min(at)));
                     crate::wake(&gui.repaint);
