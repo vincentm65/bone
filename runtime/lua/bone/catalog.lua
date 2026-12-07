@@ -104,6 +104,11 @@ function M.blocked(entry)
   return nil
 end
 
+-- A catalog entry's file path must stay inside its package.
+local function safe_path(p)
+  return type(p) == "string" and p:sub(1, 1) ~= "/" and not p:find("%.%.")
+end
+
 -- "update" when an installed file differs from the catalog's; for a TUI,
 -- which is yours to edit, only when the catalog's version is newer.
 -- A plugin newer than the catalog's (a local build) is never an "update":
@@ -123,7 +128,7 @@ local function state_of(entry, installed)
     return "installed"
   end
   for _, f in ipairs(entry.files or {}) do
-    local text = read_file(dir .. "/" .. f.path)
+    local text = safe_path(f.path) and read_file(dir .. "/" .. f.path)
     if not text or bone.sha256(text) ~= f.sha256 then
       return "update"
     end
@@ -352,7 +357,7 @@ function M.install(entry, cb)
     if not f then
       return finish()
     end
-    if type(f.path) ~= "string" or f.path:find("%.%.") or f.path:sub(1, 1) == "/" then
+    if not safe_path(f.path) then
       return fail("bad file path in the catalog: " .. tostring(f.path))
     end
     fetch((tui and "tuis/" or "plugins/") .. name .. "/" .. f.path, function(text, err)
