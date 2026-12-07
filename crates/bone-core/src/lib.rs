@@ -297,6 +297,10 @@ impl Inner {
                 Some(e.message)
             };
             self.emit_queue(&s, error);
+            if s.active.is_none() {
+                drop(s);
+                self.start_next(session);
+            }
         }
     }
 
