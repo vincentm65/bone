@@ -229,8 +229,13 @@ async fn config_filters_laziness_and_reapplying() {
     m.ensure_ready(Duration::from_secs(5)).await;
     assert_eq!(fake.connections.load(Ordering::SeqCst), 2);
     assert_eq!(names(&m), ["fk_echo", "fk_fail"]);
+    let echo = m.tool("fk_echo").unwrap();
     m.apply(vec![]);
     assert!(m.list().is_empty() && m.is_empty());
+    assert_eq!(
+        echo.call(json!({}), &ctx()).await,
+        Err("MCP server fk is not running".into())
+    );
 }
 
 #[test]

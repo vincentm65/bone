@@ -641,6 +641,7 @@ impl Server {
         if let Some(t) = self.task.lock().unwrap().take() {
             t.abort();
         }
+        self.set(|s| s.conn = None);
     }
 }
 
@@ -675,7 +676,7 @@ async fn supervise(server: Arc<Server>, connector: Connector) {
                             }
                         }
                         Some(ConnEvent::Closed(why)) => break why,
-                        None => std::future::pending::<()>().await,
+                        None => break "the server closed the connection".to_owned(),
                     }
                 };
                 if up.elapsed() > Duration::from_secs(60) {

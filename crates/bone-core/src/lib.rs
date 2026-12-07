@@ -1277,6 +1277,7 @@ impl Core {
 impl Drop for Core {
     fn drop(&mut self) {
         self.inner.jobs.cancel_all();
+        self.inner.mcp.apply(Vec::new());
     }
 }
 
