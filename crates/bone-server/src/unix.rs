@@ -1,5 +1,5 @@
 use std::io;
-use std::os::unix::fs::{DirBuilderExt, FileTypeExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use bone_proto::transport;
@@ -10,7 +10,7 @@ use crate::Server;
 pub struct Listener {
     listener: UnixListener,
     path: PathBuf,
-    removed: std::sync::atomic::AtomicBool,
+    id: (u64, u64),
 }
 
 impl Listener {
@@ -45,7 +45,7 @@ impl Listener {
         Ok(Listener {
             listener,
             path: path.to_owned(),
-            removed: false.into(),
+            id: file_id(path)?,
         })
     }
 
@@ -54,7 +54,7 @@ impl Listener {
     }
 
     pub fn unlink(&self) {
-        if !self.removed.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        if file_id(&self.path).is_ok_and(|id| id == self.id) {
             let _ = std::fs::remove_file(&self.path);
         }
     }
@@ -88,6 +88,10 @@ impl Listener {
             });
         }
     }
+}
+
+fn file_id(path: &Path) -> io::Result<(u64, u64)> {
+    std::fs::symlink_metadata(path).map(|m| (m.dev(), m.ino()))
 }
 
 impl Drop for Listener {
