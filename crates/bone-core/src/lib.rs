@@ -230,6 +230,10 @@ impl Inner {
             s.queue_paused = false;
         }
         self.emit_queue(&s, None);
+        if s.active.is_none() {
+            drop(s);
+            self.start_next(session);
+        }
         Ok(QueueAddResult {
             id: Some(id),
             turn_id: None,
