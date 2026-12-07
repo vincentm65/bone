@@ -397,12 +397,7 @@ pub fn new_state(side: Side, config_dir: Option<&Path>) -> mlua::Result<Lua> {
     fs.set(
         "list",
         lua.create_function(|lua, dir: String| {
-            let dir = match dir.strip_prefix("~/") {
-                Some(rest) => std::env::var_os("HOME")
-                    .map(|h| PathBuf::from(h).join(rest))
-                    .unwrap_or_else(|| PathBuf::from(&dir)),
-                None => PathBuf::from(&dir),
-            };
+            let dir = expand_home(&dir);
             let entries = match std::fs::read_dir(&dir) {
                 Ok(e) => e,
                 Err(e) => {
@@ -888,12 +883,10 @@ pub fn write_docs(config_dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-fn expand_home(path: &str) -> PathBuf {
-    match path.strip_prefix("~/") {
-        Some(rest) => std::env::var_os("HOME")
-            .map(|h| PathBuf::from(h).join(rest))
-            .unwrap_or_else(|| PathBuf::from(path)),
-        None => PathBuf::from(path),
+pub fn expand_home(path: &str) -> PathBuf {
+    match (path.strip_prefix("~/"), sys::home_dir()) {
+        (Some(rest), Some(home)) => home.join(rest),
+        _ => PathBuf::from(path),
     }
 }
 
