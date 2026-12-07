@@ -15,6 +15,7 @@ pub struct Listener {
 
 impl Listener {
     pub async fn bind(path: &Path) -> io::Result<Self> {
+        transport::own_socket_dir(path)?;
         if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
             std::fs::DirBuilder::new()
                 .recursive(true)
