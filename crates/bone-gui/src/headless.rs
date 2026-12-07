@@ -100,7 +100,6 @@ pub struct Headless {
     pub copied: Option<String>,
     pub repaint: Duration,
     pub painted: Vec<(String, Rect)>,
-    /// Where each image was drawn in the last frame.
     pub pictures: Vec<Rect>,
     pub boxes: Vec<Rect>,
     pub fills: Vec<(Rect, [u8; 4])>,

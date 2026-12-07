@@ -249,7 +249,6 @@ async fn slash_attach_multiple_detach_and_failed_send_preserve_draft() {
     assert_eq!(tui.prompt_text(), "explain this error");
     assert_eq!(tui.image_count(), 1);
     assert!(bone.model.requests().is_empty());
-    // Esc keeps the draft; ctrl+c clears it, images too, and ctrl+z brings it back.
     tui.press("esc");
     assert_eq!(tui.image_count(), 1);
     tui.press("ctrl+c");
@@ -820,7 +819,6 @@ async fn lua_image_attach_reads_local_files_and_validates() {
         .unwrap();
     assert_eq!(STANDARD.decode(read.data).unwrap(), png_bytes);
 
-    // Exercise multi-chunk base64 (> 48 KiB) and varying byte lengths mod 3.
     let mut rgba = vec![0u8; 200 * 200 * 4];
     for (i, b) in rgba.iter_mut().enumerate() {
         *b = ((i * 73 + (i >> 3) * 19) & 0xff) as u8;

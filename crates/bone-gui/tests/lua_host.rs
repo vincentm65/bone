@@ -484,12 +484,10 @@ async fn images_in_the_prompt_and_the_clipboard() {
         .as_str()
         .unwrap()
         .to_owned();
-    // The message shows the image itself, a thumbnail; a click opens it large.
     let shown = |gui: &bone_gui::Gui| gui.image_shown(&id);
     g.wait_for(Duration::from_secs(5), shown).await.unwrap();
     until(&mut g, |g| !g.pictures.is_empty()).await;
     let at = *g.pictures.first().expect("the image's thumbnail");
-    // Open large, the image has a bar under it with a Close button.
     let large = |g: &Headless| g.painted.iter().any(|(t, _)| t == "Close");
     assert!(!large(&g), "a Close button before the click");
     g.click_at(at.center().x, at.center().y);

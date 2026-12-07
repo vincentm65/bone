@@ -61,9 +61,6 @@ impl Gui {
             self.view
                 .pointer
                 .sense(&format!("block:{key}"), visible, Sense::Drag);
-            // A blocking layer (modal, dropdown, context menu) intercepts pointer
-            // input from everything painted underneath it, so drop any underlying
-            // tooltip or hover state before painting its children.
             frame.tooltip = None;
             frame.hover.clear();
         }
@@ -95,8 +92,6 @@ impl Gui {
                 key_guard: s.key_guard,
             });
         }
-        // The composer: its prompt takes its place in tab's ring here, before
-        // the controls inside it.
         if p.node.id.as_deref() == Some("prompt") && visible.is_positive() {
             frame.prompt_at = Some(frame.focusables.len());
         }
@@ -939,7 +934,6 @@ impl Gui {
             let texts_in: Vec<TextRun>;
             let mut hit_texts = texts;
             if let Some((id, rect, last)) = self.view.selection_scroll.clone() {
-                // The area as laid out this frame (the window may have moved it).
                 let rect = (hits.iter())
                     .find(|h| !h.sideways && h.scroll.as_deref() == Some(id.as_str()))
                     .map_or(rect, |h| h.rect);
@@ -963,10 +957,6 @@ impl Gui {
                     }
                     fx.out.repaint_after(std::time::Duration::from_millis(16));
                 }
-                // Runs new to the selection come in where the area moved:
-                // after the known ones when it scrolled down (a jump to the
-                // end too), before them when it scrolled up; when it did not
-                // move, by where the pointer is.
                 let offset = self.view.scroll.get(&id).map_or(last, |s| s.offset);
                 after = if offset != last {
                     offset > last
@@ -976,8 +966,6 @@ impl Gui {
                 self.view.selection_scroll = Some((id, rect, offset));
                 p.y =
                     p.y.clamp(rect.min.y + 1.0, (rect.max.y - 1.0).max(rect.min.y + 1.0));
-                // Only the area's own runs can take the head; none showing
-                // (a tall image, say) leaves it where it is.
                 texts_in = (texts.iter())
                     .filter(|(_, at, t)| t.rect_at(*at).intersects(rect))
                     .cloned()
@@ -1187,13 +1175,6 @@ fn hit_test_text(
     Some((idx, char_idx))
 }
 
-/// Merges this frame's visible text runs into the runs seen so far while
-/// selecting, keeping document order. Runs that are no longer visible keep
-/// their place. New runs that overlap nothing go after the known runs when
-/// `after` (the area scrolled down), else before them. `at` is where each of
-/// last frame's visible runs is in `seen`: while the same runs are shown
-/// (most frames of a drag), they are refreshed in place, without going over
-/// the whole document.
 fn merge_seen(seen: &mut Vec<TextRun>, at: &mut Vec<usize>, visible: &[TextRun], after: bool) {
     let same = at.len() == visible.len()
         && (at.iter().zip(visible)).all(|(&i, v)| seen.get(i).is_some_and(|s| s.0 == v.0));
@@ -1364,27 +1345,22 @@ mod tests {
         let screen = Rect::from_min_max(pos(0.0, 0.0), pos(800.0, 600.0));
         let size = vec2(120.0, 32.0);
 
-        // Default: above pointer with gap, inside bounds.
         let p = pos(400.0, 300.0);
         let at = tooltip_position(screen, p, size);
         assert_eq!(at, pos(400.0, 260.0));
         assert!(at.y + size.y < p.y);
 
-        // Near top edge: flips below pointer.
         let p_top = pos(400.0, 20.0);
         let at_top = tooltip_position(screen, p_top, size);
         assert_eq!(at_top, pos(400.0, 38.0));
         assert!(at_top.y > p_top.y);
 
-        // Near left edge: clamped to left margin.
         let at_left = tooltip_position(screen, pos(2.0, 300.0), size);
         assert_eq!(at_left.x, 8.0);
 
-        // Near right edge: clamped to right margin.
         let at_right = tooltip_position(screen, pos(790.0, 300.0), size);
         assert_eq!(at_right.x, 800.0 - 8.0 - 120.0);
 
-        // Tiny screen near top: flips below then clamps to bottom margin.
         let tiny = Rect::from_min_max(pos(0.0, 0.0), pos(200.0, 60.0));
         let at_tiny = tooltip_position(tiny, pos(100.0, 10.0), size);
         assert!(at_tiny.x >= 8.0 && at_tiny.x + size.x <= 200.0 - 8.0);
@@ -1402,7 +1378,6 @@ mod tests {
             )
         };
         let keys = |v: &[TextRun]| v.iter().map(|(k, ..)| k.clone()).collect::<Vec<_>>();
-        // Scrolling down: earlier runs stay first, new ones follow.
         let mut seen = vec![run("s", "side"), run("c3", "three"), run("c4", "four")];
         let mut at = Vec::new();
         merge_seen(
@@ -1413,7 +1388,6 @@ mod tests {
         );
         assert_eq!(keys(&seen), ["s", "c3", "c4", "c5"]);
         assert_eq!(at, [0, 2, 3]);
-        // The same runs again (text grown while streaming): refreshed in place.
         merge_seen(
             &mut seen,
             &mut at,
@@ -1422,7 +1396,6 @@ mod tests {
         );
         assert_eq!(keys(&seen), ["s", "c3", "c4", "c5"]);
         assert_eq!(seen[2].2.text, "four!");
-        // Scrolling back up past the start: new runs go before the overlap.
         merge_seen(
             &mut seen,
             &mut at,
@@ -1430,8 +1403,6 @@ mod tests {
             false,
         );
         assert_eq!(keys(&seen), ["s", "c1", "c3", "c4", "c5"]);
-        // The anchor (c1) is off screen now but the selection still resolves,
-        // and the empty middle run adds no blank line.
         merge_seen(&mut seen, &mut at, &[run("c5", ""), run("c6", "six")], true);
         let (ranges, text) = compute_text_selection(
             &seen,
@@ -1460,7 +1431,6 @@ mod tests {
             ("b2".to_owned(), pos(10.0, 70.0), shaped("gamma")),
         ];
 
-        // Forward multi-block selection.
         let (ranges, text) = compute_text_selection(
             &texts,
             &TextEndpoint {
@@ -1478,7 +1448,6 @@ mod tests {
         assert_eq!(ranges.get("b2"), Some(&(0, 3)));
         assert_eq!(text.as_deref(), Some("pha\nbeta\ngam"));
 
-        // Backward multi-block selection produces identical ranges and text.
         let (back_ranges, back_text) = compute_text_selection(
             &texts,
             &TextEndpoint {
@@ -1494,7 +1463,6 @@ mod tests {
         assert_eq!(back_ranges, ranges);
         assert_eq!(back_text, text);
 
-        // Single-block selection.
         let (single_ranges, single_text) = compute_text_selection(
             &texts,
             &TextEndpoint {
@@ -1511,11 +1479,8 @@ mod tests {
         assert_eq!(single_ranges.get("b1"), Some(&(1, 3)));
         assert_eq!(single_text.as_deref(), Some("et"));
 
-        // Hit-testing above first block clamps to (0, 0).
         assert_eq!(hit_test_text(&texts, pos(25.0, 0.0)), Some((0, 0)));
-        // Hit-testing below last block clamps to (2, 5).
         assert_eq!(hit_test_text(&texts, pos(25.0, 120.0)), Some((2, 5)));
-        // Hit-testing in gap closer to b1 bottom clamps to end of b1.
         assert_eq!(hit_test_text(&texts, pos(25.0, 56.0)), Some((1, 4)));
     }
 
@@ -1568,14 +1533,12 @@ mod tests {
             "true"
         );
 
-        // Hover plain_row (no on_hover callback) so only style hover is active.
         g.hover_at(50.0, 60.0);
         g.frame();
         assert!(g.gui.view.hover.contains("plain_row"));
         assert!(!g.gui.view.hover.contains("row"));
         assert!(g.fills.iter().any(|(_, c)| *c == [0x33, 0x33, 0x33, 0xff]));
 
-        // PointerGone must dirty/rebuild the frame and clear hover state cleanly.
         let builds_before: i64 = g.gui.eval("tostring(builds)").unwrap().parse().unwrap();
         g.gui.view.dirty = false;
         g.event(Event::PointerGone);
@@ -1588,7 +1551,6 @@ mod tests {
             g.gui.eval("tostring(hover_events[#hover_events])").unwrap(),
             "false"
         );
-        // Re-check next frame to confirm hover stays cleared.
         g.frame();
         assert!(g.gui.view.hover.is_empty());
     }
@@ -1622,7 +1584,6 @@ mod tests {
         let r3 = g.painted.iter().find(|(t, _)| t == "world").unwrap().1;
         let char_w = r1.width() / 5.0;
 
-        // Single-block drag inside t2.
         g.button_at(r2.min.x + char_w * 1.0, r2.center().y, true);
         g.frame();
         g.hover_at(r2.min.x + char_w * 4.0, r2.center().y);
@@ -1631,12 +1592,10 @@ mod tests {
         g.frame();
         assert_eq!(g.gui.selected_text().as_deref(), Some("idd"));
 
-        // Clicking outside clears selection.
         g.click_at(700.0, 500.0);
         g.frame();
         assert_eq!(g.gui.selected_text(), None);
 
-        // Forward downward drag from t1 ("llo") across t2 ("middle") to t3 ("wo").
         g.button_at(r1.min.x + char_w * 2.0, r1.center().y, true);
         g.frame();
         g.hover_at(r3.min.x + char_w * 2.0, r3.center().y);
@@ -1644,7 +1603,6 @@ mod tests {
         g.button_at(r3.min.x + char_w * 2.0, r3.center().y, false);
         g.frame();
         assert_eq!(g.gui.selected_text().as_deref(), Some("llo\nmiddle\nwo"));
-        // All 3 blocks should have selection highlight rects painted.
         let sel_fills: Vec<Rect> = g
             .fills
             .iter()
@@ -1659,12 +1617,10 @@ mod tests {
         assert!(sel_fills.iter().any(|f| f.intersects(r2)));
         assert!(sel_fills.iter().any(|f| f.intersects(r3)));
 
-        // Copy via Ctrl+C copies the newline-joined text.
         g.key(Key::Char('c'), Modifiers::CTRL);
         g.frame();
         assert_eq!(g.copied.as_deref(), Some("llo\nmiddle\nwo"));
 
-        // Backward upward drag from t3 ("wor") across t2 ("middle") to t1 ("hello").
         g.button_at(r3.min.x + char_w * 3.0, r3.center().y, true);
         g.frame();
         g.hover_at(r1.min.x, 0.0);
@@ -1697,7 +1653,6 @@ mod tests {
         g.frame();
         g.hover_at(250.0, 220.0);
         g.frame();
-        // Fast-forward tooltip_since without sleeping so the tooltip paints on next frame.
         g.gui.view.tooltip_since =
             Some(("target".to_owned(), Instant::now() - Duration::from_secs(1)));
         g.frame();

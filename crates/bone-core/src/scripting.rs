@@ -58,22 +58,15 @@ impl Drop for Scripting {
     }
 }
 
-/// bone.timer: one task per timer on the Lua thread's runtime. Each time
-/// it is due, `bone._timer_entry(id)` runs as a job. `generation` tells a
-/// task whether the entry for its id is still its own.
 #[derive(Default)]
 struct Timers {
     closed: bool,
     generation: u64,
     tasks: HashMap<u64, (u64, tokio::task::AbortHandle)>,
-    /// True once this config is the one the core uses. A timer that is due
-    /// before then waits for it; if the load is refused, `close` aborts it
-    /// first, so it never fires.
     live: tokio::sync::watch::Sender<bool>,
 }
 
 impl Timers {
-    /// Stops every timer for good: the core is reloading or going away.
     fn close(&mut self) {
         self.closed = true;
         for (_, (_, task)) in self.tasks.drain() {
@@ -200,8 +193,6 @@ pub fn load_with_options(
         .map_err(|_| "the Lua thread died while loading core.lua".to_string())??;
 
     ex.hook_set.lock().unwrap().extend(ex.hooks.iter().cloned());
-    // Made before the config is checked: if it is refused, dropping this
-    // stops the Lua thread and any timers core.lua started.
     let scripting = Arc::new(Scripting {
         jobs,
         hooks: ex.hook_set.clone(),
@@ -406,16 +397,11 @@ impl Scripting {
         );
     }
 
-    /// Lets the timers core.lua started fire. The core calls it once this
-    /// config is in use: when the core is built, or on a reload right after
-    /// the switch. A refused load never gets here.
     pub(crate) fn start_timers(&self) {
         self.timers.lock().unwrap().live.send_replace(true);
     }
 
     pub async fn shutdown(&self, limit: std::time::Duration) -> Vec<String> {
-        // Before anything else: a retired Scripting can live on while turns
-        // still use it, and its timers must not fire next to the new ones.
         self.timers.lock().unwrap().close();
         if !self.has_hook("_shutdown") {
             return Vec::new();
@@ -951,8 +937,6 @@ fn lua_thread(
         ex.hook_set = hook_set;
         ex
     });
-    // On an error no Scripting is made to stop this thread: end it here, which
-    // also drops `rt` and with it any timers core.lua started.
     let failed = extracted.is_err();
     if init
         .send(extracted.map_err(|e| format!("core.lua: {e}")))
@@ -1368,8 +1352,6 @@ struct TimerHost {
     timers: Arc<Mutex<Timers>>,
 }
 
-/// bone._timer_start(id, delay_ms, every_ms?) -> false once the core is
-/// closing; bone._timer_stop(id). api.lua builds bone.timer on these.
 fn install_timers(lua: &Lua, host: TimerHost) -> mlua::Result<()> {
     let bone: Table = lua.globals().get("bone")?;
     let TimerHost { rt, jobs, timers } = host;
@@ -1422,16 +1404,11 @@ async fn run_timer(
     let mut due = now_ms().saturating_add(delay);
     loop {
         sleep_until(due).await;
-        // Not before this config is in use: while core.lua loads there is no
-        // core to call yet, and on a reload the old config is still shutting
-        // down and the new one may yet be refused.
         let gone = live.wait_for(|on| *on).await.is_err();
         if gone {
             return;
         }
         {
-            // Checked under the lock, so nothing fires once the timer is
-            // stopped or the core is closing.
             let mut t = timers.lock().unwrap();
             if t.closed || t.tasks.get(&id).map(|e| e.0) != Some(generation) {
                 return;
@@ -1453,8 +1430,6 @@ async fn run_timer(
         let Some(every) = every else {
             return;
         };
-        // Keep the beat; after a suspend, go on from now rather than firing
-        // every missed run.
         due = due.saturating_add(every);
         let now = now_ms();
         if due <= now {
@@ -1469,9 +1444,6 @@ fn now_ms() -> u64 {
         .map_or(0, |d| d.as_millis() as u64)
 }
 
-/// Sleeps until the wall clock reaches `due` (ms since the epoch), looking
-/// again at least once a minute: tokio's clock stands still while the
-/// machine is suspended, the wall clock does not.
 async fn sleep_until(due: u64) {
     loop {
         let now = now_ms();

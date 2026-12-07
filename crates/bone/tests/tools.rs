@@ -206,9 +206,6 @@ bone.tool.register { name = "subagent", run = function(args, ctx)
 end }
 "#;
 
-// The subagent plugin's view, in short: starting an agent draws the agent
-// (`agent`); a message is a call with its answer under it (`output`) that
-// folds into summaries.
 const SUBAGENT_VIEW: &str = r#"
 bone.ui.tool_views.subagent = function(item, ctx)
   local a = item.arguments
@@ -1057,9 +1054,6 @@ async fn agents_spend_is_separate_and_scoped_to_the_root_chat() {
     );
 }
 
-// A private copy of bone.agents whose event handlers the test calls itself,
-// in an order the core can produce but rarely does: a session list that
-// already counts a reply, then that reply's message/completed.
 const AGENT_TOKENS: &str = r#"(function()
   local on, real = {}, { on = bone.on, plugin = bone.plugin, request = bone.request }
   local saved = package.loaded["bone.agents"]
@@ -1102,8 +1096,6 @@ end)()"#;
 async fn an_agent_counts_each_reply_once_whichever_report_comes_first() {
     let bone = Bone::setup().start().await;
     let mut tui = bone.tui().await;
-    // 110 after the list, still 110 after its event; turn 2 adds to turn 1
-    // instead of replacing it; a later list of the same turn changes nothing.
     assert_eq!(tui.eval(AGENT_TOKENS), "110 110 330 330 660 660 660");
 }
 

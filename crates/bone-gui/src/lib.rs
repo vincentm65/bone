@@ -292,8 +292,6 @@ impl Gui {
         };
         let mut buf = self.current;
         if !untouched(&self.chats[buf]) {
-            // An earlier new chat left for another one (its draft kept) is
-            // the one to go back to, not a second empty chat.
             buf = match (self.chats.iter().enumerate())
                 .rev()
                 .find(|(_, c)| untouched(c) && c.incognito == incognito)
@@ -442,8 +440,6 @@ impl Gui {
         self.cursor_to_end();
     }
 
-    /// Clears the composer as one undoable edit (Escape), unlike
-    /// `clear_draft`, which also drops the undo history (submit, new chat).
     pub(crate) fn dismiss_draft(&mut self) {
         let mut t = self.buffer();
         t.clear_undoable();

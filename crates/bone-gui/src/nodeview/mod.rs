@@ -175,8 +175,6 @@ pub struct ViewState {
     pub focused: Option<String>,
     pub(crate) focus_visible: bool,
     pub(crate) focusables: Vec<Focusable>,
-    /// How many of `focusables` come before the composer (the node with id
-    /// `prompt`), where tab's ring has the prompt itself; None: first.
     pub(crate) prompt_at: Option<usize>,
     pub(crate) trap: Option<usize>,
     pub(in crate::nodeview) autofocused: std::collections::HashSet<String>,
@@ -203,13 +201,8 @@ pub struct ViewState {
     pub(crate) edits: HashMap<String, crate::nodeview::edit::EditState>,
     pub(crate) text_selection: Option<TextSelection>,
     pub(crate) selection_text: Option<String>,
-    /// Every selectable text run seen while the selection was made, in
-    /// document order, so a selection survives its ends scrolling out of view.
     pub(crate) selection_seen: Vec<TextRun>,
-    /// Where each of last frame's visible runs is in `selection_seen`.
     pub(crate) selection_seen_at: Vec<usize>,
-    /// The vertical scroll area the selection started in, for autoscroll:
-    /// its id, its rect and its offset as of the last frame.
     pub(crate) selection_scroll: Option<(String, Area, f32)>,
     pub(crate) tooltip_since: Option<(String, std::time::Instant)>,
     pub(crate) wheel_rest: f32,

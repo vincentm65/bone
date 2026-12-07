@@ -105,12 +105,10 @@ fn pos_arg(t: &TextBuffer, v: Value) -> mlua::Result<Pos> {
 }
 
 impl Gui {
-    /// The composer buffer with its undo history, for edits.
     pub(crate) fn buffer(&self) -> TextBuffer {
         self.buffer_from(true)
     }
 
-    /// The composer text and cursor without the undo history, for queries.
     pub(crate) fn buffer_view(&self) -> TextBuffer {
         self.buffer_from(false)
     }

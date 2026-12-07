@@ -17,8 +17,6 @@ impl ViewState {
                 .filter(|f| trap.is_none() || f.scope == trap)
                 .map(|f| Some(f.key.clone())),
         );
-        // The prompt (no control focused) sits where the composer is in the
-        // window, so tab from it reaches the composer's own controls first.
         if trap.is_none() {
             ring.insert(self.prompt_at.unwrap_or(0).min(ring.len()), None);
         }

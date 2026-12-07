@@ -530,10 +530,6 @@ impl Gui {
             }
             FocusNext => input::cycle_focus(self, true),
             FocusPrev => input::cycle_focus(self, false),
-            // Nothing to complete (Lua's action declined): tab moves the
-            // keyboard on to the window's next control, as tab does from
-            // any other control (not the F6 ring of areas FocusNext takes
-            // through the full dispatch).
             Complete if !self.view.focusables.is_empty() => {
                 self.view.move_focus(true);
                 self.view.invalidate();

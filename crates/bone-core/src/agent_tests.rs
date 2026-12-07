@@ -1813,7 +1813,6 @@ async fn core_lua_can_queue_messages() {
     assert_eq!(tool_result(&transcript[4]).0, "0");
 }
 
-/// Waits until `done` holds, checking every 10 ms; fails after 10 seconds.
 async fn eventually(what: &str, mut done: impl FnMut() -> bool) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     let mut tick = tokio::time::interval(Duration::from_millis(10));
@@ -1903,13 +1902,10 @@ async fn a_reload_stops_the_old_timers() {
             .count()
     };
     let h = Harness::with_lua(&lua("old"), vec![]).await;
-    // Held as a running turn would hold it: the old core outlives the reload.
     let old = h.core.inner.runtime().scripting.clone();
     eventually("two ticks of the old timer", || count("old") >= 2).await;
     h.write_core_lua(&lua("new"));
     h.core.reload().await.unwrap();
-    // By the new timer's first tick, a tick of the old one under way at the
-    // reload has ended; in three more, a live old timer would tick again.
     eventually("the new timer's first tick", || count("new") >= 1).await;
     let old_ticks = count("old");
     eventually("three more ticks of the new timer", || count("new") >= 4).await;
@@ -1932,8 +1928,6 @@ async fn timers_wait_until_their_config_is_in_use() {
             .map(str::to_owned)
             .collect::<Vec<_>>()
     };
-    // The old config takes a while to shut down: the new one's timer, due at
-    // once, waits until the reload has switched over.
     let h = Harness::with_lua(
         &format!(
             "bone.on_shutdown(function() bone.sleep(300); {} end)",
@@ -1950,7 +1944,6 @@ async fn timers_wait_until_their_config_is_in_use() {
     eventually("the new config's timer", || lines().len() >= 2).await;
     assert_eq!(lines(), ["old down", "new"]);
 
-    // A refused reload never runs the timers its core.lua started.
     h.write_core_lua(&format!(
         "bone.timer.after(0, function() {} end)\nbone.config.providers.y = {{ type = \"nope\", model = \"m\" }}",
         append("refused")
@@ -2219,7 +2212,6 @@ async fn model_use_switches_provider_model_and_list_in_one_change() {
     }
 }
 
-/// The provider and model `model/list` marks current for `session_id`.
 async fn current_model(h: &Harness, session_id: &str) -> (String, String) {
     let list = h
         .core

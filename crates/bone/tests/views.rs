@@ -100,7 +100,6 @@ async fn lua_draws_the_statusline_and_divider_and_a_broken_one_is_reported() {
         "{screen}"
     );
     assert!(screen.contains("[40]====="), "{screen}");
-    // Wide enough for the sessions sidebar to dock; narrower, it floats.
     tui.resize(80, 10);
     tui.press("ctrl+o");
     tui.wait_text("panel").await;
@@ -242,7 +241,8 @@ async fn plugin_names_that_leave_the_plugins_folder_load_nothing() {
     let mut tui = bone.tui().await;
     tui.wait_text("New session.").await;
     tui.send("/plugins load ../outside");
-    tui.wait_text("no plugin ../outside in the plugins folder").await;
+    tui.wait_text("no plugin ../outside in the plugins folder")
+        .await;
     tui.send(&format!("/plugins load {}", outside.display()));
     tui.wait_text("no plugin /").await;
     assert_eq!(tui.eval("tostring(LEAKED)"), "nil");
@@ -631,7 +631,6 @@ async fn views_can_ask_to_be_drawn_again() {
         )
         .start()
         .await;
-    // Wide enough that "Finished at 11:12 PM" stays one line at any hour.
     let mut tui = bone.tui_sized(60, 10).await;
     tui.send("go");
     tui.wait_text("tick 1").await;

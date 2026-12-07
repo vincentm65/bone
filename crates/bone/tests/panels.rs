@@ -94,7 +94,6 @@ async fn sidebar_sections_follow_what_chats_are_doing() {
     b.wait_requests(&bone, 2).await;
 
     a.press("ctrl+o");
-    // A running chat stays in Active, with a spinner and a live clock.
     let side = wait_sidebar(&mut a, "a running chat", |s| {
         s.contains("Active 2")
             && s.lines()
@@ -335,7 +334,6 @@ async fn sidebar_search_opens_a_chat_and_keeps_its_state() {
     b.wait_lua("bone.chat.session().new == true").await;
     b.press("ctrl+o");
     b.wait_lua("bone.ui.panel.focused() == 'sessions'").await;
-    // Esc would clear the search first: leave by clicking the prompt.
     b.click("prompt");
     b.wait_lua("bone.ui.panel.focused() == nil").await;
     assert_eq!(b.context(), "main");
@@ -354,7 +352,6 @@ async fn sidebar_search_opens_a_chat_and_keeps_its_state() {
     })
     .await;
     assert!(side.contains("first chat"), "{side}");
-    // The sidebar's row, not the new chat's "continue" line.
     let row = side
         .lines()
         .position(|l| l.contains("second chat"))

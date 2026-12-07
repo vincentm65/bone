@@ -128,7 +128,6 @@ async fn slash_menu_lists_arguments_without_a_slash() {
     tui.type_text("/zzar");
     tui.wait_text("/zzarg").await;
     tui.type_text("g a");
-    // The selected argument row is marked, and has no slash.
     let screen = tui.wait_text("› alpha").await;
     assert!(
         !screen.contains("/alpha") && !screen.contains("beta"),
@@ -170,7 +169,6 @@ async fn slash_menu_scrolls_when_it_overflows() {
         picked.starts_with('/') && picked.ends_with(' ') && picked != "/agents ",
         "{picked:?}"
     );
-    // Tab completed the highlighted row.
     assert!(
         screen.contains(&format!("› {picked}")),
         "{picked:?} {screen}"
@@ -295,7 +293,6 @@ async fn prompt_grows_and_history_recalls() {
     assert_eq!(tui.prompt_text(), "pasted\ntext");
     tui.press("ctrl+a ctrl+k");
     assert_eq!(tui.prompt_text(), "pasted\n");
-    // Esc keeps the draft; ctrl+c clears it and ctrl+z brings it back.
     tui.press("escape");
     assert_eq!(tui.prompt_text(), "pasted\n");
     tui.press("ctrl+c");
@@ -385,7 +382,6 @@ async fn lua_draws_the_prompt_box_and_rust_keeps_the_text() {
     eval_is(&mut tui, "bone.prompt.selection().text", "world");
     assert_eq!(tui.prompt_text(), "hello world foo");
 
-    // A docked panel with the keys (the sidebar floats over a screen this narrow).
     tui.lua(r#"bone.ui.panel.open({ id = "notes", dock = "top", size = 1, focus = true, lines = { "N" } })"#);
     tui.wait_lua("bone.ui.panel.focused() == 'notes'").await;
     tui.wait_text("away").await;
@@ -548,7 +544,6 @@ async fn the_command_menu_and_actions_are_lua() {
     tui.wait_text("New session.").await;
     tui.lua("bone.ui.suggestions = function(ctx) return { '/' .. ctx.items[1].name } end");
     tui.type_text("/");
-    // Only the custom row (the best match, listed first), none of the default ones.
     let screen = tui.wait_text("/agents").await;
     assert!(!screen.contains("/attach"), "{screen}");
     tui.press("ctrl+u");
@@ -597,7 +592,6 @@ async fn the_command_menu_rests_on_the_prompt_with_few_matches() {
         .iter()
         .position(|r| r.contains("/quit"))
         .expect(&screen);
-    // Best match first, highlighted; the menu ends just above the prompt.
     assert!(queue < quit && quit < prompt, "{screen}");
     assert!(lines[queue].starts_with("› /queue"), "{screen}");
     assert!(
@@ -843,8 +837,6 @@ async fn help_browser_searches_commands_and_keys() {
     assert!(screen.contains("ctrl+r"), "{screen}");
     tui.press("tab");
     tui.type_text("lua hooks");
-    // Docs entries are described by their text, so a guide mentioning both
-    // words is listed above the Hooks section itself.
     tui.wait_text("› customizing/customizing-core.md").await;
     tui.press("down");
     tui.wait_text("› Hooks ").await;
@@ -1041,7 +1033,6 @@ bone.config.providers.extra = { base_url = base, model = "e1" }
     assert!(order.windows(2).all(|w| at(w[0]) < at(w[1])), "{screen}");
     tui.type_text("q9");
     tui.wait_text("+ add q9").await;
-    // Adding a model the provider does not list asks first.
     tui.press("enter");
     tui.wait_text("enter add anyway").await;
     assert!(bone.model.requests().is_empty());

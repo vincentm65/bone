@@ -652,8 +652,6 @@ async fn request_error_hooks_can_fall_back_to_another_provider() {
     assert_eq!(seen.lock().unwrap()[0].1["model"], "spare");
 }
 
-// Plugins written for short display text return `{ display = "..." }` as
-// their third value; this core shows the output and ignores the rest.
 const SHOW: &str = r#"
     bone.tool.register { name = "show", display = { summary = "showed" }, run = function(args)
       if args.mode == "err" then return nil, "long model error", { display = "short error" } end
@@ -724,7 +722,6 @@ async fn timers_fire_wait_skip_overlaps_and_stop_at_shutdown() {
             "#
         ),
     );
-    // Nothing fires until the core puts this config in use.
     let loaded = load(dir.path()).unwrap();
     tokio::time::sleep(Duration::from_millis(250)).await;
     let n = timer_counts(&loaded).await;
@@ -735,8 +732,6 @@ async fn timers_fire_wait_skip_overlaps_and_stop_at_shutdown() {
         "{n}"
     );
     loaded.scripting.start_timers();
-    // Until each timer has had its runs: by then a timer that did not stop,
-    // or runs of one timer that overlapped, would show.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     let mut tick = tokio::time::interval(Duration::from_millis(20));
     let n = loop {
@@ -769,8 +764,6 @@ async fn timers_fire_wait_skip_overlaps_and_stop_at_shutdown() {
         "{log}"
     );
 
-    // A reload shuts the old core down while turns may still use it: from
-    // then on nothing fires, not even a timer started by work still running.
     assert!(
         loaded
             .scripting
@@ -778,7 +771,6 @@ async fn timers_fire_wait_skip_overlaps_and_stop_at_shutdown() {
             .await
             .is_empty()
     );
-    // Asked on the Lua thread: after any run that was under way.
     let before = timer_counts(&loaded).await;
     (lua_tool(&loaded, "arm").call(json!({}), &ctx("s")).await).unwrap();
     tokio::time::sleep(Duration::from_millis(400)).await;
