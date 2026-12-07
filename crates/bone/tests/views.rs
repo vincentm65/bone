@@ -233,6 +233,23 @@ async fn plugins_load_with_modules_and_colors() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn plugin_names_that_leave_the_plugins_folder_load_nothing() {
+    let bone = Bone::setup()
+        .config_file("outside/tui.lua", "LEAKED = true")
+        .start()
+        .await;
+    let outside = bone.config_path("outside");
+    let mut tui = bone.tui().await;
+    tui.wait_text("New session.").await;
+    tui.send("/plugins load ../outside");
+    tui.wait_text("no plugin ../outside in the plugins folder").await;
+    tui.send(&format!("/plugins load {}", outside.display()));
+    tui.wait_text("no plugin /").await;
+    assert_eq!(tui.eval("tostring(LEAKED)"), "nil");
+    assert_eq!(tui.eval("table.concat(bone.plugins, ',')"), "");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn views_are_lua_and_can_be_replaced() {
     let bone = Bone::setup()
         .reply(Reply::call("shell", json!({"command": "sh go.sh"})).thinking("pondering"))

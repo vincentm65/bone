@@ -160,6 +160,9 @@ pub fn release_callbacks<H: Host>(h: &mut H, ids: &[u64]) {
 }
 
 fn plugin_dir<H: Host>(h: &H, name: &str) -> Option<PathBuf> {
+    if name.is_empty() || name.contains(['/', '\\']) || name.starts_with('.') {
+        return None;
+    }
     let dir = h.config_dir()?.join("plugins").join(name);
     dir.is_dir().then_some(dir)
 }
