@@ -342,9 +342,9 @@ async fn wait_idle(mut count: tokio::sync::watch::Receiver<usize>, listener: &Li
         if count.wait_for(|n| *n == 0).await.is_err() {
             return;
         }
-        listener.unlink();
         tokio::time::sleep(grace).await;
         if *count.borrow_and_update() == 0 {
+            listener.unlink();
             return;
         }
     }
