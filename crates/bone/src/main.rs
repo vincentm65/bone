@@ -353,7 +353,11 @@ async fn wait_idle(mut count: tokio::sync::watch::Receiver<usize>, listener: &Li
 async fn spawn_core(path: &Path) -> StartupResult<Connection> {
     let exe = std::env::current_exe()
         .map_err(|e| (1, format!("cannot find this bone to start the core: {e}")))?;
-    let log = path.with_file_name("core.log");
+    let log = if cfg!(windows) {
+        std::env::temp_dir().join("bone3-core.log")
+    } else {
+        path.with_file_name("core.log")
+    };
     if let Some(dir) = log.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
