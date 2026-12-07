@@ -75,6 +75,7 @@ pub(crate) struct Inner {
     source: Option<Source>,
     retired: Mutex<Vec<Weak<Scripting>>>,
     reloading: tokio::sync::Mutex<()>,
+    changing_settings: tokio::sync::Mutex<()>,
     started: Mutex<std::collections::HashSet<String>>,
     tokio: Option<tokio::runtime::Handle>,
     mcp: mcp::McpManager,
@@ -464,6 +465,7 @@ impl Core {
                 source,
                 retired: Mutex::new(Vec::new()),
                 reloading: tokio::sync::Mutex::new(()),
+                changing_settings: Default::default(),
                 started: Mutex::new(Default::default()),
                 tokio: tokio::runtime::Handle::try_current().ok(),
                 mcp: Default::default(),
@@ -502,6 +504,7 @@ impl Core {
         let source = self.inner.source.as_ref().ok_or_else(|| {
             RpcError::invalid_params("this core has no config dir to save settings in")
         })?;
+        let _one = self.inner.changing_settings.lock().await;
         for name in changes
             .iter()
             .filter(|(p, _)| p == "provider")
