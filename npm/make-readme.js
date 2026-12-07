@@ -13,7 +13,7 @@ const image = /\.(?:png|jpe?g|gif|webp|svg)$/i;
 function url(target) {
   if (absolute.test(target)) return target;
   const [file, hash = ''] = target.split(/(?=#)/);
-  const clean = file.replace(/^\.?\
+  const clean = file.replace(/^\.?\//, '');
   if (!fs.existsSync(path.join(root, clean))) {
     throw new Error(`README.md links to ${clean}, which does not exist`);
   }
