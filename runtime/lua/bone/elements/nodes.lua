@@ -187,7 +187,7 @@ function kinds.image(el, ctx, F)
   local room = { math.max(0, math.floor(tonumber(ctx and ctx.width) or 0)),
     math.max(0, math.floor(tonumber(ctx and ctx.height) or 0)) }
   local node = {
-    role = "image", label = el.alt and tostring(el.alt) or nil, align_self = "center", max_width = "100%",
+    role = "image", align_self = "center", max_width = "100%",
     radius = style.radius.md, bg = "Selection", overflow = "hidden",
     border = 1, border_color = F.at(el) and "Accent" or "transparent",
     image = { path = el.path and tostring(el.path), fit = "contain",

@@ -111,7 +111,7 @@ local function ask_dialog()
   local card = widgets.surface({
     id = "ask:" .. tostring(id), autofocus = true, key_guard = 300, on_key = ask_key,
     focus = {}, -- the selected option shows where the keys go, not a ring
-    role = "dialog", label = question_text(a.question),
+    role = "dialog",
     width = 460, max_width = "90%", radius = 14,
     padding = { 18, 20, 18, 20 }, gap = 14,
     { text = question_text(a.question), size = style.size.text, selectable = true },
@@ -122,7 +122,7 @@ local function ask_dialog()
       local on = i == a.sel
       row[#row + 1] = widgets.button(o, function() respond(id, o) end, false, false, {
         bold = on, padding = { 7, 16 }, bg = on and "Selection" or "InputBackground",
-        focusable = false, role = "option", selected = on,
+        focusable = false, role = "option",
       })
     end
     card[#card + 1] = row
@@ -273,7 +273,7 @@ local function preview_overlay(ctx)
   return {
     position = "absolute", left = 0, right = 0, top = 0, bottom = 0, z = 15, block_input = true,
     bg = style.scrim.image, autofocus = true, focus = {}, on_key = preview_key,
-    role = "dialog", label = name .. ", esc to close",
+    role = "dialog",
     {
       id = "image-viewer", position = "absolute", left = 0, top = 0, right = 0, bottom = BAR, overflow = "hidden",
       cursor = view and (grab and "grabbing" or "grab") or nil, focus = {}, on_key = preview_key,
@@ -302,7 +302,7 @@ local function preview_overlay(ctx)
         zoom(k * math.exp(math.max(-0.7, math.min(0.7, dy / 1200))), r and p and p.x - r.x, r and p and p.y - r.y)
       end,
       finish({ position = "absolute", left = x, top = y, width = w * k, height = h * k,
-        radius = not view and style.radius.lg or nil, shadow = style.shadow.big, role = "image", label = name,
+        radius = not view and style.radius.lg or nil, shadow = style.shadow.big, role = "image",
         image = { id = preview.id, path = preview.path, width = w, height = h, fit = "fill" } }),
     },
     {

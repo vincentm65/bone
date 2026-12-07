@@ -265,7 +265,7 @@ local function welcome(width, input, height)
   for _, it in ipairs(list) do
     chips[#chips + 1] = widgets.press(style.finish({
       direction = "row", align = "center", gap = 8, height = 32, padding = { 0, 12 }, radius = 16,
-      border = 1, border_color = "PromptBorder", label = it.label,
+      border = 1, border_color = "PromptBorder",
       it.icon and icons.node(it.icon, { size = 14, hl = "Dim" }) or nil,
       { text = it.label, size = style.size.body, hl = muted, wrap = false },
     }), function()

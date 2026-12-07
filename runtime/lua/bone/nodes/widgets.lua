@@ -117,7 +117,7 @@ end
 function M.entry(on, children, click)
   local node = {
     direction = "column", bg = on and "Selection" or nil, radius = style.radius.lg,
-    padding = { 5, 10 }, role = "option", selected = on,
+    padding = { 5, 10 }, role = "option",
     transition = style.motion.base,
     hover = click and not on and { bg = style.hover() } or nil,
   }
@@ -151,7 +151,7 @@ function M.icon_button(glyph, label, click, o)
   local node = {
     width = box, height = box, radius = o.radius or style.radius.sm,
     direction = "row", justify = "center", align = "center",
-    label = label, tooltip = label, transition = style.motion.fast,
+    tooltip = label, transition = style.motion.fast,
     hover = { bg = "Selection", color = "Normal" },
     mark,
   }
@@ -203,7 +203,7 @@ function M.switch(on, click)
   local node = style.finish({
     width = 30, height = 18, radius = 9, padding = 2, shrink = 0, bg = fill,
     direction = "row", justify = on and "end" or "start", align = "center",
-    role = "checkbox", selected = on, transition = style.motion.slow,
+    role = "checkbox", transition = style.motion.slow,
     { width = 14, height = 14, radius = 7, bg = knob },
   })
   if click then M.press(node, click, "checkbox", false) end
@@ -215,7 +215,7 @@ function M.checkbox(on, o)
   local fill = on and style.alpha("Normal", "ff", "fg", "TextSelection") or nil
   return style.finish(extend({
     width = 14, height = 14, radius = 4, shrink = 0, bg = fill, justify = "center", align = "center",
-    border = 1, border_color = fill or "Muted", role = "checkbox", selected = on,
+    border = 1, border_color = fill or "Muted", role = "checkbox",
     on and require("bone.nodes.icons").node("check", { size = 10, width = 2.4,
       hl = style.alpha("Normal", "ff", "bg", "#000000") }) or nil,
   }, o))
@@ -229,7 +229,7 @@ function M.checklist(items, o)
   for _, it in ipairs(items) do
     local done, active = it.state == "done", it.state == "active"
     list[#list + 1] = {
-      direction = "row", gap = 6, align = "start", role = "checkbox", selected = done,
+      direction = "row", gap = 6, align = "start", role = "checkbox",
       M.mark(it.state),
       { text = tostring(it.text or ""), hl = done and "Dim" or "Normal", size = style.size.body,
         bold = active or nil, strike = done or nil, grow = 1, width = 0 },
@@ -243,7 +243,7 @@ local function segment(text, on, pick, o)
   return style.finish(M.press(extend({
     text = text, size = style.size.small, medium = on, hl = on and "Normal" or "Muted",
     padding = { 4, 10 }, radius = style.radius.sm, bg = on and "Selection" or nil,
-    hover = not on and { color = "Normal" } or nil, role = "option", selected = on,
+    hover = not on and { color = "Normal" } or nil, role = "option",
     transition = style.motion.slow,
   }, o), function() if not on then pick() end end, "option", false))
 end

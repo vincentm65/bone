@@ -597,7 +597,7 @@ local function row(i)
     local name = chats.sections[r.section]
     return {
       height = ROW.header, padding = { 12, 0, 2, 0 }, direction = "column", cursor = "pointer",
-      role = "button", label = name .. ", " .. r.count .. (r.folded and ", folded" or ""),
+      role = "button",
       on_click = function()
         close_catalog()
         if st.query == "" then chats.toggle_folded(r.section) end
@@ -687,7 +687,7 @@ local function row(i)
   return {
     id = r.id and ("sidebar-row:" .. r.id) or nil,
     height = ROW.card, padding = { 2, 0 }, direction = "column",
-    cursor = "pointer", role = "option", selected = on, tooltip = not menu_open and tip or nil,
+    cursor = "pointer", role = "option", tooltip = not menu_open and tip or nil,
     on_click = function()
       close_catalog()
       if st.page == "running" then
@@ -740,14 +740,13 @@ local function project_filter()
   local icons = require("bone.nodes.icons")
   return widgets.press({
     direction = "row", align = "center", gap = 10, height = 30, padding = { 0, 8 }, radius = style.radius.md,
-    label = "Project: " .. name,
     icons.node("folder", { hl = "Normal" }),
     { text = name, size = style.size.body, hl = "Normal", text_overflow = "ellipsis", wrap = false, shrink = 1 },
     icons.node(st.menu and "arrow_up" or "chevron_down", { size = 12, hl = "Dim" }),
     { grow = 1 },
     widgets.press({
       text = "×", size = style.size.caption, hl = "Dim", padding = { 0, 4 }, radius = style.radius.sm - 1,
-      label = "All projects", hover = { color = "Normal" },
+      hover = { color = "Normal" },
     }, function() set_project(nil) end),
   }, function()
     close_catalog()
@@ -769,7 +768,7 @@ local function project_menu()
     local on = st.project == cwd
     return widgets.press({
       direction = "row", align = "center", gap = 8, padding = { 6, 10 }, radius = style.radius.sm,
-      bg = on and "Selection" or nil, selected = on,
+      bg = on and "Selection" or nil,
       { text = label, size = style.size.caption, hl = on and "Normal" or nil, text_overflow = "ellipsis", grow = 1, shrink = 1 },
       count and { text = tostring(count), size = style.size.micro, hl = "Dim" } or nil,
     }, function() set_project(cwd) end, "option", not on)
@@ -974,7 +973,6 @@ function M.content()
   local function nav(icon, name, on, click, count)
     return widgets.press({
       direction = "row", align = "center", gap = 10, height = 30, padding = { 0, 8 }, radius = style.radius.md,
-      label = name, selected = on,
       icons.node(icon, { hl = on and "Normal" or "Dim" }),
       { text = name, size = style.size.body, hl = on and "Normal" or muted, grow = 1 },
       count and { text = tostring(count), size = style.size.micro, font = "mono", hl = "Dim" } or nil,

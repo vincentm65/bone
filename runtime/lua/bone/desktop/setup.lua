@@ -142,7 +142,7 @@ function M.view(page)
         return widgets.press(style.finish({
           grow = 1, width = 0, direction = "column", gap = 2, padding = { 10, 12 }, radius = style.radius.md,
           border = 1, border_color = on and "Muted" or "PromptBorder", bg = on and "Selection" or nil,
-          role = "option", selected = on,
+          role = "option",
           { text = name, hl = "Normal", medium = true, size = style.size.body, wrap = false, text_overflow = "ellipsis" },
           { text = aside, hl = "Dim", size = style.size.small, wrap = false, text_overflow = "ellipsis" },
         }), click(i), "option", not on)

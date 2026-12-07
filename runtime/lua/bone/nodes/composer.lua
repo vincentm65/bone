@@ -72,7 +72,7 @@ local function suggestions()
     local tip = it.tooltip or it.detail or (not argument and bone.cmd.details and bone.cmd.details[it.name]) or nil
     list[#list + 1] = style.finish(widgets.press({
       direction = "row", gap = 10, align = "center", height = 34, padding = { 0, 10 }, radius = style.radius.md,
-      bg = on and "Selection" or nil, selected = on, tooltip = tip,
+      bg = on and "Selection" or nil, tooltip = tip,
       hover = not on and { bg = "Selection" } or nil,
       on_hover = function(hovered)
         if hovered and menu.selected ~= i then
@@ -159,7 +159,7 @@ local function toolbar(opts, running, empty, has_ghost)
     local provider_prefix = (u.provider and u.provider ~= "") and (full_name .. " · ") or ""
     local button = style.finish({
       direction = "row", align = "center", gap = 6, height = 28, padding = { 0, 8 }, radius = style.radius.md,
-      shrink = 1, min_width = 56, label = "Model: " .. full_name, id = not opts.chat and "composer-model" or nil,
+      shrink = 1, min_width = 56, id = not opts.chat and "composer-model" or nil,
       tooltip = provider_prefix .. "Switch the model (/model); scroll or " .. keylabel.for_action("next_model") .. " for the next",
       on_scroll = function(dy) if opts.on_focus then opts.on_focus() end model_wheel(dy) end,
       icons.node("model", { size = 13, hl = "Dim" }),
@@ -219,13 +219,13 @@ local function toolbar(opts, running, empty, has_ghost)
   if running then
     bar[#bar + 1] = widgets.press(style.finish({
       width = 30, height = 30, radius = 15, bg = fill, justify = "center", align = "center",
-      label = "Stop (ctrl+c)", tooltip = "Stop (ctrl+c)", hover = { opacity = 0.85 },
+      tooltip = "Stop (ctrl+c)", hover = { opacity = 0.85 },
       icons.node("stop", { size = 14, hl = ink, width = 2 }),
     }), function() stop(session) end, "button", false)
   else
     bar[#bar + 1] = widgets.press(style.finish({
       width = 30, height = 30, radius = 15, bg = fill, justify = "center", align = "center",
-      opacity = empty and 0.3 or 1, label = "Send (enter)", tooltip = "Send (enter)",
+      opacity = empty and 0.3 or 1, tooltip = "Send (enter)",
       hover = not empty and { opacity = 0.85 } or nil,
       icons.node("arrow_up", { size = 15, hl = ink, width = 2 }),
     }), function()

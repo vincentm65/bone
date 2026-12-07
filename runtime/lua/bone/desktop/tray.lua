@@ -90,7 +90,7 @@ function M.node()
       head[#head + 1] = widgets.press({
         text = pg[2] .. " " .. (n > 0 and n or #rows), size = style.size.caption, wrap = false, shrink = 0,
         hl = ui.page == name and "StatusLine" or "Dim", bold = ui.page == name,
-        role = "option", selected = ui.page == name, hover = { color = "StatusLine" },
+        role = "option", hover = { color = "StatusLine" },
       }, function() ui.page, ui.sel = name, 1 end, "option", false)
     end
   end
@@ -110,7 +110,7 @@ function M.node()
     local on = active and i == ui.sel
     local line = style.finish(widgets.press({
       direction = "row", gap = 8, align = "center", padding = { 3, 8, 3, 8 }, radius = style.radius.md,
-      bg = on and "Selection" or nil, hover = { bg = "InputBackground" }, selected = on,
+      bg = on and "Selection" or nil, hover = { bg = "InputBackground" },
       transition = style.motion.slow,
       { text = glyph[1], hl = glyph[2], size = style.size.caption, wrap = false, shrink = 0 },
     }, function() ui.sel = i; open(r) end, "option", false))

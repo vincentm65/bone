@@ -110,7 +110,6 @@ local function images(item, out)
         width = math.max(1, math.floor(w * k)), max_width = "100%", aspect_ratio = w / h, shrink = 1,
         radius = style.radius.md, margin = { #out > 0 and 6 or 0, 0, 0, 0 },
         cursor = "pointer", on_click = open, role = "image",
-        label = ("%s · %d×%d, click to open"):format(name, w, h),
         image = { id = image.id, path = image.path, width = w, height = h, fit = "contain" },
       })
     else
@@ -302,7 +301,7 @@ local function failed(item, ctx)
     offered = { session = s.session_id, index = item.index }
     actions[1] = widgets.button("Retry", function() retry(item) end, false, false,
       { size = style.size.small, padding = { 3, 10 }, radius = style.radius.sm,
-        label = "Send the message again", tooltip = "Send the message again" })
+        tooltip = "Send the message again" })
   end
   footer(item, ctx, out, { actions = actions, copy = message, copy_label = "Copy the error", ended = "failed" })
   return {
