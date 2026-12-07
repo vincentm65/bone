@@ -556,7 +556,8 @@ function M.new(want, opts)
   end
 
   -- One field of the provider being edited (or of a new one's draft).
-  -- An empty text, "default" or "auto" goes back to core.lua's value.
+  -- An empty text, or a choice's "default" or "auto", goes back to
+  -- core.lua's value.
   function save_provider_field(row, value)
     if row.key == "compact_limit" and value ~= "" then
       local s = tostring(value)
@@ -589,11 +590,11 @@ function M.new(want, opts)
       for m in tostring(value):gmatch("[^,%s]+") do list[#list + 1] = m end
       value = #list > 0 and list or ""
     end
-    if value == "on" or value == "off" then
+    if row.choices and (value == "on" or value == "off") then
       value = value == "on"
     end
     shown = (value == "" and "default") or value
-    if value == "" or value == "default" or value == "auto" then
+    if value == "" or row.choices and (value == "default" or value == "auto") then
       bone.settings.reset(path, after)
     else
       bone.settings.set(path, value, after)
