@@ -23,7 +23,9 @@ local function npm_latest(cb)
   local url = "https://registry.npmjs.org/" .. PACKAGE .. "/latest"
   bone.http({ url = url, timeout = 10000 }, function(res)
     local ok, v = pcall(bone.json.decode, res and res.status == 200 and res.body or "")
-    local latest = ok and type(v) == "table" and v.version or nil
+    -- It goes into a shell command: nothing but a version.
+    local latest = ok and type(v) == "table" and type(v.version) == "string"
+      and v.version:match("^%d+%.%d+%.%d+[%w%.%-+]*$") or nil
     cb(latest and not catalog().at_least(bone.version, latest) and latest or nil)
   end)
 end
