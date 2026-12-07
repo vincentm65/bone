@@ -485,10 +485,6 @@ local function running_mark(item)
   return math.floor((now - start) / 300) % 2 == 0 and "◌" or "·"
 end
 
-local function plural(n, noun)
-  return n .. " " .. noun .. (n == 1 and "" or "s")
-end
-
 -- What the core and the shell tool answer for a call the user stopped.
 local STOPPED = {
   ["Cancelled by the user before this tool call ran."] = true,
@@ -555,7 +551,7 @@ local function clip_rule(l, width)
 end
 
 local function more(n, noun, ctx)
-  return "⋮ +" .. plural(n, noun or "line") .. (expanded(ctx) and "" or HINT)
+  return "⋮ +" .. td.plural(n, noun or "line") .. (expanded(ctx) and "" or HINT)
 end
 
 local function trimmed_lines(text)
@@ -596,23 +592,6 @@ function bone.ui.preview(text, max, group)
     end
   end
   return out
-end
-
--- The shell tool ends its output with "[exit code: N]".
-local function split_exit_code(text)
-  local t = (text or ""):gsub("%s+$", "")
-  local body, last = t:match("^(.*)\n([^\n]*)$")
-  if not body then
-    body, last = "", t
-  end
-  local code = last:match("^%[exit code: (%-?%d+)%]$")
-  if not code then
-    body = text or ""
-  end
-  if trim(body) == "(no output)" then
-    body = ""
-  end
-  return body, tonumber(code)
 end
 
 -- Background shell jobs: the call that started one shows it, live.
@@ -661,17 +640,6 @@ local function read_rows(text, args)
   end
   if notice then rows[#rows + 1] = { text = notice, notice = true } end
   return rows
-end
-
-local function read_summary(rows)
-  local first, last, n = nil, nil, 0
-  for _, r in ipairs(rows) do
-    if r.n then
-      first, last, n = first or r.n, r.n, n + 1
-    end
-  end
-  if n == 0 then return "0 lines" end
-  return "lines " .. first .. "-" .. last .. ", " .. n .. " read"
 end
 
 --- Output rows in the shell gutter: "│ " before each, "╰ " before the last.
@@ -1066,7 +1034,7 @@ function bone.ui.tool_content(item, ctx)
   local failed_group = outcome(item) == "stopped" and "ToolGutter" or "ToolError"
 
   if name == "shell" then
-    local body, code = split_exit_code(out)
+    local body, code = td.split_exit_code(out)
     local failed = item.is_error or (code ~= nil and code ~= 0)
     if not done then
       -- What it has printed so far (tool/output).
@@ -1092,7 +1060,7 @@ function bone.ui.tool_content(item, ctx)
     }
   elseif name == "read_file" then
     local rows = ok and read_rows(out, args) or {}
-    local summary = ok and read_summary(rows) or nil
+    local summary = ok and td.read_summary(rows, ", ") or nil
     return {
       title = file_label(name, args.path, summary),
       body = err or (ok and expanded(ctx) and numbered(rows, width)) or {},
@@ -1115,7 +1083,7 @@ function bone.ui.tool_content(item, ctx)
     local title = { { "edit_file", "ToolName" }, { " " .. bone.util.short_path(args.path or "", 48), "ToolPath" } }
     append(title, amounts(count(rows, "+"), count(rows, "-")))
     local extra = {}
-    if edits and #edits > 1 then extra[#extra + 1] = plural(#edits, "edit") end
+    if edits and #edits > 1 then extra[#extra + 1] = td.plural(#edits, "edit") end
     if all then extra[#extra + 1] = "replace_all" end
     -- (Inside the amounts' brackets.)
     if #extra > 0 then table.insert(title, #title, { "; " .. table.concat(extra, "; "), "ToolArgs" }) end
@@ -1229,14 +1197,14 @@ local function summary(calls, ctx)
         return own .. (calls > 1 and " " .. calls .. " times" or "")
       end, many and own or nil)
     elseif t.name == "read_file" then
-      bump("read", function(n) return "read " .. plural(n, "file") end, arg(t, "path") or t.id)
+      bump("read", function(n) return "read " .. td.plural(n, "file") end, arg(t, "path") or t.id)
     elseif t.name == "write_file" then
-      bump("write", function(n) return "wrote " .. plural(n, "file") end, arg(t, "path") or t.id)
+      bump("write", function(n) return "wrote " .. td.plural(n, "file") end, arg(t, "path") or t.id)
     elseif t.name == "edit_file" then
       -- One file: by its path; a batch: just the count.
       bump("edit", function(n)
         local path = arg(t, "path")
-        return "edited " .. (n == 1 and path and bone.util.short_path(path, 48) or plural(n, "file"))
+        return "edited " .. (n == 1 and path and bone.util.short_path(path, 48) or td.plural(n, "file"))
       end, arg(t, "path") or t.id)
       local s = seen.edit
       if not s.counted then
@@ -1251,7 +1219,7 @@ local function summary(calls, ctx)
         end
       end
     elseif t.name == "shell" then
-      bump("shell", function(n) return "ran " .. plural(n, "shell command") end)
+      bump("shell", function(n) return "ran " .. td.plural(n, "shell command") end)
     else
       -- The tool's own phrase (display.summary / display.running), else
       -- "called <name>"; a lone call says what it was about when it is the

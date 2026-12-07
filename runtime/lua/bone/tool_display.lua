@@ -331,6 +331,35 @@ function M.phrase(name, args, n, running, bare)
   return phrase
 end
 
+--- "N noun", with the plural "s" unless N is 1.
+function M.plural(n, noun)
+  return n .. " " .. noun .. (n == 1 and "" or "s")
+end
+
+--- The shell tool's output as body and exit code. Its last row is
+--- "[exit code: N]": without one the code is nil and the body is all of
+--- the text. A body of just "(no output)" is empty.
+function M.split_exit_code(text)
+  local t = (text or ""):gsub("%s+$", "")
+  local body, last = t:match("^(.*)\n([^\n]*)$")
+  if not body then body, last = "", t end
+  local code = last:match("^%[exit code: (%-?%d+)%]$")
+  if not code then body = text or "" end
+  if body:match("^%s*%(no output%)%s*$") then body = "" end
+  return body, tonumber(code)
+end
+
+--- A read_file output's summary: "lines A-B", then how many rows were read,
+--- joined by sep (each frontend passes its own separator).
+function M.read_summary(rows, sep)
+  local first, last, n = nil, nil, 0
+  for _, r in ipairs(rows) do
+    if r.n then first, last, n = first or r.n, r.n, n + 1 end
+  end
+  if n == 0 then return "0 lines" end
+  return "lines " .. first .. "-" .. last .. sep .. n .. " read"
+end
+
 -- ---- tool views ----------------------------------------------------------
 
 --- A tool's own view (`bone.ui.tool_views[name]`), called safely: what it

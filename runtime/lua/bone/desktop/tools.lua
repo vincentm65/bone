@@ -91,25 +91,10 @@ local function trimmed_lines(text)
   return ls
 end
 
-local function plural(n, noun)
-  return n .. " " .. noun .. (n == 1 and "" or "s")
-end
-
 -- Text cut to `max` bytes, "…" at its end (not mid-character).
 local function cut_text(text, max)
   if #text <= max then return text end
   return (text:sub(1, max - 1):gsub("[\192-\255][\128-\191]*$", "")) .. "…"
-end
-
--- The shell tool ends its output with "[exit code: N]".
-local function split_exit_code(text)
-  local t = (text or ""):gsub("%s+$", "")
-  local body, last = t:match("^(.*)\n([^\n]*)$")
-  if not body then body, last = "", t end
-  local code = last:match("^%[exit code: (%-?%d+)%]$")
-  if not code then body = text or "" end
-  if body:match("^%s*%(no output%)%s*$") then body = "" end
-  return body, tonumber(code)
 end
 
 -- Stored legacy read_file rows are "LINE#HASH|text".
@@ -153,15 +138,6 @@ local function read_rows(text, args)
   end
   if notice then rows[#rows + 1] = { text = notice, notice = true } end
   return rows
-end
-
-local function read_summary(rows)
-  local first, last, n = nil, nil, 0
-  for _, r in ipairs(rows) do
-    if r.n then first, last, n = first or r.n, r.n, n + 1 end
-  end
-  if n == 0 then return "0 lines" end
-  return "lines " .. first .. "-" .. last .. " · " .. n .. " read"
 end
 
 -- Unchanged lines kept around a change. A longer gap is a hunk break.
@@ -630,12 +606,12 @@ local function card(item, expanded, width)
     if job_state == "running" then running_for(item, item) end
     body = { row(jobs.line(job, job_state), job_state == "failed" and "ToolError" or "ToolOutput") }
   elseif name == "shell" then
-    local text, code = split_exit_code(item.done and out or (item.live or ""))
+    local text, code = td.split_exit_code(item.done and out or (item.live or ""))
     if code and code ~= 0 then extra("exit " .. code, "ToolError") end
     body = head_tail(text_rows(text, code and code ~= 0 and "ToolError" or "ToolOutput"), expanded)
   elseif name == "read_file" then
     local rows = ok and read_rows(out, a) or {}
-    if ok then extra(read_summary(rows)) end
+    if ok then extra(td.read_summary(rows, " · ")) end
     if ok and expanded then
       body = {}
       for _, r in ipairs(rows) do
@@ -648,7 +624,7 @@ local function card(item, expanded, width)
     end
   elseif name == "write_file" then
     local content = trimmed_lines(a.content or "")
-    if ok then extra("+" .. plural(#content, "line"), "DiffAdd") end
+    if ok then extra("+" .. td.plural(#content, "line"), "DiffAdd") end
     if ok and expanded then
       local rows = {}
       for _, l in ipairs(content) do rows[#rows + 1] = { sign = "+", text = l } end
@@ -663,7 +639,7 @@ local function card(item, expanded, width)
       meta[#meta + 1] = { text = "+" .. plus, hl = "DiffAdd" }
       meta[#meta + 1] = { text = " −" .. minus, hl = "DiffDelete" }
       meta[#meta + 1] = { text = ")", hl = "Dim" }
-      if n > 1 then extra(plural(n, "edit")) end
+      if n > 1 then extra(td.plural(n, "edit")) end
       if all then extra("replace all") end
       -- Condensed: the stub line only (the counts carry the edit's size,
       -- in the diff colors); the diff appears when the card is opened.
@@ -773,7 +749,7 @@ local function summary(calls, width)
     return function(s)
       local verb = s.running and doing or done
       local path = s.n == 1 and target(s.first, 48) or ""
-      return { said(verb .. " " .. (path ~= "" and path or plural(s.n, "file"))) }
+      return { said(verb .. " " .. (path ~= "" and path or td.plural(s.n, "file"))) }
     end
   end
   for _, t in ipairs(calls) do
@@ -796,7 +772,7 @@ local function summary(calls, width)
       bump("edit", t, function(s)
         local verb = s.running and "editing" or "edited"
         local one = s.n == 1 and target(s.first, 48) or ""
-        return { said(verb .. " " .. (one ~= "" and one or plural(s.n, "file"))) }
+        return { said(verb .. " " .. (one ~= "" and one or td.plural(s.n, "file"))) }
       end, type(path) == "string" and path or t.id)
       local s = seen.edit
       local _, p, m = diff_rows(args_of(t))
@@ -805,7 +781,7 @@ local function summary(calls, width)
       bump("shell", t, function(s)
         local verb = s.running and "running" or "ran"
         local command = s.n == 1 and target(s.first) or ""
-        if command == "" then return { said(verb .. " " .. plural(s.n, "shell command")) } end
+        if command == "" then return { said(verb .. " " .. td.plural(s.n, "shell command")) } end
         -- The command in the font it is typed in, a step smaller to sit
         -- level with the words around it.
         return { said(verb .. " "),
