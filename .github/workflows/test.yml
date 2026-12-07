@@ -12,6 +12,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: npm scripts parse and the README's links exist
+        run: |
+          for f in npm/*.js npm/bone-agent/bin/*.js; do node --check "$f"; done
+          node npm/make-readme.js
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
