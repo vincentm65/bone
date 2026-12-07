@@ -666,6 +666,8 @@ function M.page(hooks)
         remaining = remaining - 1
         if remaining == 0 then
           finished()
+        else
+          redraw()
         end
       end)
     end
