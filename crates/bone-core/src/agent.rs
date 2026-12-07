@@ -548,7 +548,7 @@ impl Turn<'_> {
                 let context_tokens = u.context_tokens.unwrap_or(u.input_tokens);
                 {
                     let mut s = self.session.lock().unwrap();
-                    if context_tokens > 0 {
+                    if context_tokens > 0 && sent_chars > 0 {
                         s.chars_per_token = Some(sent_chars as f64 / context_tokens as f64);
                     }
                     if let Some(a) = s.active.as_mut().filter(|a| a.turn_id == self.turn_id) {
