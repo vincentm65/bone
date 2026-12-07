@@ -190,7 +190,7 @@ pub fn load_plugin<H: Host>(h: &mut H, name: &str, dir: &Path, kind: Kind) {
         let path: String = package.get("path")?;
         let d = lua_dir.to_string_lossy();
         let entry = format!("{d}/?.lua;{d}/?/init.lua;");
-        if !path.contains(&entry) {
+        if lua_dir.is_absolute() && !path.contains(&entry) {
             package.set("path", format!("{entry}{path}"))?;
         }
         Ok(())

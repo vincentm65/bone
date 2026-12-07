@@ -926,6 +926,7 @@ pub fn run_file(lua: &Lua, path: &Path) -> mlua::Result<bool> {
 
 fn setup_require(lua: &Lua, side: Side, config_dir: Option<&Path>) -> mlua::Result<()> {
     let package: Table = lua.globals().get("package")?;
+    let mut path: String = package.get("path")?;
     if let Some(dir) = config_dir {
         let mut prefix = String::new();
         let mut names: Vec<String> = Vec::new();
@@ -942,14 +943,18 @@ fn setup_require(lua: &Lua, side: Side, config_dir: Option<&Path>) -> mlua::Resu
                 );
             }
         }
-        let path: String = package.get("path")?;
-        package.set("path", format!("{prefix}{path}"))?;
+        path = format!("{prefix}{path}");
         lua.globals().get::<Table>("bone")?.set("plugins", names)?;
     } else {
         lua.globals()
             .get::<Table>("bone")?
             .set("plugins", lua.create_table()?)?;
     }
+    let absolute: Vec<&str> = path
+        .split(';')
+        .filter(|entry| Path::new(entry).is_absolute())
+        .collect();
+    package.set("path", absolute.join(";"))?;
     let dir = config_dir.map(Path::to_owned);
     let searcher = lua.create_function(move |lua, name: String| {
         let rel = name.replace('.', "/");
@@ -1159,5 +1164,24 @@ mod tests {
             err.to_string().contains("no runtime module 'nope.nothing'"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn package_path_has_no_cwd_relative_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        for lua in [
+            new_state(Side::Tui, None).unwrap(),
+            new_state(Side::Core, Some(dir.path())).unwrap(),
+            new_state(Side::Core, Some(Path::new("relative-config"))).unwrap(),
+        ] {
+            let path: String = lua.load("return package.path").eval().unwrap();
+            assert!(!path.is_empty());
+            for entry in path.split(';').filter(|entry| !entry.is_empty()) {
+                assert!(
+                    Path::new(entry).is_absolute(),
+                    "relative package.path entry {entry:?} in {path:?}"
+                );
+            }
+        }
     }
 }
