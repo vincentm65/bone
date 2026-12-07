@@ -613,6 +613,9 @@ async fn the_standard_library() {
         !config.path().join("library").exists(),
         "the TUI's choice is untouched"
     );
+    g.gui.run_lua("t", "bone.cmd('gui use nope')").unwrap();
+    let said = g.gui.status.as_ref().map(|s| s.text.as_str());
+    assert_eq!(said, Some("no GUI library named nope"));
     g.gui
         .run_lua(
             "t",
