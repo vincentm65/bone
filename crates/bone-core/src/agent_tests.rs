@@ -1498,6 +1498,20 @@ async fn sessions_can_be_renamed_and_deleted() {
 }
 
 #[tokio::test]
+async fn a_session_with_a_damaged_first_line_can_be_deleted() {
+    let h = Harness::new(vec![]).await;
+    for damage in [&b""[..], b"{\"torn", b"\xff\n"] {
+        let session_id = uuid::Uuid::now_v7().to_string();
+        let path = h._data.path().join(format!("sessions/{session_id}.jsonl"));
+        std::fs::write(&path, damage).unwrap();
+        h.call::<SessionDelete>(SessionRef { session_id })
+            .await
+            .unwrap();
+        assert!(!path.exists());
+    }
+}
+
+#[tokio::test]
 async fn a_message_steered_during_the_last_answer_still_gets_one() {
     let tool_gate = FileGate::new();
     let (answer_gate, first_answer) = gated("first answer");

@@ -75,39 +75,40 @@ pub(crate) async fn run_turn(
         let s = session.lock().unwrap();
         (s.info.session_id.clone(), PathBuf::from(&s.info.cwd))
     };
-    inner.settings_from_disk().await;
-    let rt = inner.runtime_for(&session.lock().unwrap());
-    let pin = {
-        let mut s = session.lock().unwrap();
-        s.turn_rt = Some((turn_id, rt.clone()));
-        // The whole turn, compaction included, uses the model it starts with;
-        // a chat without one keeps the default it first ran on.
-        match s.model.clone() {
-            Some(pin) => pin,
-            None => {
-                let pin = rt.model_of(None, &Value::Null);
-                let _ = s.pin(pin.clone());
-                pin
+    let mut turn = None;
+    let drive = std::panic::AssertUnwindSafe(async {
+        inner.settings_from_disk().await;
+        let rt = inner.runtime_for(&session.lock().unwrap());
+        let pin = {
+            let mut s = session.lock().unwrap();
+            s.turn_rt = Some((turn_id, rt.clone()));
+            match s.model.clone() {
+                Some(pin) => pin,
+                None => {
+                    let pin = rt.model_of(None, &Value::Null);
+                    let _ = s.pin(pin.clone());
+                    pin
+                }
             }
-        }
-    };
-    let stream = rt
-        .scripting
-        .clone()
-        .filter(|s| s.has_hook("stream"))
-        .map(|s| stream_hooks(s, session_id.clone(), turn_id));
-    let turn = Turn {
-        rt,
-        pin,
-        inner: &inner,
-        session: &session,
-        session_id,
-        turn_id,
-        cwd,
-        cancel: &cancel,
-        stream,
-    };
-    let drive = std::panic::AssertUnwindSafe(turn.drive(text, images, source));
+        };
+        let stream = rt
+            .scripting
+            .clone()
+            .filter(|s| s.has_hook("stream"))
+            .map(|s| stream_hooks(s, session_id.clone(), turn_id));
+        let turn = turn.insert(Turn {
+            rt,
+            pin,
+            inner: &inner,
+            session: &session,
+            session_id: session_id.clone(),
+            turn_id,
+            cwd,
+            cancel: &cancel,
+            stream,
+        });
+        turn.drive(text, images, source).await
+    });
     let outcome = match futures_util::FutureExt::catch_unwind(drive).await {
         Ok(Ok(())) => TurnOutcome::Completed,
         Ok(Err(Stop::Cancelled)) => TurnOutcome::Cancelled,
@@ -136,11 +137,10 @@ pub(crate) async fn run_turn(
         (active.is_some_and(|a| a.after_cancel > 0), timing)
     };
     let cancelled = matches!(outcome, TurnOutcome::Cancelled);
-    let ev = json!({ "session_id": turn.session_id, "turn_id": turn_id, "outcome": outcome });
+    let ev = json!({ "session_id": session_id, "turn_id": turn_id, "outcome": outcome });
     if let Some(s) = turn
-        .rt
-        .scripting
-        .as_deref()
+        .as_ref()
+        .and_then(|t| t.rt.scripting.as_deref())
         .filter(|s| s.has_hook("turn_end"))
     {
         if cancelled {
@@ -148,7 +148,7 @@ pub(crate) async fn run_turn(
                 .await
                 .is_err()
             {
-                s.cancel_session(&turn.session_id);
+                s.cancel_session(&session_id);
             }
         } else {
             let _ = s.hooks("turn_end", ev).await;
@@ -160,7 +160,7 @@ pub(crate) async fn run_turn(
         .turn_rt)
         .take_if(|(t, _)| *t == turn_id);
     inner.emit::<TurnFinished>(TurnFinishedParams {
-        session_id: turn.session_id,
+        session_id,
         turn_id,
         outcome,
         timing,
@@ -548,7 +548,7 @@ impl Turn<'_> {
                 let context_tokens = u.context_tokens.unwrap_or(u.input_tokens);
                 {
                     let mut s = self.session.lock().unwrap();
-                    if context_tokens > 0 {
+                    if context_tokens > 0 && sent_chars > 0 {
                         s.chars_per_token = Some(sent_chars as f64 / context_tokens as f64);
                     }
                     if let Some(a) = s.active.as_mut().filter(|a| a.turn_id == self.turn_id) {

@@ -75,6 +75,7 @@ pub(crate) struct Inner {
     source: Option<Source>,
     retired: Mutex<Vec<Weak<Scripting>>>,
     reloading: tokio::sync::Mutex<()>,
+    changing_settings: tokio::sync::Mutex<()>,
     started: Mutex<std::collections::HashSet<String>>,
     tokio: Option<tokio::runtime::Handle>,
     mcp: mcp::McpManager,
@@ -230,6 +231,10 @@ impl Inner {
             s.queue_paused = false;
         }
         self.emit_queue(&s, None);
+        if s.active.is_none() {
+            drop(s);
+            self.start_next(session);
+        }
         Ok(QueueAddResult {
             id: Some(id),
             turn_id: None,
@@ -292,6 +297,10 @@ impl Inner {
                 Some(e.message)
             };
             self.emit_queue(&s, error);
+            if s.active.is_none() {
+                drop(s);
+                self.start_next(session);
+            }
         }
     }
 
@@ -460,6 +469,7 @@ impl Core {
                 source,
                 retired: Mutex::new(Vec::new()),
                 reloading: tokio::sync::Mutex::new(()),
+                changing_settings: Default::default(),
                 started: Mutex::new(Default::default()),
                 tokio: tokio::runtime::Handle::try_current().ok(),
                 mcp: Default::default(),
@@ -498,6 +508,7 @@ impl Core {
         let source = self.inner.source.as_ref().ok_or_else(|| {
             RpcError::invalid_params("this core has no config dir to save settings in")
         })?;
+        let _one = self.inner.changing_settings.lock().await;
         for name in changes
             .iter()
             .filter(|(p, _)| p == "provider")
@@ -1143,12 +1154,9 @@ impl Core {
     }
 
     fn session_delete(&self, p: SessionRef) -> Result<(), RpcError> {
-        let session = self
-            .inner
-            .sessions
-            .get(&p.session_id)
-            .map_err(session_error)?;
-        if let Some(active) = &session.lock().unwrap().active {
+        if let Ok(session) = self.inner.sessions.get(&p.session_id)
+            && let Some(active) = &session.lock().unwrap().active
+        {
             return Err(RpcError::new(
                 RpcError::BUSY,
                 format!("turn {} is still running", active.turn_id),

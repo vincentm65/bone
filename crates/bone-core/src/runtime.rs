@@ -250,9 +250,8 @@ impl Inner {
                 "model calls nested more than {MAX_MODEL_DEPTH} deep (a provider calling itself?)"
             ));
         }
-        let provider = self
-            .runtime()
-            .provider_for(call.provider.as_deref(), &call.options)?;
+        let rt = self.runtime();
+        let provider = rt.provider_for(call.provider.as_deref(), &call.options)?;
         let tools: Vec<ToolSpec> = call
             .tools
             .iter()
@@ -266,10 +265,8 @@ impl Inner {
                 },
             })
             .collect();
-        let (entry, model) = self
-            .runtime()
-            .model_of(call.provider.as_deref(), &call.options);
-        if !self.runtime().supports_images(
+        let (entry, model) = rt.model_of(call.provider.as_deref(), &call.options);
+        if !rt.supports_images(
             call.provider.as_deref(),
             call.messages.iter().any(|m| !m.images().is_empty()),
         ) {

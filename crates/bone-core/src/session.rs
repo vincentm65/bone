@@ -628,7 +628,12 @@ impl SessionStore {
     }
 
     pub fn delete(&self, id: &str) -> Result<(), SessionError> {
-        let incognito = self.get(id)?.lock().unwrap().info.incognito;
+        let incognito = match self.get(id) {
+            Ok(s) => s.lock().unwrap().info.incognito,
+            Err(SessionError::Corrupt(..)) => false,
+            Err(SessionError::Io(e)) if e.kind() == std::io::ErrorKind::InvalidData => false,
+            Err(e) => return Err(e),
+        };
         self.loaded.lock().unwrap().remove(id);
         if incognito {
             return Ok(());

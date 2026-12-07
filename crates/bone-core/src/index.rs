@@ -145,13 +145,17 @@ impl Index {
 
     pub fn sync(&self, id: &str, path: &Path) -> Result<bool> {
         let result = self.sync_once(id, path);
-        if result.is_err() && self.check_due() && corrupt(&self.conn.lock().unwrap()) {
-            eprintln!("bone: session index is corrupt; starting it over");
+        if result.is_err() && self.check_due() {
             let mut conn = self.conn.lock().unwrap();
-            *conn = Connection::open_in_memory().map_err(err)?;
-            quarantine(&self.path);
-            *conn = Self::open_once(&self.path)?.conn.into_inner().unwrap();
-            self.reset.store(true, Ordering::Relaxed);
+            if corrupt(&conn) {
+                eprintln!("bone: session index is corrupt; starting it over");
+                *conn = Connection::open_in_memory().map_err(err)?;
+                quarantine(&self.path);
+            }
+            if conn.path() == Some("") {
+                *conn = Self::open_once(&self.path)?.conn.into_inner().unwrap();
+                self.reset.store(true, Ordering::Relaxed);
+            }
         }
         result
     }
@@ -551,6 +555,11 @@ mod tests {
             ))
             .unwrap();
         drop(other);
+        assert!(index.sync("s", &file).is_err());
+        index.sync("s", &file).unwrap();
+
+        *index.conn.lock().unwrap() = Connection::open_in_memory().unwrap();
+        *index.checked.lock().unwrap() = None;
         assert!(index.sync("s", &file).is_err());
         index.sync("s", &file).unwrap();
     }
