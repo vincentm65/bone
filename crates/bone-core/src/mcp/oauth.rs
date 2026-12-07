@@ -162,16 +162,24 @@ fn resource_metadata(www: &str) -> Option<String> {
     Some(rest[..end].to_owned())
 }
 
+fn secure(url: &str) -> Result<Url, String> {
+    let local = |u: &Url| matches!(u.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    Url::parse(url)
+        .ok()
+        .filter(|u| u.scheme() == "https" || u.scheme() == "http" && local(u))
+        .ok_or_else(|| {
+            format!("cannot sign in through {url}: it must be https (http only on localhost)")
+        })
+}
+
 fn origin(u: &Url) -> String {
     u.origin().ascii_serialization()
 }
 
 async fn discover(http: &reqwest::Client, url: &str, www: Option<&str>) -> Result<Meta, String> {
     let server = Url::parse(url).map_err(|e| format!("{url}: {e}"))?;
-    let mut candidates = Vec::new();
-    if let Some(u) = www.and_then(resource_metadata) {
-        candidates.push(u);
-    }
+    let hint = www.and_then(resource_metadata);
+    let mut candidates = Vec::from_iter(hint.filter(|u| secure(u).is_ok()));
     let (o, path) = (origin(&server), server.path().trim_end_matches('/'));
     if !path.is_empty() {
         candidates.push(format!("{o}/.well-known/oauth-protected-resource{path}"));
@@ -190,8 +198,7 @@ async fn discover(http: &reqwest::Client, url: &str, www: Option<&str>) -> Resul
             break;
         }
     }
-    let issuer = Url::parse(issuer.as_deref().unwrap_or(&o))
-        .map_err(|e| format!("authorization server: {e}"))?;
+    let issuer = secure(issuer.as_deref().unwrap_or(&o))?;
     let (o, ipath) = (origin(&issuer), issuer.path().trim_end_matches('/'));
     let mut docs = Vec::new();
     if !ipath.is_empty() {
@@ -242,6 +249,7 @@ pub struct Flow {
 
 impl Flow {
     pub async fn start(name: &str, url: &str, client_id: Option<String>) -> Result<Flow, String> {
+        secure(url)?;
         let http = http();
         let www = http
             .post(url)
@@ -267,6 +275,7 @@ impl Flow {
                 let reg = meta.registration_endpoint.as_deref().ok_or(
                     "the server does not allow registering a client; set client_id in its config",
                 )?;
+                secure(reg)?;
                 let res = http
                     .post(reg)
                     .json(&json!({
@@ -295,8 +304,7 @@ impl Flow {
         let verifier = b64url(&random(32));
         let challenge = b64url(&crate::sha256::digest(&verifier));
         let state = b64url(&random(16));
-        let mut u = Url::parse(&meta.authorization_endpoint)
-            .map_err(|e| format!("{}: {e}", meta.authorization_endpoint))?;
+        let mut u = secure(&meta.authorization_endpoint)?;
         u.query_pairs_mut()
             .extend_pairs([
                 ("response_type", "code"),
@@ -429,6 +437,7 @@ fn entry_from(doc: &Value, prev: Entry) -> Result<Entry, String> {
 }
 
 async fn token_request(endpoint: &str, pairs: &[(&str, &str)]) -> Result<Value, String> {
+    secure(endpoint)?;
     let res = http()
         .post(endpoint)
         .header("content-type", "application/x-www-form-urlencoded")
@@ -500,6 +509,23 @@ mod tests {
             b64url(&crate::sha256::digest(v)),
             "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
         );
+    }
+
+    #[test]
+    fn sign_in_urls_are_https_or_loopback() {
+        for (url, ok) in [
+            ("https://x.test/mcp", true),
+            ("http://localhost:8080/mcp", true),
+            ("http://127.0.0.1/mcp", true),
+            ("http://[::1]:9/mcp", true),
+            ("http://x.test/mcp", false),
+            ("http://localhost.x.test/", false),
+            ("http://localhost@x.test/", false),
+            ("file:///etc/passwd", false),
+            ("/relative", false),
+        ] {
+            assert_eq!(secure(url).is_ok(), ok, "{url}");
+        }
     }
 
     #[test]
