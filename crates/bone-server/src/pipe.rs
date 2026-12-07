@@ -159,9 +159,10 @@ fn user_sid() -> io::Result<String> {
         GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut len);
         let mut buf = vec![0u64; (len as usize).div_ceil(8)];
         let got = GetTokenInformation(token, TokenUser, buf.as_mut_ptr().cast(), len, &mut len);
+        let error = io::Error::last_os_error();
         CloseHandle(token);
         if got == 0 {
-            return Err(io::Error::last_os_error());
+            return Err(error);
         }
         let user = &*(buf.as_ptr().cast::<TOKEN_USER>());
         let mut wide = std::ptr::null_mut();
