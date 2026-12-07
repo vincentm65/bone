@@ -47,7 +47,9 @@ end
 bone.cmd.create("gui", function(c)
   local word, name, from = c.args:match("^%s*(%S*)%s*(%S*)%s*(%S*)")
   if word == "use" and name ~= "" then
-    return bone.gui.library.use(name)
+    local ok, err = pcall(bone.gui.library.use, name)
+    if not ok then bone.notify(error_text(err), "error") end
+    return
   end
   if word == "create" or word == "delete" then
     if name == "" then return usage() end

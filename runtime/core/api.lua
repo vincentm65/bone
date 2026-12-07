@@ -421,7 +421,7 @@ end
 --- Add the servers of a JSON file in the common format:
 --- { "mcpServers": { "name": { "command", "args", "env" } | { "url", "headers" } } }
 function bone.mcp.load(path, opts)
-  local f = assert(io.open((path:gsub("^~", os.getenv("HOME") or "~")), "r"))
+  local f = assert(io.open((path:gsub("^~", bone.util.home_dir)), "r"))
   local data = bone.json.decode(f:read("*a"))
   f:close()
   local servers = data.mcpServers or data.servers or {}

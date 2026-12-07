@@ -9,7 +9,7 @@ local zone
 -- (From the repository's top: ls-files only looks below where it runs.
 -- grep -Ic counts a text file's lines and gives binaries 0.)
 local command = [[
-top=$(git rev-parse --show-toplevel 2>/dev/null) || exit $?
+top=$(git rev-parse --show-toplevel 2>/dev/null) || exit 3
 cd "$top" || exit $?
 base=HEAD
 if ! git rev-parse --verify HEAD >/dev/null 2>&1; then
@@ -51,6 +51,8 @@ bone.on("turn/finished", function()
 end)
 
 function M.top(ctx)
+  -- The command is bash's; Windows runs PowerShell.
+  if package.config:sub(1, 1) == "\\" then return {} end
   local cwd = ctx.session and ctx.session.cwd
   -- A new chat has no session cwd yet; use the TUI's launch directory.
   local key = cwd or ""
@@ -66,6 +68,8 @@ function M.top(ctx)
       state.pending = false
       -- A big untracked tree is slow to count: poll it less often.
       state.next_poll = bone.now() + math.max(interval, 10 * (bone.now() - started))
+      -- Exit 3, not in a repository: only a finished turn looks again here.
+      if result and result.code == 3 then state.next_poll = math.huge end
       state.added, state.removed = nil, nil
       if not result or result.code ~= 0 or result.timed_out then return end
       state.added, state.removed, state.files = 0, 0, 0
@@ -91,7 +95,10 @@ function M.top(ctx)
       end
     end)
   end
-  bone.ui.refresh_in(interval)
+  -- Draw again when the next poll is due; a running one draws when it ends.
+  if not state.pending and state.next_poll < math.huge then
+    bone.ui.refresh_in(state.next_poll - bone.now())
+  end
   zone = nil
   if state.added == nil then return {} end
   local added, removed = "+" .. state.added, "−" .. state.removed

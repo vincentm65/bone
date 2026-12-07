@@ -188,10 +188,10 @@ async fn the_providers_page_uses_edits_resets_adds_and_deletes() {
     tui.press("e");
     tui.wait_text("Reasoning effort").await;
     tui.press("enter ctrl+u");
-    tui.type_text("d2");
+    tui.type_text("auto");
     tui.press("enter");
     until(&mut tui, "the model to save", || {
-        saved(&bone)["providers"]["ds"]["model"] == "d2"
+        saved(&bone)["providers"]["ds"]["model"] == "auto"
     })
     .await;
     tui.press("down down down down enter");

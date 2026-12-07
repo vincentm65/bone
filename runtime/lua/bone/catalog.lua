@@ -19,13 +19,6 @@ local OMIT = { history = true, cron = true, themes = true }
 
 M.DEFAULT_URL = "https://raw.githubusercontent.com/vincentm65/bone-catalog/refs/heads/main"
 
-local function home(path)
-  if path:sub(1, 2) == "~/" then
-    return (os.getenv("HOME") or "") .. path:sub(2)
-  end
-  return path
-end
-
 --- Where packages come from: a URL, or a local folder.
 function M.source()
   local s = bone.settings.get("catalog.url")
@@ -34,9 +27,10 @@ end
 
 local function local_dir(source)
   local dir = source:match("^file://(.+)$") or source
-  if dir:sub(1, 1) == "/" or dir:sub(1, 2) == "~/" then
-    return home(dir)
+  if dir:sub(1, 2) == "~/" then
+    return bone.util.home_dir() .. dir:sub(2)
   end
+  return dir:sub(1, 1) == "/" and dir or nil
 end
 
 local function read_file(path)
@@ -72,7 +66,7 @@ local function fetch(rel, cb)
 end
 
 local function plugins_dir(kind)
-  return (bone.config_dir or (os.getenv("HOME") .. "/.bone")) .. (kind == "tui" and "/libraries" or "/plugins")
+  return (bone.config_dir or (bone.util.home_dir() .. "/.bone")) .. (kind == "tui" and "/libraries" or "/plugins")
 end
 
 local function installed_names(kind)
@@ -104,6 +98,11 @@ function M.blocked(entry)
   return nil
 end
 
+-- A catalog entry's file path must stay inside its package.
+local function safe_path(p)
+  return type(p) == "string" and p:sub(1, 1) ~= "/" and not p:find("%.%.")
+end
+
 -- "update" when an installed file differs from the catalog's; for a TUI,
 -- which is yours to edit, only when the catalog's version is newer.
 -- A plugin newer than the catalog's (a local build) is never an "update":
@@ -123,7 +122,7 @@ local function state_of(entry, installed)
     return "installed"
   end
   for _, f in ipairs(entry.files or {}) do
-    local text = read_file(dir .. "/" .. f.path)
+    local text = safe_path(f.path) and read_file(dir .. "/" .. f.path)
     if not text or bone.sha256(text) ~= f.sha256 then
       return "update"
     end
@@ -247,7 +246,7 @@ end
 
 local function backup_dir()
   local tmp, err = temp_name()
-  return tmp and ((bone.config_dir or (os.getenv("HOME") .. "/.bone")) .. "/plugins-backup/" .. tmp), err
+  return tmp and (plugins_dir() .. "-backup/" .. tmp), err
 end
 
 -- Load, reload or unload a package's halves now: the core's, and this
@@ -352,7 +351,7 @@ function M.install(entry, cb)
     if not f then
       return finish()
     end
-    if type(f.path) ~= "string" or f.path:find("%.%.") or f.path:sub(1, 1) == "/" then
+    if not safe_path(f.path) then
       return fail("bad file path in the catalog: " .. tostring(f.path))
     end
     fetch((tui and "tuis/" or "plugins/") .. name .. "/" .. f.path, function(text, err)
@@ -661,6 +660,8 @@ function M.page(hooks)
         remaining = remaining - 1
         if remaining == 0 then
           finished()
+        else
+          redraw()
         end
       end)
     end
