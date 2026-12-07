@@ -19,13 +19,6 @@ local OMIT = { history = true, cron = true, themes = true }
 
 M.DEFAULT_URL = "https://raw.githubusercontent.com/vincentm65/bone-catalog/refs/heads/main"
 
-local function home(path)
-  if path:sub(1, 2) == "~/" then
-    return (os.getenv("HOME") or "") .. path:sub(2)
-  end
-  return path
-end
-
 --- Where packages come from: a URL, or a local folder.
 function M.source()
   local s = bone.settings.get("catalog.url")
@@ -34,9 +27,10 @@ end
 
 local function local_dir(source)
   local dir = source:match("^file://(.+)$") or source
-  if dir:sub(1, 1) == "/" or dir:sub(1, 2) == "~/" then
-    return home(dir)
+  if dir:sub(1, 2) == "~/" then
+    return bone.util.home_dir() .. dir:sub(2)
   end
+  return dir:sub(1, 1) == "/" and dir or nil
 end
 
 local function read_file(path)
@@ -72,7 +66,7 @@ local function fetch(rel, cb)
 end
 
 local function plugins_dir(kind)
-  return (bone.config_dir or (os.getenv("HOME") .. "/.bone")) .. (kind == "tui" and "/libraries" or "/plugins")
+  return (bone.config_dir or (bone.util.home_dir() .. "/.bone")) .. (kind == "tui" and "/libraries" or "/plugins")
 end
 
 local function installed_names(kind)
@@ -252,7 +246,7 @@ end
 
 local function backup_dir()
   local tmp, err = temp_name()
-  return tmp and ((bone.config_dir or (os.getenv("HOME") .. "/.bone")) .. "/plugins-backup/" .. tmp), err
+  return tmp and (plugins_dir() .. "-backup/" .. tmp), err
 end
 
 -- Load, reload or unload a package's halves now: the core's, and this
