@@ -176,6 +176,8 @@ jobs:
           path: target/x86_64-pc-windows-msvc/release
       - name: create platform packages
         run: node npm/make-platform-packages.js ${{ steps.rel.outputs.version }}
+      - name: write the package README
+        run: node npm/make-readme.js
       - name: publish platform packages
         run: |
           for dir in npm/dist/*; do
@@ -188,8 +190,6 @@ jobs:
           done
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-      - name: write the package README
-        run: node npm/make-readme.js
       - name: publish main package
         run: |
           if npm view "bone-agent@${{ steps.rel.outputs.version }}" version >/dev/null 2>&1; then

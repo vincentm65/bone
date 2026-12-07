@@ -4,6 +4,10 @@ cd "$(git rev-parse --show-toplevel)"
 echo "pre-push: the gate (git push --no-verify skips it)"
 cargo fmt --check
 scripts/check-test-sleeps.sh
+if command -v node >/dev/null 2>&1; then
+  for f in npm/*.js npm/bone-agent/bin/*.js; do node --check "$f"; done
+  node npm/make-readme.js >/dev/null
+fi
 cargo clippy -q --workspace --all-targets --locked -- -D warnings
 if command -v setsid >/dev/null 2>&1; then
   setsid -w cargo test -q --workspace --locked < /dev/null
