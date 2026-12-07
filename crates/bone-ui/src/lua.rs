@@ -356,7 +356,7 @@ pub fn dispatch<H: Host>(
             ret(lua, ())
         }),
         "ui_refresh_in" => args::<f64>(lua, a).and_then(|ms| {
-            let at = Instant::now() + Duration::from_millis(ms.max(0.0) as u64);
+            let at = Instant::now() + Duration::from_millis(ms.clamp(0.0, 86_400_000.0) as u64);
             let e = h.ui_expiry();
             *e = Some(e.map_or(at, |e| e.min(at)));
             ret(lua, ())
@@ -1354,7 +1354,7 @@ fn chat_refresh_in<H: Host>(h: &mut H, lua: &Lua, a: MultiValue) -> mlua::Result
     if c.render_deps.is_none() {
         return Err(err("bone.chat.refresh_in only works inside a chat view"));
     }
-    let at = Instant::now() + Duration::from_millis(ms.max(0.0) as u64);
+    let at = Instant::now() + Duration::from_millis(ms.clamp(0.0, 86_400_000.0) as u64);
     *c.render_expires = Some(c.render_expires.map_or(at, |e| e.min(at)));
     ret(lua, ())
 }
