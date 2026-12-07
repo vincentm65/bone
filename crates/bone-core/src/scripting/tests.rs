@@ -376,6 +376,27 @@ async fn system_sleep_and_http_wait_without_blocking() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn stream_text_keeps_characters_split_between_chunks() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let (mut sock, _) = listener.accept().await.unwrap();
+        let _ = sock.read(&mut [0u8; 4096]).await;
+        let reply = b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n1\r\n\xc3\r\n1\r\n\xa9\r\n0\r\n\r\n";
+        sock.write_all(reply).await.unwrap();
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let body = format!(r#"function() return bone.http_stream({{ url = "{url}" }}):text() end"#);
+    write(
+        dir.path(),
+        &format!("{PROVIDER}\nbone.tool.register {{ name = 'body', run = {body} }}"),
+    );
+    let tool = lua_tool(&load(dir.path()).unwrap(), "body");
+    assert_eq!(tool.call(json!({}), &ctx("s")).await.unwrap(), "é");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn lua_provider_streams_and_calls_tools() {
     use crate::Core;
     use bone_proto::methods::*;

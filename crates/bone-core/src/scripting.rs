@@ -871,12 +871,12 @@ impl HttpStream {
     }
 
     async fn rest(&mut self) -> Result<String, String> {
-        let mut out = String::new();
+        let mut out = Vec::new();
         while let Some(bytes) = self.res.chunk().await.map_err(|e| e.to_string())? {
-            out.push_str(&String::from_utf8_lossy(&bytes));
+            out.extend_from_slice(&bytes);
         }
         self.done = true;
-        Ok(out)
+        Ok(String::from_utf8_lossy(&out).into_owned())
     }
 }
 
