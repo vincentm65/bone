@@ -9,7 +9,16 @@ while [ $# -gt 0 ]; do
     --name) name="$2"; shift 2 ;;
     --dir) dir="$2"; shift 2 ;;
     --link) link=1; shift ;;
-    -h|--help) sed -n '2,8p' "$0"; exit 0 ;;
+    -h|--help)
+      cat <<'EOF'
+Build bone in release mode and install it.
+
+  scripts/install.sh                 install as ~/.local/bin/bone3
+  scripts/install.sh --name bone     install as `bone` (replaces what is there)
+  scripts/install.sh --dir /usr/local/bin
+  scripts/install.sh --link          symlink to target/release instead of copying
+EOF
+      exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
