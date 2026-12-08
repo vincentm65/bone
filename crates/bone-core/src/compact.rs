@@ -42,15 +42,27 @@ pub(crate) fn summary_message(text: &str) -> ChatMessage {
     }
 }
 
-pub(crate) fn context_message(text: &str, covered: &[ChatMessage], kept: bool) -> ChatMessage {
+pub(crate) fn context_message(
+    text: &str,
+    covered: &[ChatMessage],
+    standing: &[usize],
+    kept: bool,
+) -> ChatMessage {
     ChatMessage::User {
-        content: format!("{SUMMARY_HEADER}{text}{}", handoff(covered, kept)),
+        content: format!(
+            "{SUMMARY_HEADER}{text}{}{}",
+            standing_block(covered, standing),
+            handoff(covered, kept)
+        ),
         images: Vec::new(),
         source: None,
     }
 }
 
 const REQUEST_CHARS: usize = 1500;
+const STANDING_CHARS: usize = 4000;
+const STANDING_TOTAL: usize = 16000;
+const CANDIDATE_CHARS: usize = 300;
 const LEARNED_CHARS: usize = 500;
 const LEFT_CHARS: usize = 600;
 const LEARNED_ROUNDS: usize = 4;
@@ -86,7 +98,7 @@ In progress:\n",
             } else {
                 out.push_str("Working on:\n");
             }
-            out.push_str(&request_text(&covered[i]));
+            out.push_str(&request_text(&covered[i], REQUEST_CHARS));
             out.push('\n');
             write_turn(&covered[i + 1..], kept, &mut out);
         }
@@ -94,14 +106,14 @@ In progress:\n",
     out
 }
 
-fn request_text(message: &ChatMessage) -> String {
+fn request_text(message: &ChatMessage, max: usize) -> String {
     let ChatMessage::User {
         content, images, ..
     } = message
     else {
         return String::new();
     };
-    let mut text = clip(content.trim(), REQUEST_CHARS);
+    let mut text = clip(content.trim(), max);
     if text.is_empty() {
         text = "(no text)".into();
     }
@@ -112,6 +124,140 @@ fn request_text(message: &ChatMessage) -> String {
         ));
     }
     text
+}
+
+fn standing_block(covered: &[ChatMessage], standing: &[usize]) -> String {
+    let quoted: Vec<String> = (standing.iter())
+        .filter_map(|&i| covered.get(i))
+        .filter(|m| matches!(m, ChatMessage::User { .. }))
+        .map(|m| {
+            (request_text(m, STANDING_CHARS).lines())
+                .map(|line| format!("> {line}").trim_end().to_owned())
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .collect();
+    if quoted.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\n\n---\nStanding instructions the user gave earlier, quoted word for word. \
+They still apply unless a later message changed them.\n\n{}",
+        quoted.join("\n\n")
+    )
+}
+
+struct Standing {
+    candidates: Vec<usize>,
+    previous: Vec<usize>,
+}
+
+impl Standing {
+    fn of(s: &Session, from: usize, cut: usize) -> Self {
+        let user = |i: usize| match s.messages.get(i) {
+            Some(ChatMessage::User { content, .. }) => !content.starts_with(SUMMARY_HEADER),
+            _ => false,
+        };
+        let mut previous: Vec<usize> = (s.summary.iter())
+            .flat_map(|sum| sum.standing.iter().copied())
+            .filter(|&i| i < from && user(i))
+            .collect();
+        previous.sort_unstable();
+        previous.dedup();
+        let mut candidates = previous.clone();
+        candidates.extend((from..cut).filter(|&i| user(i)));
+        Standing {
+            candidates,
+            previous,
+        }
+    }
+
+    fn request(&self, messages: &[ChatMessage]) -> String {
+        if self.candidates.is_empty() {
+            return String::new();
+        }
+        let mut out = String::from(
+            "\n\nStanding instructions. These are the user's messages from the part being summarized, \
+after any marked (kept), which are already quoted word for word in every later summary:\n",
+        );
+        for (n, &i) in self.candidates.iter().enumerate() {
+            let kept = if self.previous.contains(&i) {
+                " (kept)"
+            } else {
+                ""
+            };
+            let text = flatten_clip(&request_text(&messages[i], usize::MAX), CANDIDATE_CHARS);
+            out.push_str(&format!("[{}]{kept} {text}\n", n + 1));
+        }
+        out.push_str(
+            "End your reply with a line \"Keep:\" and the numbers of the messages that give lasting \
+instructions: a role or goal, rules, constraints or preferences meant for the rest of the conversation, \
+not one-off requests. Write \"Keep: none\" if none do. If a later message cancelled or replaced a kept \
+one, add a line \"Drop:\" with its number. Kept messages are quoted word for word after your summary, \
+so the summary need not repeat them.",
+        );
+        out
+    }
+
+    fn next(&self, messages: &[ChatMessage], keep: &[usize], drop: &[usize]) -> Vec<usize> {
+        let pick = |n: &usize| {
+            n.checked_sub(1)
+                .and_then(|n| self.candidates.get(n))
+                .copied()
+        };
+        let dropped: Vec<usize> = drop.iter().filter_map(pick).collect();
+        let mut chosen: Vec<usize> = self.previous.clone();
+        chosen.extend(keep.iter().filter_map(pick));
+        chosen.retain(|i| !dropped.contains(i));
+        chosen.sort_unstable();
+        chosen.dedup();
+        let mut total = 0;
+        chosen.retain(|&i| {
+            let len = request_text(&messages[i], STANDING_CHARS).len();
+            let fits = total + len <= STANDING_TOTAL;
+            if fits {
+                total += len;
+            }
+            fits
+        });
+        chosen
+    }
+}
+
+struct Picked {
+    text: String,
+    keep: Vec<usize>,
+    drop: Vec<usize>,
+}
+
+fn take_standing(reply: &str) -> Picked {
+    let reply = reply.trim();
+    let numbers = |rest: &str| -> Vec<usize> {
+        (rest.split(|c: char| !c.is_ascii_digit()))
+            .filter_map(|n| n.parse().ok())
+            .collect()
+    };
+    let mut lines: Vec<&str> = reply.lines().collect();
+    let (mut keep, mut drop, mut found) = (Vec::new(), Vec::new(), false);
+    while let Some(line) = lines.last() {
+        let bare = line
+            .trim_matches(|c: char| c.is_whitespace() || "*_`#>-".contains(c))
+            .to_ascii_lowercase();
+        if let Some(rest) = bare.strip_prefix("keep:") {
+            keep.extend(numbers(rest));
+        } else if let Some(rest) = bare.strip_prefix("drop:") {
+            drop.extend(numbers(rest));
+        } else if !bare.is_empty() {
+            break;
+        }
+        found |= !bare.is_empty();
+        lines.pop();
+    }
+    let text = match found {
+        true => lines.join("\n").trim_end().to_owned(),
+        false => reply.to_owned(),
+    };
+    Picked { text, keep, drop }
 }
 
 struct Step<'a> {
@@ -350,6 +496,7 @@ pub(crate) fn tokens(s: &Session, messages: &[ChatMessage]) -> u64 {
 }
 
 struct Plan {
+    from: usize,
     cut: usize,
     input: Vec<ChatMessage>,
     messages: usize,
@@ -378,6 +525,7 @@ fn plan(s: &Session, keep: usize) -> Option<Plan> {
         .collect();
     input.extend(s.messages[from..cut].iter().cloned());
     Some(Plan {
+        from,
         cut,
         input,
         messages: cut - from,
@@ -538,7 +686,7 @@ impl Inner {
         prefix: Option<Prefix>,
     ) -> Result<SessionCompactedParams, String> {
         let cfg = self.compact_config();
-        let (session_id, plan, generation, messages_len, pin, kept) = {
+        let (session_id, plan, generation, messages_len, pin, kept, standing, ask) = {
             let mut s = session.lock().unwrap();
             if s.compacting {
                 return Err("this session is already being compacted".into());
@@ -549,6 +697,8 @@ impl Inner {
                 ChatMessage::User { content, .. } => content.trim().chars().take(160).collect(),
                 _ => String::new(),
             });
+            let standing = Standing::of(&s, plan.from, plan.cut);
+            let ask = standing.request(&s.messages);
             (
                 s.info.session_id.clone(),
                 plan,
@@ -556,6 +706,8 @@ impl Inner {
                 s.messages.len(),
                 s.model.clone(),
                 kept,
+                standing,
+                ask,
             )
         };
         let _busy = Compacting(session);
@@ -577,7 +729,10 @@ impl Inner {
         if let Some(p) = prefix.filter(|_| cfg.provider.is_none()) {
             let mut messages = p.messages;
             messages.push(ChatMessage::User {
-                content: in_place_instruction(cfg.prompt.as_deref(), kept.as_deref()),
+                content: format!(
+                    "{}{ask}",
+                    in_place_instruction(cfg.prompt.as_deref(), kept.as_deref())
+                ),
                 images: Vec::new(),
                 source: None,
             });
@@ -585,7 +740,10 @@ impl Inner {
                 .map(|t| serde_json::to_value(t).unwrap_or_default())
                 .collect();
             match self.model_call(call(messages, tools), &mut |_| {}).await {
-                Ok(reply) if reply.tool_calls.is_empty() && !reply.content.trim().is_empty() => {
+                Ok(reply)
+                    if reply.tool_calls.is_empty()
+                        && !take_standing(&reply.content).text.is_empty() =>
+                {
                     text = reply.content.trim().to_owned();
                 }
                 Ok(_) => eprintln!(
@@ -611,7 +769,7 @@ older, so quote the findings and the remaining work exactly. Do not list tool na
                     content: cfg.prompt.clone().unwrap_or_else(|| PROMPT.into()),
                 },
                 ChatMessage::User {
-                    content: format!("{}\n\n{note}", render(&plan.input)),
+                    content: format!("{}\n\n{note}{ask}", render(&plan.input)),
                     images: Vec::new(),
                     source: None,
                 },
@@ -633,18 +791,21 @@ older, so quote the findings and the remaining work exactly. Do not list tool na
                 .await
                 .map_err(|e| format!("the summary failed: {e}"))?;
             text = reply.content.trim().to_owned();
-            if text.is_empty() {
+            if take_standing(&text).text.is_empty() {
                 return Err("the summary came back empty".into());
             }
         }
+        let reply = take_standing(&text);
         let mut s = session.lock().unwrap();
         if s.generation != generation {
             return Err("the transcript was replaced while compacting".into());
         }
         let before = tokens(&s, &s.context());
+        let standing = standing.next(&s.messages, &reply.keep, &reply.drop);
         s.summarize(Some(Summary {
             through: plan.cut,
-            text,
+            text: reply.text,
+            standing,
         }))
         .map_err(|e| format!("cannot save session: {e}"))?;
         let done = SessionCompactedParams {
@@ -961,7 +1122,7 @@ mod tests {
             assistant("", "edit compact.rs next", vec![call]),
             tool("c1", &format!("{}UNIQUE_TAIL", "x".repeat(2000)), true),
         ];
-        let ChatMessage::User { content, .. } = context_message("SUM", &covered, false) else {
+        let ChatMessage::User { content, .. } = context_message("SUM", &covered, &[], false) else {
             panic!("summary is a user message");
         };
         assert!(content.starts_with("Summary of the earlier conversation:\n\nSUM\n"));
@@ -984,7 +1145,7 @@ mod tests {
     #[test]
     fn handoff_defers_to_turns_that_were_kept() {
         let covered = vec![user("q1"), assistant("a1", "", vec![])];
-        let ChatMessage::User { content, .. } = context_message("SUM", &covered, true) else {
+        let ChatMessage::User { content, .. } = context_message("SUM", &covered, &[], true) else {
             panic!("summary is a user message");
         };
         assert!(content.contains("newest turns"));
@@ -998,12 +1159,86 @@ mod tests {
     #[test]
     fn handoff_says_when_the_request_had_no_reply() {
         let covered = vec![user("older"), user("still open")];
-        let ChatMessage::User { content, .. } = context_message("SUM", &covered, false) else {
+        let ChatMessage::User { content, .. } = context_message("SUM", &covered, &[], false) else {
             panic!("summary is a user message");
         };
         assert!(content.contains("Working on:\nstill open"));
         assert!(content.contains("Learned:\n- nothing yet"));
         assert!(content.contains("Answer the request. Nothing has been done yet."));
         assert!(!content.contains("older"), "{content}");
+    }
+
+    #[test]
+    fn standing_picks_come_off_the_end_of_the_summary() {
+        let cases: [(&str, &str, &[usize], &[usize]); 5] = [
+            ("SUM\n\nKeep: 2, 5\nDrop: 1", "SUM", &[2, 5], &[1]),
+            ("SUM\n**Keep:** none", "SUM", &[], &[]),
+            ("SUM\n- **Keep:** 3.\n", "SUM", &[3], &[]),
+            ("  SUM\nmore  ", "SUM\nmore", &[], &[]),
+            ("Keep: 3\nthen more", "Keep: 3\nthen more", &[], &[]),
+        ];
+        for (reply, text, keep, drop) in cases {
+            let picked = take_standing(reply);
+            assert_eq!(
+                (picked.text.as_str(), &picked.keep[..], &picked.drop[..]),
+                (text, keep, drop),
+                "{reply:?}"
+            );
+        }
+        assert!(take_standing("Keep: 1").text.is_empty());
+    }
+
+    #[test]
+    fn standing_keeps_until_dropped_and_within_budget() {
+        let big = "x".repeat(STANDING_TOTAL);
+        let messages = vec![
+            user("role"),
+            user("one-off"),
+            user(&big),
+            user(&big),
+            user(&big),
+            user(&big),
+            user("late"),
+        ];
+        let standing = Standing {
+            candidates: (0..messages.len()).collect(),
+            previous: vec![0],
+        };
+        assert_eq!(standing.next(&messages, &[], &[]), [0]);
+        assert_eq!(standing.next(&messages, &[0, 1, 99], &[]), [0]);
+        assert_eq!(standing.next(&messages, &[3], &[1]), [2]);
+        assert_eq!(
+            standing.next(&messages, &[3, 4, 5, 6, 7], &[]),
+            [0, 2, 3, 4, 6]
+        );
+    }
+
+    #[test]
+    fn standing_instructions_are_quoted_word_for_word() {
+        let covered = vec![
+            user("hello"),
+            assistant("hi", "", vec![]),
+            user("You are a codebase gardener.\n\nPrune dead code."),
+            assistant("ok", "", vec![]),
+        ];
+        let ChatMessage::User { content, .. } = context_message("SUM", &covered, &[2, 1, 9], true)
+        else {
+            panic!("summary is a user message");
+        };
+        assert!(content.starts_with("Summary of the earlier conversation:\n\nSUM\n"));
+        assert!(
+            content.contains("> You are a codebase gardener.\n>\n> Prune dead code."),
+            "{content}"
+        );
+        assert!(
+            !content.contains("> hi") && !content.contains("> hello"),
+            "{content}"
+        );
+        let quoted = content.find("Standing instructions").unwrap();
+        assert!(quoted < content.find("Handoff, not a new request.").unwrap());
+        let ChatMessage::User { content, .. } = context_message("SUM", &covered, &[], true) else {
+            panic!("summary is a user message");
+        };
+        assert!(!content.contains("Standing instructions"), "{content}");
     }
 }

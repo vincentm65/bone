@@ -1337,6 +1337,82 @@ async fn an_in_place_reply_with_a_tool_call_falls_back_to_the_rendered_transcrip
 }
 
 #[tokio::test]
+async fn standing_instructions_survive_compactions_word_for_word() {
+    let mut h = Harness::with_lua(
+        "bone.config.compact = { keep = 1 }",
+        vec![
+            text("a1"),
+            text("a2"),
+            text("a3"),
+            text("SUM\n\nKeep: 2"),
+            text("a4"),
+            text("S2"),
+            text("a5"),
+            text("S3\n**Drop:** 1"),
+            text("a6"),
+        ],
+    )
+    .await;
+    let role = "You are a codebase gardener.\nPrune dead code, one file at a time.";
+    for q in ["hello", role, "q3"] {
+        h.start(q).await;
+        h.until::<TurnFinished>().await;
+    }
+    let quoted = "> You are a codebase gardener.\n> Prune dead code, one file at a time.";
+    let summary = |m: &ChatMessage| match m {
+        ChatMessage::User { content, .. } => content.clone(),
+        other => panic!("not a summary: {other:?}"),
+    };
+    let provider = h.provider.clone();
+    let asked = move |n: usize| format!("{:?}", provider.seen.lock().unwrap()[n]);
+
+    h.compact(false).await.unwrap();
+    assert!(
+        asked(3).contains("[2] You are a codebase gardener."),
+        "{}",
+        asked(3)
+    );
+    h.start("q4").await;
+    h.until::<TurnFinished>().await;
+    let first = summary(&h.last_seen()[0]);
+    assert!(
+        first.starts_with("Summary of the earlier conversation:\n\nSUM\n"),
+        "{first}"
+    );
+    assert!(
+        first.contains(quoted) && !first.contains("Keep:"),
+        "{first}"
+    );
+
+    h.compact(false).await.unwrap();
+    assert!(
+        asked(5).contains("[1] (kept) You are a codebase gardener."),
+        "{}",
+        asked(5)
+    );
+    let store = crate::session::SessionStore::new(h._data.path());
+    let reloaded = store.get(&h.session_id).unwrap();
+    assert_eq!(
+        reloaded.lock().unwrap().summary.as_ref().unwrap().standing,
+        [2]
+    );
+    h.start("q5").await;
+    h.until::<TurnFinished>().await;
+    let second = summary(&h.last_seen()[0]);
+    assert!(second.contains("S2") && second.contains(quoted), "{second}");
+
+    h.compact(false).await.unwrap();
+    h.start("q6").await;
+    h.until::<TurnFinished>().await;
+    let third = summary(&h.last_seen()[0]);
+    assert!(
+        third.starts_with("Summary of the earlier conversation:\n\nS3"),
+        "{third}"
+    );
+    assert!(!third.contains("gardener"), "{third}");
+}
+
+#[tokio::test]
 async fn cd_moves_the_session_and_tells_the_model_where() {
     let mut h = Harness::new(vec![text("a1"), text("a2"), text("a3")]).await;
     h.start("q1").await;

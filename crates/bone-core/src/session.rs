@@ -77,10 +77,12 @@ pub struct UsageRecord {
     pub source: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Summary {
     pub through: usize,
     pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub standing: Vec<usize>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -379,6 +381,7 @@ impl Session {
                 let mut out = vec![crate::compact::context_message(
                     &sum.text,
                     &self.messages[..sum.through],
+                    &sum.standing,
                     sum.through < self.messages.len(),
                 )];
                 out.extend(tail);
@@ -955,13 +958,14 @@ mod tests {
             s.summarize(Some(Summary {
                 through: 2,
                 text: "S".into(),
+                ..Default::default()
             }))
             .unwrap();
             let covered = s.messages[..2].to_vec();
             assert_eq!(
                 s.context(),
                 vec![
-                    crate::compact::context_message("S", &covered, true),
+                    crate::compact::context_message("S", &covered, &[], true),
                     user("q3"),
                 ]
             );
@@ -994,6 +998,7 @@ mod tests {
         s.summarize(Some(Summary {
             through: 1,
             text: "T".into(),
+            ..Default::default()
         }))
         .unwrap();
         s.compact(vec![user("restart")]).unwrap();
@@ -1028,6 +1033,7 @@ mod tests {
         let summary = Some(Summary {
             through: 2,
             text: "earlier exchange".into(),
+            ..Default::default()
         });
         let model: Pin = (Some("provider".into()), "model".into());
         let seeded = store
@@ -1334,6 +1340,7 @@ mod tests {
             s.summarize(Some(Summary {
                 through: 1,
                 text: "secret summary".into(),
+                ..Default::default()
             }))
             .unwrap();
             s.compact(vec![user]).unwrap();
