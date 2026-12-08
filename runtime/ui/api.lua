@@ -1313,7 +1313,7 @@ end
 local open_states = {}
 
 bone.plugin = {
-  --- { name, dir, kind = "plugin" | "project", loaded, error } of the
+  --- { name, dir, loaded, error } of the
   --- plugin whose code is running, or nil (the runtime, your tui.lua).
   current = function()
     return api("plugin_current")
@@ -1392,20 +1392,6 @@ function bone._save_states(owner)
     end
   end
 end
-
---- This directory's project config: { root, file, trusted, loaded } when a
---- .bone/tui.lua is here or above, else nil. It runs only after
---- /plugins trust (remembered per directory).
-bone.project = {
-  info = function()
-    return api("project_info")
-  end,
-  --- Trust it (and run it now and on later starts here), or not (and
-  --- unload it).
-  trust = function(on)
-    api("project_trust", on ~= false)
-  end,
-}
 
 bone._health = {}
 

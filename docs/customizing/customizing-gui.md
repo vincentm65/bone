@@ -22,14 +22,14 @@ grid. Reference: `docs/lua.md` "Frontends". Source: `crates/bone-gui/src/`
 
 The GUI reloads its Lua when a watched file changes, unless
 `bone.o.autoreload` is off. A fresh Lua state loads the runtime, plugins,
-user and trusted project config, then saved GUI settings. A new load error
+user config, then saved GUI settings. A new load error
 keeps the previous configuration. Option values carry over; chats, the
 prompt and the session stay.
 
 Watched files are `ui.lua`, `gui.lua`, the `library` and `gui-library`
 selection files, `lua/`, `colors/`, the active GUI library directory, and
 plugin Lua files, so writing a library's name to `gui-library` switches to
-it. The GUI does not watch `core.lua` or a project's `.bone/`. It does not
+it. The GUI does not watch `core.lua`. It does not
 send `core/reload`. Plugin Lua
 files are watched regardless of side, but a GUI reload still reloads only
 GUI Lua. Changes made while autoreload is off are not picked up just by
@@ -61,7 +61,7 @@ terminal leaves the GUI its own.
 bubbles for your messages, proportional Markdown answers, tool calls as
 cards, a card composer, the sessions sidebar, a tray and a status bar. `bare`
 is the same window with every chat item drawn as its text, and it does not
-run your `ui.lua` and `gui.lua` or a project's (plugins still load). Neither
+run your `ui.lua` and `gui.lua` (plugins still load). Neither
 can be changed. One of yours lives in `~/.bone/libraries/NAME/`; its
 `gui/defaults.lua` is the entry point (it starts with
 `bone.builtin("gui/defaults.lua")`, which runs the standard UI), and any file
@@ -525,8 +525,7 @@ the error. Replace it with `bone.gui.fallback(function(ctx) return node end)`
 ## Options
 
 Set in `gui.lua`, or with `/config` (saved as `gui.<name>` in `settings.json`).
-Saved values are applied after plugins, your `ui.lua` and `gui.lua`, and a
-trusted project's files, so they override those assignments. The TUI applies
+Saved values are applied after plugins, your `ui.lua` and `gui.lua`, so they override those assignments. The TUI applies
 `tui.*` before `tui.lua`, which therefore overrides the saved value. An
 unknown saved name is ignored; a bad value of a known option is reported.
 

@@ -97,7 +97,6 @@ library:
 |---|---|---|
 | `~/.bone/ui.lua`, `~/.bone/tui.lua`, `~/.bone/gui.lua` | the TUI and GUI; the TUI; the GUI | personal config written by hand (skipped by bare) |
 | `~/.bone/plugins/<name>/` | core and frontends | installed plugins: `core.lua`, `ui.lua`, `tui.lua`, `gui.lua`, `lua/` |
-| `.bone/` in a trusted project | each frontend | `ui.lua`, then `tui.lua` or `gui.lua`; `/plugins trust` once covers both |
 | `~/.bone/docs/` | — | these guides, rewritten at startup (edits there are lost) |
 
 The full API reference is `lua.md` (next to this guide; also `/help lua` in

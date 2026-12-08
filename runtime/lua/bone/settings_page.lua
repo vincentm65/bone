@@ -355,10 +355,8 @@ function M.new(want, opts)
       return by[name]
     end
     for _, p in ipairs(bone.plugin.list()) do
-      if p.kind ~= "project" then
-        local r = add(p.name)
-        r.tui, r.tui_loaded, r.error = true, p.loaded, p.error
-      end
+      local r = add(p.name)
+      r.tui, r.tui_loaded, r.error = true, p.loaded, p.error
     end
     for _, p in ipairs(st.core_plugins or {}) do
       if p.core then

@@ -3,9 +3,7 @@
 Where: the TUI's UI library of your own, `~/.bone/libraries/NAME/tui/defaults.lua`
 after its `bone.builtin("tui/defaults.lua")` line (see `../customizing.md`,
 "Where a change goes"). The built-in standard and bare libraries cannot be
-changed. `~/.bone/ui.lua` then `~/.bone/tui.lua`, and in a project
-`.bone/ui.lua` then `.bone/tui.lua` (loaded only after `/plugins trust`),
-also run, after the library. A Lua error never crashes bone; it is shown
+changed. `~/.bone/ui.lua` then `~/.bone/tui.lua` also run, after the library. A Lua error never crashes bone; it is shown
 once and listed by `/health`. The TUI reloads when a file changes, so you
 can edit and watch. With nothing defined, Rust draws a plain-text chat and a
 bare prompt; everything else is Lua.
@@ -237,8 +235,7 @@ prefixes are left out of a mouse copy, and wrapped rows rejoin),
 
 - **standard**: the full UI. Built in; it cannot be changed.
 - **bare**: plain chat and prompt, the basic keys and every command. Built
-  in; it cannot be changed. It skips `ui.lua` and `tui.lua`, in `~/.bone/`
-  and in the project.
+  in; it cannot be changed. It skips `ui.lua` and `tui.lua`, in `~/.bone/`.
 - **yours**, in `~/.bone/libraries/NAME/`: `/tui create NAME` makes one that
   starts from standard, `/tui create NAME bare` from bare. It holds only
   `tui/defaults.lua`, one line that runs the built-in UI

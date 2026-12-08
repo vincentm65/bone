@@ -405,7 +405,7 @@ cmd("detach", function(c)
   bone.prompt.remove_image(index)
 end, { desc = "remove the last image, a numbered image, or all images" })
 
--- Commands for sessions, plugins and the project config. They are plain Lua:
+-- Commands for sessions and plugins. They are plain Lua:
 -- replace them, or remove them with bone.cmd.del.
 
 local function current_session()
@@ -564,20 +564,8 @@ cmd("plugins", function(c)
     end)
     return
   end
-  if (op == "trust" or op == "untrust") and name == "" then
-    -- This directory's .bone/tui.lua runs only once trusted.
-    local info = bone.project.info()
-    if not info then
-      return bone.notify("no .bone/tui.lua here or in a parent directory", "error")
-    end
-    local ok, e = pcall(bone.project.trust, op == "trust")
-    if not ok then
-      return bone.notify(error_text(e), "error")
-    end
-    return bone.notify(info.file .. (op == "trust" and ": trusted and loaded" or ": no longer trusted, unloaded"))
-  end
   if (op ~= "load" and op ~= "unload" and op ~= "reload") or name == "" then
-    return bone.notify("usage: /plugins [list] [reload] [load|unload|reload name] [trust|untrust]", "error")
+    return bone.notify("usage: /plugins [list] [reload] [load|unload|reload name]", "error")
   end
   local has_tui = false
   for _, p in ipairs(bone.plugin.list()) do
@@ -612,7 +600,7 @@ cmd("plugins", function(c)
     bone.notify(name .. (has_tui and ": tui and core " or ": core ") .. done)
   end)
 end, {
-  desc = "plugin settings; list, load/unload/reload name; /plugins reload reloads the core's config; /plugins trust runs this project's .bone/tui.lua",
+  desc = "plugin settings; list, load/unload/reload name; /plugins reload reloads the core's config",
 })
 
 return true

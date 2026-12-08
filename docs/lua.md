@@ -13,7 +13,7 @@ bone runs a separate LuaJIT state for the core and for each frontend:
 
 Numbering, everywhere: indexes into lists start at 1, as in Lua (chat item `index`, `first`/`last`, `from`/`to`); positions start at 0 (screen cells `x`, `y`; prompt `row`, `col` and highlight ranges). Chat buffer numbers also start at 0; they are identifiers, not list indexes. Settings are fields you assign (`bone.ui.statusline = fn`, `bone.ui.layout = {…}`, `bone.ui.spinner = {…}`, `bone.o.name = value`); actions are calls (`bone.chat.add`, `bone.ui.popup`, `bone.notify`).
 
-The core loads `runtime/core/api.lua`, `runtime/core/defaults.lua`, plugins, then `core.lua`. Each frontend loads `runtime/ui/api.lua`, its own API and defaults, plugins, then your `ui.lua` and frontend-specific file, followed by trusted project config. `bare` skips the user and project files, not plugins. Saved options apply before user config in the TUI but after it in the GUI (see [Settings](#settings)). The runtime is built into the binary and is read only from there: nothing in the config dir replaces a built-in file. Changes to how an app looks go in a UI library of your own (`~/.bone/libraries/<name>/`, see [TUI libraries](#tui-libraries) and [GUI libraries](customizing/customizing-gui.md#libraries)); a file in the library in use replaces the built-in one of the same path. Start such a file from the built-in one and change only what you need:
+The core loads `runtime/core/api.lua`, `runtime/core/defaults.lua`, plugins, then `core.lua`. Each frontend loads `runtime/ui/api.lua`, its own API and defaults, plugins, then your `ui.lua` and frontend-specific file. `bare` skips the user files, not plugins. Saved options apply before user config in the TUI but after it in the GUI (see [Settings](#settings)). The runtime is built into the binary and is read only from there: nothing in the config dir replaces a built-in file. Changes to how an app looks go in a UI library of your own (`~/.bone/libraries/<name>/`, see [TUI libraries](#tui-libraries) and [GUI libraries](customizing/customizing-gui.md#libraries)); a file in the library in use replaces the built-in one of the same path. Start such a file from the built-in one and change only what you need:
 
 ```lua
 -- ~/.bone/libraries/<name>/lua/bone/ui/layout.lua
@@ -55,7 +55,7 @@ another.
 
 The current capability names include `core.config`, `core.tools`,
 `core.hooks`, `core.providers`, `core.jobs`, `core.http_stream`, `core.ask`,
-`core.health`, `core.ready`, `core.reload`, `core.hooks.system`, `core.hooks.context`, `core.hooks.errors`, `core.hooks.stream`, `core.hooks.session`, `core.session_write`, `core.queue`, `core.model`, `core.mcp`, `core.rpc`, `plugins.state` (core and frontends), and, in the TUI, `plugins.lifecycle`, `tui.project`, `tui.model`, `tui.rpc`, `tui.keymaps`, `tui.input`, `tui.events`,
+`core.health`, `core.ready`, `core.reload`, `core.hooks.system`, `core.hooks.context`, `core.hooks.errors`, `core.hooks.stream`, `core.hooks.session`, `core.session_write`, `core.queue`, `core.model`, `core.mcp`, `core.rpc`, `plugins.state` (core and frontends), and, in the TUI, `plugins.lifecycle`, `tui.model`, `tui.rpc`, `tui.keymaps`, `tui.input`, `tui.events`,
 `tui.local_events`, `tui.commands`, `tui.command_specs`, `tui.options`,
 `tui.dynamic_options`, `tui.request`, `tui.prompt`, `tui.prompt_edit`, `tui.chat`, `tui.chat_data`, `tui.windows`,
 `tui.panels`, `tui.regions`, `tui.views`, `tui.pickers`, `tui.themes`, `tui.jobs`, `jobs.streaming` and
@@ -93,7 +93,7 @@ naming the operation.
 | `ui.input` | keys (windows', panels', raw, keymaps and sequences), `bone.press`, `bone.action`, `bone.ui.actions`, the `mouse` event and what is under it | shared; the GUI's text box edits the prompt itself (raw interceptors and the `key` event still see its keys), and its `mouse` events carry the cell and pixels but no chat item or layout leaf |
 | `ui.prompt` | `bone.prompt` (cursor, range and selection edits, `info`, `empty`, `images`, `attach`, `paste`, `history_add`), `bone.api.prompt_get`/`prompt_set`; the `submit`, `prompt/changed`, `paste` and `image/attached` events | shared; the GUI's text box keeps its own cursor and selection, reported to Lua |
 | `ui.jobs` | `bone.job`, `job/*` events, `bone.processes` (`list`, `screen`) | shared |
-| `ui.plugins` | `bone.plugin` (`list`, `load`, `unload`, `reload`, `on_shutdown`, `state`), trusted project config, `bone.library` | shared |
+| `ui.plugins` | `bone.plugin` (`list`, `load`, `unload`, `reload`, `on_shutdown`, `state`), `bone.library` | shared |
 | `ui.session` | `bone.api.session`, `open_session`, `bone.chat.view`/`at`/`scroll` | shared; the GUI scrolls in pixels (a row is 20 px) and `at` finds nothing |
 | `ui.local_events` | the local `prompt/changed`, `focus/changed`, `resize`, `key`, `paste` and `panel/*` events | shared |
 | `ui.command_specs` | command aliases, completion callbacks and typed arguments | shared |
@@ -102,7 +102,6 @@ naming the operation.
 | `ui.elements` | `view = fn` on windows and panels: elements drawn by each frontend's library (`runtime/lua/bone/elements.lua`) | shared |
 | `ui.model` | `bone.model` (`list`, `complete`) | shared |
 | `ui.rpc` | `bone.rpc.call` into core Lua | shared |
-| `ui.project` | `bone.project` (`info`, `trust`) | shared |
 | `gui.nodes`, `gui.window`, `gui.notifications`, `gui.dialogs`, `gui.window_nodes` | `bone.gui` (`view`, scroll, window, notify, file dialogs, library), node views, and windows and panels drawn as nodes (`node = fn` in their spec) | GUI only (see `customizing/customizing-gui.md`) |
 
 The TUI and the GUI fire the same local event names, including `server/disconnected` and `server/reconnected` for socket clients. Both reload the same way: `ready` receives `{ reload = true, panels }` after a file reload (no data at startup), the outgoing state's shutdown hooks run, and plugin state is saved first. See [GUI reloading](customizing/customizing-gui.md#reloading) for the watched files and limitations.
@@ -140,7 +139,7 @@ the running version provides a capability before using it.
 | Panels | `bone.ui.win` is a Lua-drawn overlay, and regions/views customize the existing chat layout. Both keep working unchanged. | Persistent panels with IDs, docking, sizing, scrolling, focus, render/key callbacks and lifecycle events are available through `tui.panels` (`bone.ui.panel`). |
 | Prompt and chat | `bone.api.prompt_get`/`prompt_set` read and replace the whole prompt; `bone.chat.items({ kind, last })` lists the on-screen chat's items. | Cursor, range and selection edits (`tui.prompt_edit`, `bone.prompt`) and structured read-only items, turns and sessions with filters (`tui.chat_data`) are available. The TUI stays a prompt, not a file editor. |
 | Jobs | TUI `bone.system`, `bone.http` and `bone.defer` run one background operation and invoke a callback. Core waits are coroutine-based and turn cancellation stops them. | Streaming jobs with handles, stdout/stderr callbacks (chunks or lines), stdin writes, cancellation of the whole process group, timeouts, exit results, status and `job/*` events are available in the TUI through `jobs.streaming` (`bone.job`). |
-| Plugin state | Folder plugins load in name order between runtime defaults and the user's config; `bone.plugins` reports names and `.`/`_` folders are disabled. | In both frontends, plugins own what they create; `bone.plugin.on_shutdown`, load/unload/reload (`/plugins`), auto-saved `bone.plugin.state` and trusted project config (`/plugins trust`) are available through `plugins.lifecycle` and `ui.project` (also `tui.project` in the TUI). File-reload lifecycle differs; see above. Core and frontends have `bone.state` and `bone.plugin.current()` (`plugins.state`). |
+| Plugin state | Folder plugins load in name order between runtime defaults and the user's config; `bone.plugins` reports names and `.`/`_` folders are disabled. | In both frontends, plugins own what they create; `bone.plugin.on_shutdown`, load/unload/reload (`/plugins`) and auto-saved `bone.plugin.state` are available through `plugins.lifecycle`. File-reload lifecycle differs; see above. Core and frontends have `bone.state` and `bone.plugin.current()` (`plugins.state`). |
 
 The existing detailed sections describe both the compatibility calls and the
 new additive APIs. A plugin may use a compatibility API today and opt into
@@ -179,17 +178,13 @@ st.items = st.items or {}
 bone.plugin.on_shutdown(function() ... end)  -- unload, reload and quit
 ```
 
-- `bone.plugin.list()`: `{ name, dir, kind, loaded, error }` for each plugin seen this session.
+- `bone.plugin.list()`: `{ name, dir, loaded, error }` for each plugin seen this session.
 - `bone.plugin.load(name)` (a folder in `plugins/`, even one added after startup or disabled with `_`), `bone.plugin.unload(name)`, `bone.plugin.reload(name)`; also `/plugins load|unload|reload name`. A plugin cannot unload itself from its own code.
 - `bone.plugin.state(name)` returns a table that is loaded once and saved when its plugin unloads and when bone quits; `bone.plugin.save_state(name)` saves it now. `name` defaults to the current plugin.
 - `bone.plugin.carry([key,] fn)` and `bone.plugin.carried([key])`: what a Lua reload hands over in memory (see [Reloading](#reloading-1)).
 - Events: `plugin/loaded` and `plugin/unloaded` with the plugin's info.
 
 Explicit plugin unload/reload, file reloads and frontend quit run shutdown hooks and save plugin state.
-
-### Project config
-
-A project can carry `.bone/ui.lua`, then `.bone/tui.lua` or `.bone/gui.lua` for the respective frontend (and modules in `.bone/lua/`). bone looks in the working directory and its parents, but Lua has full trust, so these files run only after you trust that directory: `/plugins trust` runs them now and on later starts there, `/plugins untrust` unloads them and forgets the trust, and `/plugins list` lists the project (as `project`). Trust is shared by both frontends. Project config loads after your own config as a plugin named `project`, so it can be unloaded like any other; `bare` skips it. `bone.project.info()` returns `{ root, file, trusted, loaded }` or nil. The TUI watches trusted project files for changes; the GUI currently does not.
 
 ## Shared
 
@@ -215,8 +210,8 @@ A project can carry `.bone/ui.lua`, then `.bone/tui.lua` or `.bone/gui.lua` for 
 ```
 
 - `provider` picks the default provider, over `core.lua`'s own `bone.config.provider`. Sessions keep their selected provider and model; choosing a provider or explicitly setting the selected provider's model through the TUI also updates the session on screen, not other sessions. Resetting a model field changes the configured default, not an existing session's saved selection. `providers.<name>.<field>` changes one field of a provider (`model`, `base_url`, `type`, `api`, `reasoning_effort`, `stream_usage`, `replay_reasoning`, `supports_images`, `compact_limit`, `headers`, `body`, `cache`, `api_key_env`), over what `core.lua` gives it; `providers.<name>` as a whole (`{ base_url, model, … }`) adds a provider that `core.lua` does not have, as `/setup` and `/config` do. So `core.lua` defines providers and their defaults, settings change and add them, and `BONE_*` environment variables override both for one run. Changing any of this reloads the core's configuration at once, and is undone if that fails (an unknown provider is refused). A provider's key is the one saved in `~/.bone/secrets.json` (`secrets/set`; readable only by you, never sent back to clients, never in `settings.json`), else its `api_key_env` variable, else `core.lua`'s. Adding a provider while `settings.json` names none also chooses it. With no provider at all the core still starts, and turns say to run `/setup`; with several and none chosen it asks you to choose.
-- `tui.<option>` sets a TUI option after the defaults and plugins, before your `ui.lua`, `tui.lua` and trusted project config, which can override it. `ctrl+t` and `ctrl+r` save their choice here.
-- `gui.<option>` sets a GUI option after the defaults, plugins, user `ui.lua` / `gui.lua` and trusted project config, so the saved value wins at load time. Reset a conflicting saved value in `/config`, then reload the GUI configuration or restart: the next load uses your Lua assignment. The reset itself sets the live option to its default, not to the value in your Lua file.
+- `tui.<option>` sets a TUI option after the defaults and plugins, before your `ui.lua` and `tui.lua`, which can override it. `ctrl+t` and `ctrl+r` save their choice here.
+- `gui.<option>` sets a GUI option after the defaults, plugins, user `ui.lua` / `gui.lua`, so the saved value wins at load time. Reset a conflicting saved value in `/config`, then reload the GUI configuration or restart: the next load uses your Lua assignment. The reset itself sets the live option to its default, not to the value in your Lua file.
 - `catalog.url` is where `/catalog` gets packages (below).
 - Anything else is free for plugins: a plugin keeps its settings under its own name (`web_search.num_results`).
 
@@ -587,13 +582,13 @@ bone.library.use("myui")             -- or "standard", "bare"
 bone.library.delete("old-ui")        -- cannot delete the active library; returns backup folder
 ```
 
-Selecting `bare` still loads plugins and saved TUI options, but skips the user's `ui.lua`, `tui.lua` and trusted project config. A custom library created from bare defaults does load those configs.
+Selecting `bare` still loads plugins and saved TUI options, but skips the user's `ui.lua` and `tui.lua`. A custom library created from bare defaults does load those configs.
 
 The GUI has its own `/gui` selector. Until a GUI choice is saved in `~/.bone/gui-library`, it follows `/tui` when that library is `bare` or one of yours containing a `gui/` directory; otherwise it uses `standard`. See [GUI libraries](customizing/customizing-gui.md#libraries).
 
 ### Reloading
 
-The TUI watches the Lua it loads (`ui.lua`, `tui.lua`, `lua/`, `colors/`, `runtime/`, the plugins that load, and a trusted project's `.bone/`) and reloads it when a file changes and then stays the same for one more check (a quarter of a second), so a file caught halfway through being saved is not loaded. It reloads the way it starts: a fresh Lua state runs the runtime, the defaults, the plugins, user `ui.lua` / `tui.lua`, trusted project config and the `ready` handlers, so deleting a line really removes what it made and edited modules load anew. Options keep the values you gave them; the session, chats (with items you added), prompt and history are untouched.
+The TUI watches the Lua it loads (`ui.lua`, `tui.lua`, `lua/`, `colors/`, `runtime/`, the plugins that load) and reloads it when a file changes and then stays the same for one more check (a quarter of a second), so a file caught halfway through being saved is not loaded. It reloads the way it starts: a fresh Lua state runs the runtime, the defaults, the plugins, user `ui.lua` / `tui.lua` and the `ready` handlers, so deleting a line really removes what it made and edited modules load anew. Options keep the values you gave them; the session, chats (with items you added), prompt and history are untouched.
 
 The new state loads while the current one keeps running, and it is taken only if loading it raised no Lua error the current one did not also have (the same file and message; only line numbers may differ). Otherwise the current configuration and the built-in options stay as they were, the error is shown (and listed by `/health`), and the next save tries again; requests the failed load already sent to the core are not undone. When it is taken, the old state's `bone.plugin.on_shutdown` hooks run and it is dropped with everything it made (keymaps, commands, event handlers, popups, panels, running `bone.job`s, colors), and replies to its requests are ignored. `bone.plugin.state` tables are saved before the new state loads, so it reads them; what a shutdown hook writes into one during a reload is saved but not seen by the new state, so save plugin state as it changes rather than in `on_shutdown`. Panels do not carry over; `ready` gets `{ reload = true, panels = { … } }`, the ids of the panels that were open, so a plugin can open its panel again.
 
@@ -771,7 +766,7 @@ Registration aliases normalize to these canonical names:
 | `panel/updated` | `panel/updated`, `popup/updated` | a window or a panel |
 | `panel/closed` | `panel/closed`, `popup/closed` | a window or a panel |
 
-| `plugin/loaded`, `plugin/unloaded` | same | `{ name, dir, kind, loaded, error }` |
+| `plugin/loaded`, `plugin/unloaded` | same | `{ name, dir, loaded, error }` |
 | `chat/shown` | `chat/shown` | `{ session_id, chat }` (`chat`: the chat number, from 0) when another chat goes on screen (nil for a new chat), and again once a session opened this way has loaded |
 | `job/started` | `job/started` | `{ id, name, cmd, pid }` |
 | `job/finished` | `job/finished` | the job's exit result (see `bone.job`) |

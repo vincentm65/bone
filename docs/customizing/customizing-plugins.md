@@ -150,7 +150,7 @@ one of its callbacks runs, in either frontend, else nil.
 Loading at runtime: `bone.plugin.load(name)`, `bone.plugin.unload(name)`,
 `bone.plugin.reload(name)`; also `/plugins load|unload|reload name`. A plugin
 cannot unload itself from its own code. `bone.plugin.list()` gives
-`{ name, dir, kind, loaded, error }` for each plugin seen this session.
+`{ name, dir, loaded, error }` for each plugin seen this session.
 
 ## Settings
 
@@ -181,15 +181,3 @@ talk through the protocol.
   answers with `bone.request(method, params, cb)`.
 
 For confirmation, a core hook calls `bone.ask({ kind = "confirm", text = "Proceed?" })`. A frontend handler listens for `ask/requested` and replies with `ask/respond`; see the minimal paired examples in [lua.md](../lua.md#asking-the-user) and the popup guide.
-
-## Project config
-
-A project can carry UI config in `.bone/ui.lua`, `.bone/tui.lua` or
-`.bone/gui.lua` (and modules in `.bone/lua/`), each run by the frontends
-it is for. bone looks for it in the working directory and its parents,
-but Lua has full trust, so it only runs after you trust that directory:
-`/plugins trust` runs it now and on later starts there, `/plugins untrust`
-unloads it and forgets the trust, and `/plugins list` lists it (as `project`). Trust is
-kept once for both frontends. It loads after your own config, as a plugin named `project`, so it can be
-unloaded like any other. `bone.project.info()` returns `{ root, file,
-trusted, loaded }` or nil.

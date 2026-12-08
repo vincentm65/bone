@@ -70,7 +70,7 @@ tokio flavor. The TUI ones are grouped by feature:
 | `prompt.rs` | the prompt, slash menu, popups, help, health, spinner, `/model` |
 | `panels.rs` | the sessions sidebar, panels and docks, layout |
 | `lua_api.rs` | the TUI Lua API: keys, commands, options, events, chat items |
-| `views.rs` | libraries, colorschemes, plugins, views, project config, reload state |
+| `views.rs` | libraries, colorschemes, plugins, views, reload state |
 | `settings.rs` | settings, the config page, catalog, setup |
 | `reload.rs` | reloads, autoreload and reconnect (the last two run the binary in a pty) |
 

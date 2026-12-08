@@ -770,7 +770,7 @@ end
 
 -- print() writes to <config dir>/core.log.
 
---- Plugins. bone.plugin.current() is { name, dir, kind } while a plugin's
+--- Plugins. bone.plugin.current() is { name, dir } while a plugin's
 --- core.lua runs, else nil. bone.state.load(name) / bone.state.save(name,
 --- value) keep JSON in ~/.bone/state/core/<name>.json.
 bone.plugin = {

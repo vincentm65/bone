@@ -1,7 +1,7 @@
 -- The bare library (/tui use bare) loads this in place of defaults.lua: the
 -- plain UI Rust draws by itself (chat as text, no status bar or prompt box,
 -- terminal colors) with the basic keys and the standard slash commands.
--- Plugins still load; ~/.bone/tui.lua and the project's do not.
+-- Plugins still load; ~/.bone/tui.lua does not.
 
 for key, action in pairs({
   ["f1"] = "/help",
