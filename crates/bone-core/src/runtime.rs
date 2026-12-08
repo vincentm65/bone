@@ -751,9 +751,7 @@ fn session_create(inner: &Arc<Inner>, spec: &Json) -> Result<Json, String> {
             .to_string_lossy()
             .into_owned(),
     };
-    let cwd = std::fs::canonicalize(&cwd)
-        .ok()
-        .filter(|p| p.is_dir())
+    let cwd = crate::real_dir(std::path::Path::new(&cwd))
         .ok_or_else(|| format!("not a directory: {cwd}"))?
         .to_string_lossy()
         .into_owned();

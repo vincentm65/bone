@@ -23,6 +23,7 @@ bone-media = { path = "crates/bone-media" }
 bone-testkit = { path = "crates/bone-testkit" }
 base64 = "0.22"
 bitflags = "2"
+dunce = "1"
 ring = "0.17"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 serde = { version = "1", features = ["derive"] }

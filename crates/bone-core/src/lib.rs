@@ -350,9 +350,7 @@ impl Inner {
                     format!("turn {} is still running", active.turn_id),
                 ));
             }
-            let cwd = std::fs::canonicalize(Path::new(&s.info.cwd).join(dir))
-                .ok()
-                .filter(|p| p.is_dir())
+            let cwd = real_dir(&Path::new(&s.info.cwd).join(dir))
                 .ok_or_else(|| RpcError::invalid_params(format!("not a directory: {dir}")))?
                 .to_string_lossy()
                 .into_owned();
@@ -1126,12 +1124,9 @@ impl Core {
             Some(cwd) => PathBuf::from(cwd),
             None => std::env::current_dir().map_err(RpcError::internal)?,
         };
-        let cwd = std::fs::canonicalize(&cwd)
-            .ok()
-            .filter(|p| p.is_dir())
-            .ok_or_else(|| {
-                RpcError::invalid_params(format!("not a directory: {}", cwd.display()))
-            })?;
+        let cwd = real_dir(&cwd).ok_or_else(|| {
+            RpcError::invalid_params(format!("not a directory: {}", cwd.display()))
+        })?;
         let session = self
             .inner
             .sessions
@@ -1322,6 +1317,10 @@ fn reloaded(r: Result<bone_proto::methods::ReloadResult, String>) -> Result<Valu
         Ok(r) => Ok(serde_json::to_value(r).unwrap_or_default()),
         Err(e) => Err(RpcError::new(RpcError::INVALID_PARAMS, e)),
     }
+}
+
+pub(crate) fn real_dir(path: &Path) -> Option<PathBuf> {
+    dunce::canonicalize(path).ok().filter(|p| p.is_dir())
 }
 
 fn provider_differs(a: &Value, b: &Value) -> bool {

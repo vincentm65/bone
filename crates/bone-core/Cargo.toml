@@ -9,6 +9,7 @@ rust-version.workspace = true
 ring.workspace = true
 bone-media.workspace = true
 base64.workspace = true
+dunce.workspace = true
 bone-proto.workspace = true
 futures-util.workspace = true
 mlua.workspace = true

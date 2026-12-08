@@ -713,6 +713,7 @@ dependencies = [
  "bone-lua",
  "bone-media",
  "bone-proto",
+ "dunce",
  "futures-util",
  "libc",
  "mlua",
