@@ -15,6 +15,12 @@ fn status_error(g: &bone_gui::Gui, text: &str) -> bool {
         .is_some_and(|s| s.error && s.text.contains(text))
 }
 
+fn status_ok(g: &bone_gui::Gui, text: &str) -> bool {
+    g.status
+        .as_ref()
+        .is_some_and(|s| !s.error && s.text.contains(text))
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn models_switch_from_keys_wheel_picker_and_command() {
     let bone = Bone::setup()
@@ -46,15 +52,19 @@ bone.config.provider = "alpha""#,
     g.key(Key::Char('m'), next_model);
     g.wait_until("alt+m to pick a2", |_| alpha()["model"] == "a2")
         .await;
+    g.wait_state("a2 in use", |g| status_ok(g, "a2")).await;
 
     let (x, y) = button(&mut g);
     g.inner().hover_at(x, y);
     g.inner().wheel(0.0, -60.0);
     g.wait_until("wheel down to pick a3", |_| alpha()["model"] == "a3")
         .await;
+    g.wait_state("a3 in use", |g| status_ok(g, "a3")).await;
     g.inner().hover_at(x, y);
     g.inner().wheel(0.0, 60.0);
     g.wait_until("wheel up to pick a2", |_| alpha()["model"] == "a2")
+        .await;
+    g.wait_state("a2 in use again", |g| status_ok(g, "a2"))
         .await;
 
     let (x, y) = button(&mut g);
@@ -65,10 +75,13 @@ bone.config.provider = "alpha""#,
     g.key(Key::Enter, Modifiers::NONE);
     let added = json!({ "model": "a9", "models": ["a1", "a2", "a3", "a9"] });
     g.wait_until("a9 to be added", |_| alpha() == added).await;
+    g.wait_state("a9 in use", |g| status_ok(g, "a9")).await;
 
     g.lua("bone.cmd('/model rm a2')");
     let removed = json!(["a1", "a3", "a9"]);
     g.wait_until("a2 to be removed", |_| alpha()["models"] == removed)
+        .await;
+    g.wait_state("the removal", |g| status_ok(g, "removed a2"))
         .await;
     g.lua("bone.cmd('/model rm a9')");
     g.wait_state("the in-use error", |g| status_error(g, "a9 is in use"))
@@ -77,6 +90,7 @@ bone.config.provider = "alpha""#,
     g.lua("bone.cmd('/model a5')");
     let used = json!({ "model": "a5", "models": ["a1", "a3", "a9", "a5"] });
     g.wait_until("a5 to be used", |_| alpha() == used).await;
+    g.wait_state("a5 in use", |g| status_ok(g, "a5")).await;
 
     let (x, y) = button(&mut g);
     g.click_at(x, y);

@@ -673,8 +673,7 @@ async fn default_ui_fits_narrow_screens() {
 
     gate.open();
     tui.wait_text("answer one").await;
-    let narrow = tui.screen();
-    assert!(narrow.contains("fake · ctx 500"), "{narrow}");
+    let narrow = tui.wait_text("fake · ctx 500").await;
     assert!(narrow.lines().all(|l| l.chars().count() <= 24), "{narrow}");
     tui.resize(100, 12);
     let wide = tui.screen();
