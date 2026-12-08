@@ -685,7 +685,7 @@ dependencies = [
 
 [[package]]
 name = "bone"
-version = "3.0.14"
+version = "3.0.15"
 dependencies = [
  "arboard",
  "base64 0.22.1",
@@ -707,7 +707,7 @@ dependencies = [
 
 [[package]]
 name = "bone-core"
-version = "3.0.14"
+version = "3.0.15"
 dependencies = [
  "base64 0.22.1",
  "bone-lua",
@@ -731,7 +731,7 @@ dependencies = [
 
 [[package]]
 name = "bone-gui"
-version = "3.0.14"
+version = "3.0.15"
 dependencies = [
  "base64 0.22.1",
  "bone-core",
@@ -756,7 +756,7 @@ dependencies = [
 
 [[package]]
 name = "bone-lua"
-version = "3.0.14"
+version = "3.0.15"
 dependencies = [
  "cc",
  "libc",
@@ -770,14 +770,14 @@ dependencies = [
 
 [[package]]
 name = "bone-media"
-version = "3.0.14"
+version = "3.0.15"
 dependencies = [
  "image",
 ]
 
 [[package]]
 name = "bone-proto"
-version = "3.0.14"
+version = "3.0.15"
 dependencies = [
  "serde",
  "serde_json",
@@ -787,7 +787,7 @@ dependencies = [
 
 [[package]]
 name = "bone-server"
-version = "3.0.14"
+version = "3.0.15"
 dependencies = [
  "bone-core",
  "bone-lua",
@@ -800,7 +800,7 @@ dependencies = [
 
 [[package]]
 name = "bone-testkit"
-version = "3.0.14"
+version = "3.0.15"
 dependencies = [
  "bone-core",
  "bone-gui",
@@ -813,7 +813,7 @@ dependencies = [
 
 [[package]]
 name = "bone-tui"
-version = "3.0.14"
+version = "3.0.15"
 dependencies = [
  "arboard",
  "base64 0.22.1",
@@ -834,7 +834,7 @@ dependencies = [
 
 [[package]]
 name = "bone-ui"
-version = "3.0.14"
+version = "3.0.15"
 dependencies = [
  "bitflags 2.13.2",
  "bone-lua",
