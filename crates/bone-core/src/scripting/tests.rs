@@ -67,6 +67,48 @@ fn config_and_env_overrides() {
 }
 
 #[test]
+fn tool_get_and_mcp_configured_work_at_load_and_after() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        r#"
+        bone.config.providers.x = { base_url = "http://x/v1", model = "m" }
+        bone.config.provider = "x"
+        local before = bone.mcp.configured()
+        bone.mcp.add("docs", { url = "https://example.com/mcp" })
+        bone.config.data_dir = "/" .. (before and "yes" or "no") .. (bone.mcp.configured() and "yes" or "no")
+        "#,
+    );
+    let lua = setup(
+        dir.path(),
+        &Default::default(),
+        &Default::default(),
+        &Default::default(),
+        None,
+    )
+    .unwrap();
+    let ex = extract(&lua).unwrap();
+    let c = resolve(dir.path(), &ex, &no_env).unwrap();
+    assert_eq!(c.data_dir, PathBuf::from("/noyes"));
+    lua.load(
+        r#"
+        local spec = { name = "probe", description = "d", parameters = { type = "object" }, run = function() return "ok" end }
+        bone.tool.register(spec)
+        assert(bone.tool.get("probe") == spec)
+        assert(bone.tool.get("missing") == nil)
+        bone.mcp.remove("docs")
+        assert(not bone.mcp.configured())
+        bone.mcp.add("docs", { url = "https://example.com/mcp" })
+        assert(bone.mcp.configured())
+        bone.mcp.remove("docs")
+        assert(not bone.mcp.configured())
+        "#,
+    )
+    .exec()
+    .unwrap();
+}
+
+#[test]
 fn missing_or_bad_config_is_explained() {
     let dir = tempfile::tempdir().unwrap();
     let ex = extract(

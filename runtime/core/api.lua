@@ -43,6 +43,10 @@ function bone.tool.register(spec)
   bone._tools[spec.name] = spec
 end
 
+function bone.tool.get(name)
+  return bone._tools[name]
+end
+
 bone._hooks = {}
 
 --- Run fn(ev) at a point in the core. Built-in points:
@@ -416,6 +420,10 @@ end
 
 function bone.mcp.remove(name)
   bone._mcp[name] = nil
+end
+
+function bone.mcp.configured()
+  return next(bone._mcp) ~= nil
 end
 
 --- Add the servers of a JSON file in the common format:
