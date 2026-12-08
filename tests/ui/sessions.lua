@@ -5,8 +5,11 @@ bone.request("session/create", {}, function(r) made.a = r.session_id end)
 
 return {
   function()
-    assert(made.a, "a session")
+    __wait = function() return made.a ~= nil end
+  end,
+  function()
     bone.request("session/create", {}, function(r) made.b = r.session_id end)
+    __wait = function() return made.b ~= nil end
   end,
   function()
     made.chat = bone.chat.open(made.b)
