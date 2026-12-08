@@ -1,4 +1,4 @@
-local started = bone.api.cwd()
+local started = (bone.api.cwd():gsub("\\", "/"))
 eq(type(started), "string", "new sessions start somewhere")
 assert(bone.fs.mkdir(started .. "/cd-test/inner"))
 

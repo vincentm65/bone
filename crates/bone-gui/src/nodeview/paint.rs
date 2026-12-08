@@ -1617,7 +1617,7 @@ mod tests {
         assert!(sel_fills.iter().any(|f| f.intersects(r2)));
         assert!(sel_fills.iter().any(|f| f.intersects(r3)));
 
-        g.key(Key::Char('c'), Modifiers::CTRL);
+        g.key(Key::Char('c'), Modifiers::COMMAND);
         g.frame();
         assert_eq!(g.copied.as_deref(), Some("llo\nmiddle\nwo"));
 

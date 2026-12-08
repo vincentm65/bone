@@ -29,6 +29,11 @@ impl Modifiers {
         shift: true,
         ..Modifiers::NONE
     };
+    pub const COMMAND: Modifiers = Modifiers {
+        ctrl: !cfg!(target_os = "macos"),
+        logo: cfg!(target_os = "macos"),
+        ..Modifiers::NONE
+    };
 
     pub fn command(&self) -> bool {
         if cfg!(target_os = "macos") {

@@ -34,13 +34,16 @@ bone.config.provider = "alpha""#,
     let mut g = bone.gui().await;
     g.wait_lua("bone.gui.rect('composer-model') ~= nil").await;
 
-    g.key(
-        Key::Char('m'),
+    let next_model = if cfg!(target_os = "macos") {
         Modifiers {
-            alt: true,
+            logo: true,
+            shift: true,
             ..Modifiers::NONE
-        },
-    );
+        }
+    } else {
+        Modifiers::ALT
+    };
+    g.key(Key::Char('m'), next_model);
     g.wait_until("alt+m to pick a2", |_| alpha()["model"] == "a2")
         .await;
 

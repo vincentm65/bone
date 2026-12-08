@@ -213,7 +213,7 @@ async fn ctrl_o_opens_the_sessions_sidebar() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let mut g = gui(config.path(), work.path()).await;
     g.frame();
-    g.key(Key::O, Modifiers::CTRL);
+    g.key(Key::O, Modifiers::COMMAND);
     g.frame();
     g.frame();
     assert_eq!(
@@ -1482,7 +1482,11 @@ async fn cd_is_where_the_next_session_starts() {
     })
     .await
     .unwrap();
-    let want = project.to_string_lossy().into_owned();
+    let real = std::fs::canonicalize(&project).unwrap();
+    let want = real
+        .to_string_lossy()
+        .trim_start_matches(r"\\?\")
+        .to_owned();
     g.gui
         .run_lua(
             "t",
