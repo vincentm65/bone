@@ -1331,7 +1331,7 @@ async fn running_turn_and_tool_timers_survive_reopen() {
     tui1.send("start work");
     tui1.wait_text("Shells 1").await;
     tui1.wait_lua(
-        "(function() for _, it in ipairs(bone.chat.items({ kind = 'tool' })) do if it.name == 'shell' and not it.done and it.started_at then return true end end return false end)()",
+        "(function() local s = {} for _, it in ipairs(bone.chat.items({ kind = 'tool' })) do if it.name == 'shell' then s[#s + 1] = it end end return #s == 2 and s[1].done and not s[2].done and s[2].started_at ~= nil end)()",
     )
     .await;
     let parent = tui1.eval("bone.chat.session().session_id");

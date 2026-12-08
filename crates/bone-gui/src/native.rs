@@ -1124,20 +1124,15 @@ fn bind_gui_socket() -> Option<std::os::unix::net::UnixListener> {
 }
 
 fn start_resident(resident: bool) -> Option<(Unlink, tokio::sync::mpsc::UnboundedReceiver<Ask>)> {
-    if !resident {
-        return None;
-    }
-    #[cfg(not(unix))]
-    {
-        return None;
-    }
     #[cfg(unix)]
-    {
+    if resident {
         let listener = bind_gui_socket()?;
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         std::thread::spawn(move || serve_gui_socket(listener, tx));
-        Some((Unlink(gui_socket_path()), rx))
+        return Some((Unlink(gui_socket_path()), rx));
     }
+    let _ = resident;
+    None
 }
 
 #[cfg(unix)]
