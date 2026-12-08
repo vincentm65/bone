@@ -7,29 +7,10 @@ use super::{Host, Owned, args, drop_callback, err, fire, json as ret_json, ret, 
 use crate::keymap::Context;
 use crate::keys::{self, Key};
 
-pub const PROJECT: &str = "project";
-const TRUSTED: &str = "trusted-projects";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
-    Plugin,
-    Project,
-}
-
-impl Kind {
-    fn name(self) -> &'static str {
-        match self {
-            Kind::Plugin => "plugin",
-            Kind::Project => "project",
-        }
-    }
-}
-
 #[derive(Debug, Clone)]
 pub struct Plugin {
     pub name: String,
     pub dir: PathBuf,
-    pub kind: Kind,
     pub loaded: bool,
     pub error: Option<String>,
     modules: Vec<String>,
@@ -42,7 +23,6 @@ impl Plugin {
         json!({
             "name": self.name,
             "dir": self.dir.to_string_lossy(),
-            "kind": self.kind.name(),
             "loaded": self.loaded,
             "error": self.error,
             "core": core,
@@ -110,13 +90,6 @@ pub(super) fn dispatch<H: Host>(
             h.plugin_store().shutdown_hooks.push((owner, cb));
             ret(lua, ())
         }),
-        "project_trust" => args::<bool>(lua, a)
-            .and_then(|on| set_project_trust(h, on).map_err(err))
-            .and_then(|()| ret(lua, ())),
-        "project_info" => match project_info(h) {
-            Some(info) => ret_json(lua, &info),
-            None => ret(lua, Value::Nil),
-        },
         _ => return Err(a),
     })
 }
@@ -167,13 +140,12 @@ fn plugin_dir<H: Host>(h: &H, name: &str) -> Option<PathBuf> {
     dir.is_dir().then_some(dir)
 }
 
-pub fn register_plugin<H: Host>(h: &mut H, name: &str, dir: &Path, kind: Kind) {
+pub fn register_plugin<H: Host>(h: &mut H, name: &str, dir: &Path) {
     let plugins = &mut *h.plugin_store().plugins;
     if !plugins.iter().any(|p| p.name == name) {
         plugins.push(Plugin {
             name: name.to_owned(),
             dir: dir.to_owned(),
-            kind,
             loaded: false,
             error: None,
             modules: Vec::new(),
@@ -182,8 +154,8 @@ pub fn register_plugin<H: Host>(h: &mut H, name: &str, dir: &Path, kind: Kind) {
     }
 }
 
-pub fn load_plugin<H: Host>(h: &mut H, name: &str, dir: &Path, kind: Kind) {
-    register_plugin(h, name, dir, kind);
+pub fn load_plugin<H: Host>(h: &mut H, name: &str, dir: &Path) {
+    register_plugin(h, name, dir);
     let lua_dir = dir.join("lua");
     let _ = h.with_api(|lua| {
         let package: Table = lua.globals().get("package")?;
@@ -246,16 +218,9 @@ pub fn load_plugin_by_name<H: Host>(h: &mut H, name: &str) -> Result<(), String>
     if plugin(h, name).is_some_and(|p| p.loaded) {
         return Err(format!("plugin {name} is already loaded"));
     }
-    if let Some(dir) = plugin(h, name)
-        .filter(|p| p.kind == Kind::Project)
-        .map(|p| p.dir.clone())
-    {
-        load_plugin(h, name, &dir, Kind::Project);
-        return Ok(());
-    }
     let dir =
         plugin_dir(h, name).ok_or_else(|| format!("no plugin {name} in the plugins folder"))?;
-    load_plugin(h, name, &dir, Kind::Plugin);
+    load_plugin(h, name, &dir);
     Ok(())
 }
 
@@ -412,93 +377,4 @@ pub fn save_plugin_states<H: Host>(h: &mut H, owner: Option<&str>) {
     if let Err(e) = r {
         h.lua_error("saving plugin state", &e);
     }
-}
-
-pub fn project_dir<H: Host>(h: &mut H) -> Option<PathBuf> {
-    plugin(h, PROJECT)
-        .filter(|p| p.kind == Kind::Project)
-        .map(|p| p.dir.clone())
-}
-
-pub fn project_root<H: Host>(h: &H) -> Option<PathBuf> {
-    let config = h.config_dir().and_then(|d| std::fs::canonicalize(d).ok());
-    let cwd = std::fs::canonicalize(h.cwd()).ok()?;
-    cwd.ancestors()
-        .find(|a| {
-            let d = a.join(".bone");
-            h.config_files().iter().any(|f| d.join(f).is_file())
-                && std::fs::canonicalize(&d).ok() != config
-        })
-        .map(Path::to_owned)
-}
-
-fn trusted_projects<H: Host>(h: &H) -> Vec<String> {
-    let Some(dir) = h.config_dir() else {
-        return Vec::new();
-    };
-    std::fs::read_to_string(bone_lua::state_path(dir, bone_lua::Side::Tui, TRUSTED))
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default()
-}
-
-fn set_trusted<H: Host>(h: &H, root: &Path, trusted: bool) -> Result<(), String> {
-    let dir = h
-        .config_dir()
-        .ok_or("there is no config dir to remember trust in")?;
-    let root = root.to_string_lossy().into_owned();
-    let mut list = trusted_projects(h);
-    list.retain(|r| *r != root);
-    if trusted {
-        list.push(root);
-    }
-    let path = bone_lua::state_path(dir, bone_lua::Side::Tui, TRUSTED);
-    let write = || -> std::io::Result<()> {
-        std::fs::create_dir_all(path.parent().expect("state dir"))?;
-        std::fs::write(&path, serde_json::to_string_pretty(&list)?)
-    };
-    write().map_err(|e| format!("cannot save trusted projects: {e}"))
-}
-
-pub fn project_info<H: Host>(h: &mut H) -> Option<Json> {
-    let root = project_root(h)?;
-    let trusted = trusted_projects(h).contains(&root.to_string_lossy().into_owned());
-    let file = (h.config_files().iter())
-        .map(|f| root.join(".bone").join(f))
-        .find(|p| p.is_file())
-        .unwrap_or_else(|| root.join(".bone").join(h.config_files()[0]));
-    let loaded = plugin(h, PROJECT).is_some_and(|p| p.loaded);
-    Some(json!({
-        "root": root.to_string_lossy(),
-        "file": file.to_string_lossy(),
-        "trusted": trusted,
-        "loaded": loaded,
-    }))
-}
-
-pub fn load_project<H: Host>(h: &mut H) {
-    let Some(info) = project_info(h) else {
-        return;
-    };
-    if info["trusted"] == true {
-        let dir = PathBuf::from(info["root"].as_str().unwrap_or_default()).join(".bone");
-        load_plugin(h, PROJECT, &dir, Kind::Project);
-    } else {
-        h.info(format!(
-            "{} is not loaded: /plugins trust runs it",
-            info["file"].as_str().unwrap_or_default()
-        ));
-    }
-}
-
-pub fn set_project_trust<H: Host>(h: &mut H, trusted: bool) -> Result<(), String> {
-    let root = project_root(h).ok_or("no .bone/ config here or in a parent directory")?;
-    set_trusted(h, &root, trusted)?;
-    let loaded = plugin(h, PROJECT).is_some_and(|p| p.loaded);
-    if trusted && !loaded {
-        load_plugin(h, PROJECT, &root.join(".bone"), Kind::Project);
-    } else if !trusted && loaded {
-        unload_plugin(h, PROJECT)?;
-    }
-    Ok(())
 }

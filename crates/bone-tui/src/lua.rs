@@ -117,9 +117,9 @@ impl App {
             for plugin in bone_lua::plugins(&dir) {
                 let name = bone_lua::plugin_name(&plugin);
                 if disabled.contains(&name) {
-                    self.register_plugin(&name, &plugin, crate::plugins::Kind::Plugin);
+                    self.register_plugin(&name, &plugin);
                 } else {
-                    self.load_plugin(&name, &plugin, crate::plugins::Kind::Plugin);
+                    self.load_plugin(&name, &plugin);
                 }
             }
             self.apply_tui_settings(None);
@@ -131,7 +131,6 @@ impl App {
                     self.lua_error(&path.display().to_string(), &e);
                 }
             }
-            self.load_project();
         }
     }
 

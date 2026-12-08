@@ -526,60 +526,6 @@ async fn plugins_own_what_they_create_and_unload_cleanly() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_project_config_runs_only_when_trusted() {
-    let project = r#"
-        project_loads = (project_loads or 0) + 1
-        bone.keymap.set("f9", function() bone.notify("project f9") end)
-    "#;
-    let bone = Bone::setup()
-        .work_file(".bone/tui.lua", project)
-        .start()
-        .await;
-    let mut tui = bone.tui().await;
-    let screen = tui.wait_text("/plugins trust").await;
-    assert!(screen.contains("/plugins trust"), "{screen}");
-    assert_eq!(tui.eval("project_loads"), "nil");
-    assert_eq!(tui.eval("bone.project.info().trusted"), "false");
-
-    tui.send("/plugins trust");
-    tui.wait_text(": trusted and loaded").await;
-    assert_eq!(tui.eval("project_loads"), "1");
-    tui.press("f9");
-    tui.wait_text("project f9").await;
-    let trusted = bone.read_config("state/tui/trusted-projects.json");
-    let root = std::fs::canonicalize(bone.work_dir()).unwrap();
-    assert!(trusted.contains(root.to_str().unwrap()), "{trusted}");
-
-    let mut again = bone.tui().await;
-    again.wait_lua("project_loads == 1").await;
-    assert_eq!(again.eval("bone.project.info().trusted"), "true");
-    again.press("f9");
-    again.wait_text("project f9").await;
-
-    again.send("/plugins untrust");
-    again.wait_text(": no longer trusted, unloaded").await;
-    again.press("f9");
-    again.settle().await;
-    assert!(!again.screen().contains("project f9"));
-    assert_eq!(again.eval("bone.project.info().trusted"), "false");
-
-    let mut later = bone.tui().await;
-    later.wait_text("/plugins trust").await;
-    assert_eq!(later.eval("project_loads"), "nil");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn no_project_config_means_no_project() {
-    let bone = Bone::start().await;
-    let mut tui = bone.tui().await;
-    tui.wait_text("New session.").await;
-    assert_eq!(tui.eval("bone.project.info()"), "nil");
-    tui.send("/plugins trust");
-    tui.wait_text("no .bone/tui.lua here or in a parent directory")
-        .await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn views_redraw_when_chat_data_they_read_changes() {
     let gate = Gate::new();
     let bone = Bone::setup()

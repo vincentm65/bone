@@ -108,7 +108,6 @@ static TUI_CAPABILITIES: &[&str] = &[
     "plugins.state",
     "docs",
     "plugins.lifecycle",
-    "tui.project",
     "tui.session",
     "ui.options",
     "ui.events",
@@ -133,7 +132,6 @@ static TUI_CAPABILITIES: &[&str] = &[
     "ui.elements",
     "ui.model",
     "ui.rpc",
-    "ui.project",
 ];
 
 static GUI_CAPABILITIES: &[&str] = &[
@@ -164,7 +162,6 @@ static GUI_CAPABILITIES: &[&str] = &[
     "ui.elements",
     "ui.model",
     "ui.rpc",
-    "ui.project",
     "jobs.streaming",
     "plugins.lifecycle",
     "gui.nodes",
@@ -267,7 +264,6 @@ pub fn set_loading(lua: &Lua, plugin: Option<&Path>) -> mlua::Result<()> {
             let t = lua.create_table()?;
             t.set("name", plugin_name(dir))?;
             t.set("dir", dir.to_string_lossy().as_ref())?;
-            t.set("kind", "plugin")?;
             bone.set("_loading", t)
         }
         None => bone.set("_loading", Value::Nil),

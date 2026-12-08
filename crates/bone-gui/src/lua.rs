@@ -206,18 +206,17 @@ impl Gui {
                     .collect()
             })
             .unwrap_or_default();
-        use bone_ui::lua::plugins::{self, Kind};
+        use bone_ui::lua::plugins;
         for plugin in bone_lua::plugins(dir) {
             let name = bone_lua::plugin_name(&plugin);
             if disabled.contains(&name) {
-                plugins::register_plugin(self, &name, &plugin, Kind::Plugin);
+                plugins::register_plugin(self, &name, &plugin);
             } else {
-                plugins::load_plugin(self, &name, &plugin, Kind::Plugin);
+                plugins::load_plugin(self, &name, &plugin);
             }
         }
         if !bare {
             self.run_files(dir);
-            plugins::load_project(self);
         }
     }
 

@@ -84,12 +84,11 @@ pub async fn run(conn: Connection, opts: RunOptions) -> io::Result<Option<String
     let (mut app, mut server_events, mut rx, resume) = connect(conn, "bone-tui", opts).await?;
     let mut retry = None;
     app.exec_lua(r#"require("bone.update").check()"#);
-    let mut watched_project = app.project_dir();
     let mut lua_poll = tokio::time::interval(LUA_RELOAD_POLL);
     lua_poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut watching = true;
     let mut lua_pending = None;
-    let mut lua_state = lua_snapshot(app.config_dir.as_deref(), watched_project.as_deref());
+    let mut lua_state = lua_snapshot(app.config_dir.as_deref());
     if let Some(id) = resume {
         app.resume(id);
     }
@@ -107,7 +106,7 @@ pub async fn run(conn: Connection, opts: RunOptions) -> io::Result<Option<String
     while app.quit.is_none() {
         if apply_reload(&mut app) {
             lua_pending = None;
-            lua_state = lua_snapshot(app.config_dir.as_deref(), watched_project.as_deref());
+            lua_state = lua_snapshot(app.config_dir.as_deref());
         }
         let draw_at = if app.dirty {
             Some((last_draw + FRAME).max(Instant::now()))
@@ -185,17 +184,15 @@ pub async fn run(conn: Connection, opts: RunOptions) -> io::Result<Option<String
                 if !watching {
                     watching = true;
                     lua_pending = None;
-                    lua_state = lua_snapshot(app.config_dir.as_deref(), watched_project.as_deref());
+                    lua_state = lua_snapshot(app.config_dir.as_deref());
                     continue;
                 }
-                let project = app.project_dir();
-                if std::mem::take(&mut app.rewatch) || project != watched_project {
-                    watched_project = project;
+                if std::mem::take(&mut app.rewatch) {
                     lua_pending = None;
-                    lua_state = lua_snapshot(app.config_dir.as_deref(), watched_project.as_deref());
+                    lua_state = lua_snapshot(app.config_dir.as_deref());
                     continue;
                 }
-                let next = lua_snapshot(app.config_dir.as_deref(), watched_project.as_deref());
+                let next = lua_snapshot(app.config_dir.as_deref());
                 let Some(changed) = settle(&mut lua_state, &mut lua_pending, next) else {
                     continue;
                 };
@@ -275,7 +272,7 @@ fn side_of(rel: &Path) -> Watched {
     }
 }
 
-fn lua_snapshot(dir: Option<&Path>, project: Option<&Path>) -> LuaSources {
+fn lua_snapshot(dir: Option<&Path>) -> LuaSources {
     let Some(dir) = dir else {
         return LuaSources { tui: 0, core: 0 };
     };
@@ -305,14 +302,6 @@ fn lua_snapshot(dir: Option<&Path>, project: Option<&Path>) -> LuaSources {
         }
         if matches!(side, Watched::Core | Watched::Both) {
             hash_file(path, &mut core);
-        }
-    }
-    if let Some(project) = project {
-        let mut files = Vec::new();
-        bone_lua::collect_lua_files(project, &mut files);
-        files.sort();
-        for path in &files {
-            hash_file(path, &mut tui);
         }
     }
     LuaSources {
