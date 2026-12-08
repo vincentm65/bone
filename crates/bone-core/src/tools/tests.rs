@@ -386,6 +386,7 @@ async fn start(ctx: &ToolContext, mut args: Value) -> String {
         .to_owned()
 }
 
+#[cfg(unix)]
 async fn until<T>(what: &str, mut probe: impl FnMut() -> Option<T>) -> T {
     let deadline = Instant::now() + Duration::from_secs(20);
     let mut tick = tokio::time::interval(Duration::from_millis(10));

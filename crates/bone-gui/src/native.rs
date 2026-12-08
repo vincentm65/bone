@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+#[cfg(unix)]
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -1069,6 +1070,7 @@ impl Drop for Unlink {
     }
 }
 
+#[cfg(unix)]
 fn gui_socket_path() -> PathBuf {
     let mut path = bone_proto::transport::default_socket_path();
     path.set_file_name("gui.sock");

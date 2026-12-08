@@ -1,3 +1,5 @@
+#![cfg_attr(not(unix), allow(unused_imports, dead_code))]
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};

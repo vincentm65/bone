@@ -107,7 +107,7 @@ pub(crate) async fn run(id: u64, spec: Spec, mut ctl: mpsc::UnboundedReceiver<Ct
             }
         });
     }
-    let mut input = Some(input);
+    let input = Some(input);
     if let Stdin::Text(text) = &spec.stdin
         && let Some(w) = &input
     {

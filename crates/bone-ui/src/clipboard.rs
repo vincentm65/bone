@@ -152,11 +152,10 @@ async fn read_helper(mut cmd: Command, deadline: Duration) -> Result<Content, St
     result
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn timeout_kills_and_reaps_helper_then_next_read_succeeds() {
         let dir = tempfile::tempdir().unwrap();

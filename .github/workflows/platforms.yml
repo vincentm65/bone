@@ -27,3 +27,13 @@ jobs:
         if: ${{ !cancelled() }}
         shell: bash
         run: cargo test --workspace --locked --no-fail-fast
+      - name: crash reports
+        if: ${{ failure() && runner.os == 'macOS' }}
+        shell: bash
+        run: |
+          for f in ~/Library/Logs/DiagnosticReports/*.ips /Library/Logs/DiagnosticReports/*.ips; do
+            [ -e "$f" ] || continue
+            echo "===== $f"
+            head -c 60000 "$f"
+            echo
+          done
