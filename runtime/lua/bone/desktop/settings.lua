@@ -145,6 +145,8 @@ local function hints(st, t, r)
   if t.name == "plugins" then
     return "↑↓ move · / search · " .. (r and r.page and "enter settings · " or "") .. "space on/off · esc close"
   end
+  if t.name == "tools" then return "↑↓ move · / search · space on/off · esc close" end
+  if t.name == "hooks" then return "↑↓ move · / search · esc close" end
   return "↑↓ move · / search · enter change · r reset · tab section · esc close"
 end
 
@@ -221,6 +223,10 @@ function M.open(want, keep)
         text(r.error or where, r.error and "ErrorMsg" or "Dim", SMALL),
         widgets.switch(r.on, act(i, function() page.activate(r, true) end)),
       }
+    elseif r.kind == "tool" then
+      return widgets.switch(r.on, act(i, function() page.activate(r, true) end))
+    elseif r.kind == "hook" then
+      return r.priority ~= 0 and text("priority " .. r.priority, "Dim", SMALL) or nil
     elseif r.kind == "paction" or r.kind == "page" or r.kind == "new" then
       return nil
     elseif r.type == "boolean" then
@@ -306,7 +312,7 @@ function M.open(want, keep)
       return row
     end
     local names = {}
-    for i = 1, 3 do names[i] = st.tabs[i].title end
+    for i = 1, st.fixed do names[i] = st.tabs[i].title end
     return widgets.dialog_head("Settings", {
       tabs = names, tab = section,
       pick = function(i) page.switch_tab(i - st.tab) refresh() end,

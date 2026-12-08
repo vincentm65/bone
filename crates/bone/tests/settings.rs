@@ -389,7 +389,7 @@ async fn the_plugins_page_switches_plugins_and_edits_their_settings() {
         tui.settle().await;
     }
 
-    tui.press("tab");
+    tui.press("tab tab tab");
     select(&mut tui, "Compaction");
     tui.press("enter");
     let screen = tui.wait_text("Settings › General › Compaction").await;
@@ -397,7 +397,7 @@ async fn the_plugins_page_switches_plugins_and_edits_their_settings() {
     tui.press("tab right escape");
     tui.wait_text("› Compaction").await;
 
-    tui.press("shift+tab");
+    tui.press("shift+tab shift+tab shift+tab");
     select(&mut tui, "Webby");
     tui.press("enter");
     let screen = tui.wait_text("Settings › Plugins › Webby").await;
@@ -432,6 +432,76 @@ async fn the_plugins_page_switches_plugins_and_edits_their_settings() {
         tui.press("escape");
         tui.wait_gone(" Providers ").await;
     }
+}
+
+fn offered(request: &Value) -> Vec<String> {
+    request["tools"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|t| t["function"]["name"].as_str().map(String::from))
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_tools_page_takes_a_tool_away_from_the_model() {
+    let bone = Bone::setup()
+        .reply(Reply::call("read_file", json!({"path": "x"})))
+        .reply(Reply::text("all done here"))
+        .start()
+        .await;
+    let mut tui = bone.tui_sized(100, 34).await;
+    tui.wait_text("New session.").await;
+    tui.send("/config");
+    tui.wait_text("General").await;
+    tui.press("shift+tab shift+tab");
+    tui.wait_text("read_file").await;
+    select(&mut tui, "read_file");
+    tui.press("space");
+    tui.wait_text("read_file off").await;
+    until(&mut tui, "the tool to be switched off", || {
+        saved(&bone)["tools"]["disabled"] == json!(["read_file"])
+    })
+    .await;
+    tui.press("escape");
+    tui.wait_gone(" Providers ").await;
+
+    tui.send("read it");
+    tui.wait_text("all done here").await;
+    let requests = bone.model.wait_requests(2).await;
+    let tools = offered(&requests[0]);
+    assert!(tools.contains(&"shell".to_string()), "{tools:?}");
+    assert!(!tools.contains(&"read_file".to_string()), "{tools:?}");
+    assert!(
+        requests[1]
+            .to_string()
+            .contains("the user turned the read_file tool off"),
+        "{}",
+        requests[1]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_hooks_page_lists_every_hook_and_where_it_was_added() {
+    let bone = Bone::setup()
+        .config_file(
+            "plugins/guard/core.lua",
+            "bone.hook('tool_call', function() end)",
+        )
+        .core_lua("bone.hook('system', function() end, { priority = 5 })")
+        .start()
+        .await;
+    let mut tui = bone.tui_sized(100, 34).await;
+    tui.wait_text("New session.").await;
+    tui.send("/config");
+    tui.wait_text("General").await;
+    tui.press("shift+tab");
+    let screen = tui.wait_text("plugins/guard/core.lua:1").await;
+    let system = screen.find("SYSTEM").expect(&screen);
+    let tool_call = screen.find("TOOL_CALL").expect(&screen);
+    assert!(system < tool_call, "{screen}");
+    assert!(screen.contains("priority 5"), "{screen}");
+    assert!(screen.contains("core.lua:"), "{screen}");
 }
 
 fn write_package(src: &std::path::Path, name: &str, lua: &str) {

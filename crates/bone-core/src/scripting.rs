@@ -1297,6 +1297,14 @@ fn setup(
         .and_then(|b| b.set("_mcp_list", servers))
         .map_err(|e| e.to_string())?;
     let host = opts.host.clone();
+    let tools = lua
+        .create_function(move |lua, ()| to_lua(lua, &host.tool_list()?))
+        .map_err(|e| e.to_string())?;
+    lua.globals()
+        .get::<Table>("bone")
+        .and_then(|b| b.set("_tool_list", tools))
+        .map_err(|e| e.to_string())?;
+    let host = opts.host.clone();
     let models = lua
         .create_function(move |lua, ()| to_lua(lua, &host.model_list()?))
         .map_err(|e| e.to_string())?;

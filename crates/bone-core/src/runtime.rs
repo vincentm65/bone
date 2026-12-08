@@ -38,6 +38,16 @@ pub(crate) struct Runtime {
 }
 
 impl Runtime {
+    pub(crate) fn offered_tools(&self, mcp: &crate::mcp::McpManager) -> Vec<ToolSpec> {
+        let mut tools = self.tools.specs().to_vec();
+        for t in mcp.tool_specs() {
+            if !tools.iter().any(|have| have.name == t.name) {
+                tools.push(t);
+            }
+        }
+        tools
+    }
+
     pub fn plain(config: CoreConfig, provider: Arc<dyn Provider>, tools: Registry) -> Self {
         Runtime {
             config,
@@ -344,6 +354,12 @@ impl Host {
     pub(crate) fn mcp_list(&self) -> mlua::Result<Json> {
         let inner = self.inner().map_err(mlua::Error::runtime)?;
         serde_json::to_value(inner.mcp.list()).map_err(mlua::Error::external)
+    }
+
+    pub(crate) fn tool_list(&self) -> mlua::Result<Json> {
+        let inner = self.inner().map_err(mlua::Error::runtime)?;
+        serde_json::to_value(inner.runtime().offered_tools(&inner.mcp))
+            .map_err(mlua::Error::external)
     }
 
     pub(crate) async fn mcp_wait(&self, spec: &Json) -> Option<Result<Json, String>> {

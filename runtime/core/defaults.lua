@@ -120,6 +120,28 @@ bone.config.system_prompt = function(ctx)
   return BASE .. "\n" .. REST
 end
 
+local read, saved_off = pcall(function()
+  return bone.settings.get("tools.disabled")
+end)
+local tools_off = {}
+for _, name in ipairs(read and type(saved_off) == "table" and saved_off or {}) do
+  tools_off[name] = true
+end
+if next(tools_off) then
+  bone.hook("request", function(ev)
+    local kept = {}
+    for _, t in ipairs(ev.tools) do
+      if not tools_off[t.name] then kept[#kept + 1] = t end
+    end
+    return { tools = kept }
+  end)
+  bone.hook("tool_call", function(ev)
+    if tools_off[ev.name] then
+      return { deny = "the user turned the " .. ev.name .. " tool off" }
+    end
+  end)
+end
+
 bone.config.notify_job_exit = true
 bone.hook("process_exit", function(ev)
   if not bone.config.notify_job_exit or ev.state == "cancelled" then

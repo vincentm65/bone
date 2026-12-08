@@ -130,7 +130,10 @@ local function tabs(titles, descs)
     { name = "general", title = "General" },
     { name = "providers", title = "Providers" },
     { name = "plugins", title = "Plugins" },
+    { name = "tools", title = "Tools" },
+    { name = "hooks", title = "Hooks" },
   }
+  local fixed = #out
   local seen = {}
   local declared = {}
   for _, p in ipairs(bone._settings_pages or {}) do
@@ -148,7 +151,7 @@ local function tabs(titles, descs)
       out[#out + 1] = { name = p.name, title = p.title, page = p, section = p.name == "compact" and 1 or 3 }
     end
   end
-  return out
+  return out, fixed
 end
 
 function M.new(want, opts)
@@ -169,8 +172,10 @@ function M.new(want, opts)
     return "Saved · " .. label:sub(1, 1):upper() .. label:sub(2) .. " = " .. tostring(value)
   end
   local titles, descs = {}, {}
+  local tab_list, fixed = tabs(titles, descs)
   local st = {
-    tabs = tabs(titles, descs),
+    tabs = tab_list,
+    fixed = fixed,
     tab = 1,
     sel = 1,
     edit = nil,
@@ -182,6 +187,8 @@ function M.new(want, opts)
     keys = {},
     ask = nil,
     core_plugins = nil,
+    tools = nil,
+    hooks = nil,
   }
   local open_at = want
   if not gui and (not want or want == "") then open_at = M.last_tab end
@@ -292,15 +299,55 @@ function M.new(want, opts)
     end)
   end
 
-  local function disabled_plugins()
-    local saved = bone.settings.get("plugins.disabled")
+  local function load_tools()
+    bone.request("lua/call", { name = "tool/list" }, function(list)
+      st.tools = type(list) == "table" and list or {}
+      redraw()
+    end)
+  end
+
+  local function load_hooks()
+    bone.request("lua/call", { name = "hook/list" }, function(list)
+      st.hooks = type(list) == "table" and list or {}
+      redraw()
+    end)
+  end
+
+  local function hook_rows()
+    local rows, point = {}, nil
+    for _, h in ipairs(st.hooks or {}) do
+      if h.point ~= point then
+        point = h.point
+        rows[#rows + 1] = { kind = "header", label = point, desc = "" }
+      end
+      rows[#rows + 1] = { kind = "hook", name = h.point, label = h.where or "?", priority = h.priority or 0, desc = "" }
+    end
+    return rows
+  end
+
+  local function saved_list(path)
+    local saved = bone.settings.get(path)
     return type(saved) == "table" and saved or {}
+  end
+
+  local function tool_rows()
+    local rows, off = {}, {}
+    for _, n in ipairs(saved_list("tools.disabled")) do
+      off[n] = true
+    end
+    for _, t in ipairs(st.tools or {}) do
+      rows[#rows + 1] = { kind = "tool", name = t.name, label = t.name, desc = t.description or "", on = not off[t.name] }
+    end
+    table.sort(rows, function(a, b)
+      return a.name < b.name
+    end)
+    return rows
   end
 
   local function plugin_rows()
     local rows, by = {}, {}
     local off = {}
-    for _, n in ipairs(disabled_plugins()) do
+    for _, n in ipairs(saved_list("plugins.disabled")) do
       off[n] = true
     end
     local function add(name)
@@ -382,6 +429,10 @@ function M.new(want, opts)
       return out
     elseif t.name == "plugins" then
       return plugin_rows()
+    elseif t.name == "tools" then
+      return tool_rows()
+    elseif t.name == "hooks" then
+      return hook_rows()
     end
     return field_rows(t.page)
   end
@@ -455,9 +506,37 @@ function M.new(want, opts)
     end)
   end
 
+  local function toggle_tool(row)
+    local list = {}
+    for _, n in ipairs(saved_list("tools.disabled")) do
+      if n ~= row.name then
+        list[#list + 1] = n
+      end
+    end
+    if row.on then
+      list[#list + 1] = row.name
+    end
+    table.sort(list)
+    local action = row.on and "off" or "on"
+    local function after(_, err)
+      if err then
+        return saved_note(err)
+      end
+      bone.request("core/reload", {}, function(_, e)
+        load_tools()
+        saved_note(e, row.name .. " " .. action, { action = action, row = row })
+      end)
+    end
+    if #list > 0 then
+      bone.settings.set("tools.disabled", list, after)
+    else
+      bone.settings.reset("tools.disabled", after)
+    end
+  end
+
   local function toggle_plugin(row)
     local list = {}
-    for _, n in ipairs(disabled_plugins()) do
+    for _, n in ipairs(saved_list("plugins.disabled")) do
       if n ~= row.name then
         list[#list + 1] = n
       end
@@ -653,6 +732,10 @@ function M.new(want, opts)
       elseif not space then
         st.edit = (row.type == "secret" and "") or (row.value == nil and "" or tostring(row.value))
       end
+    elseif row.kind == "tool" or row.kind == "hook" then
+      if space and row.kind == "tool" then
+        toggle_tool(row)
+      end
     elseif row.kind == "plugin" or row.kind == "page" then
       if space and row.kind == "plugin" then
         toggle_plugin(row)
@@ -706,8 +789,9 @@ function M.new(want, opts)
   end
 
   local function switch_tab(by)
-    st.tab = (st.tab - 1 + by) % 3 + 1
+    st.tab = (st.tab - 1 + by) % st.fixed + 1
     st.sel, st.note, st.edit = 1, nil, nil
+    if st.tabs[st.tab].name == "hooks" then load_hooks() end
   end
 
   local function on_key(k)
@@ -755,7 +839,7 @@ function M.new(want, opts)
       st.query, st.sel = "", 1
       return true
     end
-    if st.tab > 3 and (k == "esc" or k == "q") then
+    if st.tab > st.fixed and (k == "esc" or k == "q") then
       local page = st.tab
       st.tab = st.tabs[page].section
       for i, r in ipairs(rows()) do
@@ -783,9 +867,9 @@ function M.new(want, opts)
       local min, max = range_of(row)
       local value = (tonumber(row.value) or 0) + (k == "-" and -1 or 1) * step_of(row)
       save(row, math.max(min, math.min(max, value)))
-    elseif (k == "tab" or k == "right") and not st.prov and st.tab <= 3 then
+    elseif (k == "tab" or k == "right") and not st.prov and st.tab <= st.fixed then
       switch_tab(1)
-    elseif (k == "shift+tab" or k == "backtab" or k == "left") and not st.prov and st.tab <= 3 then
+    elseif (k == "shift+tab" or k == "backtab" or k == "left") and not st.prov and st.tab <= st.fixed then
       switch_tab(-1)
     elseif k == "enter" then
       activate(row, false)
@@ -824,6 +908,8 @@ function M.new(want, opts)
 
   load_providers()
   load_plugins()
+  load_tools()
+  load_hooks()
   return {
     st = st,
     rows = rows,

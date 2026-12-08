@@ -87,7 +87,7 @@ The model can also use `read_file` to view PNG, JPEG and WebP files on the core 
 | `/health`, `/checkhealth` | check the setup: provider address and key, sessions folder, terminal, mouse, clipboard route, Lua errors, plus plugins' own checks |
 | `/setup` | add a model provider: kind, URL, model and key (kept in `~/.bone/secrets.json`), and catalog plugins; opens by itself on a first run with no provider |
 | `/catalog` | browse the plugin catalog: install, update and remove packages (each file checked against the catalog's hashes) |
-| `/config`, `/settings` | the settings page: TUI options, which provider and model to use, plugins on and off, and plugins' own settings; everything is saved in `~/.bone/settings.json` |
+| `/config`, `/settings` | the settings page: TUI options, which provider and model to use, plugins on and off, tools on and off, every hook and where it was added, and plugins' own settings; everything is saved in `~/.bone/settings.json` |
 | `/paste` | paste a screenshot or text from the local clipboard |
 | `/attach PATH` | attach a PNG, JPEG or WebP file |
 | `/detach [N|all]` | remove an attachment (default: the last one) |

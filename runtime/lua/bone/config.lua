@@ -123,6 +123,10 @@ function M.open(want)
       end
     elseif row.kind == "page" then
       add("›", KEY)
+    elseif row.kind == "tool" then
+      switch_into(add, row.on)
+    elseif row.kind == "hook" then
+      add(row.priority ~= 0 and ("priority " .. row.priority) or "", MUTED)
     elseif row.kind == "plugin" then
       switch_into(add, row.on)
       add(row.on and "    " or "   ")
@@ -206,7 +210,7 @@ function M.open(want)
 
     if #st.tabs > 1 then
       local items, used = { { "  " } }, 2
-      for i, tab in ipairs({ st.tabs[1], st.tabs[2], st.tabs[3] }) do
+      for i, tab in ipairs({ unpack(st.tabs, 1, st.fixed) }) do
         local n = text_width(tab.title) + 3
         if used + n > w then
           out[#out + 1] = items
@@ -323,6 +327,10 @@ function M.open(want)
       hint = { { "↑↓", "move" }, { "/", "search" }, { "enter", "use" }, { "e", "edit" }, { "a", "add" }, { "d", "delete" }, { "tab", "section" }, { "esc", "close" } }
     elseif t.name == "plugins" then
       hint = { { "↑↓", "move" }, { "/", "search" }, { "enter", "settings" }, { "space", "on/off" }, { "tab", "section" }, { "esc", "close" } }
+    elseif t.name == "tools" then
+      hint = { { "↑↓", "move" }, { "/", "search" }, { "space", "on/off" }, { "tab", "section" }, { "esc", "close" } }
+    elseif t.name == "hooks" then
+      hint = { { "↑↓", "move" }, { "/", "search" }, { "tab", "section" }, { "esc", "close" } }
     else
       hint = { { "↑↓", "move" }, { "/", "search" }, { "enter", "change" }, { "r", "reset" }, { "tab", "section" }, { "esc", "close" } }
     end

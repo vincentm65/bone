@@ -44,6 +44,10 @@ function bone.tool.get(name)
   return bone._tools[name]
 end
 
+function bone.tool.list()
+  return bone._tool_list()
+end
+
 bone._hooks = {}
 
 --- Run fn(ev) at a point in the core. Built-in points:
@@ -72,6 +76,12 @@ bone._hooks = {}
 --- by priority (opts.priority, higher first, default 0), then in
 --- registration order (plugins first, then core.lua), and may wait on the
 --- user with bone.ask. Any other name is a custom point for bone.run_hooks.
+local function hook_site()
+  local _, at = pcall(error, "", 4)
+  at = tostring(at):gsub(":%s*$", ""):gsub(" %(built%-in%)", "")
+  return at:match("plugins/.*") or at:match("^runtime/.*") or at:match("[^/]+$") or at
+end
+
 bone._hook_seq = 0
 function bone.hook(name, fn, opts)
   assert(type(name) == "string" and name ~= "", "hook name must be a string")
@@ -80,7 +90,7 @@ function bone.hook(name, fn, opts)
   assert(type(priority) == "number", "hook priority must be a number")
   local list = bone._hooks[name] or {}
   bone._hook_seq = bone._hook_seq + 1
-  list[#list + 1] = { fn = fn, priority = priority, seq = bone._hook_seq }
+  list[#list + 1] = { fn = fn, priority = priority, seq = bone._hook_seq, where = hook_site() }
   table.sort(list, function(a, b)
     if a.priority ~= b.priority then
       return a.priority > b.priority
@@ -480,6 +490,26 @@ bone.rpc.register("tool/display", function()
       parameters = spec.parameters,
       description = (spec.description or ""):match("^[^\n]*"),
     }
+  end
+  return out
+end)
+
+bone.rpc.register("hook/list", function()
+  local points, out = {}, {}
+  for p in pairs(bone._hooks) do points[#points + 1] = p end
+  table.sort(points)
+  for _, p in ipairs(points) do
+    for _, h in ipairs(bone._hooks[p]) do
+      out[#out + 1] = { point = p, where = h.where, priority = h.priority }
+    end
+  end
+  return out
+end)
+
+bone.rpc.register("tool/list", function()
+  local out = {}
+  for _, t in ipairs(bone.tool.list()) do
+    out[#out + 1] = { name = t.name, description = (t.description or ""):match("^[^\n]*") }
   end
   return out
 end)

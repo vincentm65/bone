@@ -244,12 +244,7 @@ impl Turn<'_> {
                 })?;
             }
         }
-        let mut tools: Vec<ToolSpec> = self.rt.tools.specs().to_vec();
-        for t in self.inner.mcp.tool_specs() {
-            if !tools.iter().any(|have| have.name == t.name) {
-                tools.push(t);
-            }
-        }
+        let mut tools = self.rt.offered_tools(&self.inner.mcp);
         let (mut provider, mut model, mut effort) = (None, None, None);
         let ev = self.has_hook("request").then(|| {
             json!({
