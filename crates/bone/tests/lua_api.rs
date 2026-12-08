@@ -446,6 +446,7 @@ async fn lua_errors_requests_and_the_prompt() {
     assert!(lua_error(&mut tui, "error('plain failure')").contains("plain failure"));
 }
 
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn system_http_and_defer_run_in_the_background() {
     let bone = Bone::start().await;

@@ -71,7 +71,7 @@ async fn write_read_edit() {
         out.unwrap(),
         format!(
             "Replaced 1 occurrence in {}",
-            dir.path().join("sub/a.txt").display()
+            dir.path().join("sub").join("a.txt").display()
         )
     );
     let out = call(
@@ -427,7 +427,7 @@ fn alive(pid: u32) -> bool {
     })
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(all(unix, not(target_os = "linux")))]
 fn alive(pid: u32) -> bool {
     std::process::Command::new("ps")
         .args(["-o", "stat=", "-p", &pid.to_string()])
@@ -440,6 +440,7 @@ fn alive(pid: u32) -> bool {
         })
 }
 
+#[cfg(unix)]
 fn pids_in(text: &str) -> Option<(u32, u32)> {
     text.lines().find_map(|line| {
         let mut words = line.split_whitespace();
@@ -510,13 +511,19 @@ async fn background_jobs_end_in_the_state_that_describes_how_they_ended() {
     assert!(raw(&ctx, &exited).contains('\u{1b}'));
     let s = status(&ctx, &failed).await;
     assert!(s["pid"].is_null());
-    assert!(s["error"].as_str().unwrap().contains("No such file"), "{s}");
+    let missing = if cfg!(windows) {
+        "directory name is invalid"
+    } else {
+        "No such file"
+    };
+    assert!(s["error"].as_str().unwrap().contains(missing), "{s}");
 
     call(&ctx, "shell", json!({"action": "kill", "id": running}))
         .await
         .unwrap();
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn cancel_terminates_then_kills_the_whole_process_group() {
     let dir = tempfile::tempdir().unwrap();
@@ -667,6 +674,7 @@ async fn jobs_are_listed_viewed_and_cancelled_per_owner() {
     assert!(err.ends_with("[cancelled; process killed]"), "{err}");
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn written_data_reaches_a_jobs_stdin_until_it_is_closed() {
     let dir = tempfile::tempdir().unwrap();
@@ -766,6 +774,7 @@ async fn read_resumes_from_byte_offsets_on_char_boundaries() {
     );
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn views_show_the_last_line_and_the_ending_of_the_output() {
     let dir = tempfile::tempdir().unwrap();
@@ -795,6 +804,7 @@ async fn views_show_the_last_line_and_the_ending_of_the_output() {
     }
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn a_job_killed_by_a_signal_reports_the_signal() {
     let dir = tempfile::tempdir().unwrap();
@@ -819,6 +829,7 @@ fn the_cleaner_ends_osc_at_string_terminators_and_drops_control_characters() {
     }
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn resizing_a_terminal_job_changes_its_window_and_signals_its_group() {
     let dir = tempfile::tempdir().unwrap();

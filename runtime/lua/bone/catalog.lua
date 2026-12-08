@@ -14,7 +14,8 @@ local function local_dir(source)
   if dir:sub(1, 2) == "~/" then
     return bone.util.home_dir() .. dir:sub(2)
   end
-  return dir:sub(1, 1) == "/" and dir or nil
+  local rooted = dir:find("^[/\\]") or dir:find("^%a:[/\\]")
+  return rooted and dir or nil
 end
 
 local function read_file(path)
@@ -79,7 +80,7 @@ function M.blocked(entry)
 end
 
 local function safe_path(p)
-  return type(p) == "string" and p:sub(1, 1) ~= "/" and not p:find("%.%.")
+  return type(p) == "string" and not p:find("^[/\\]") and not p:find("^%a:") and not p:find("%.%.")
 end
 
 local function state_of(entry, installed)

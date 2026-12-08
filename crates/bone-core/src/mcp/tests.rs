@@ -273,6 +273,7 @@ while IFS= read -r line; do
 done
 "#;
 
+#[cfg(unix)]
 #[tokio::test]
 async fn talks_to_a_real_stdio_server() {
     let dir = tempfile::tempdir().unwrap();

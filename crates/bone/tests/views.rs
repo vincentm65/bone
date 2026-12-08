@@ -244,7 +244,8 @@ async fn plugin_names_that_leave_the_plugins_folder_load_nothing() {
     tui.wait_text("no plugin ../outside in the plugins folder")
         .await;
     tui.send(&format!("/plugins load {}", outside.display()));
-    tui.wait_text("no plugin /").await;
+    let shown = outside.display().to_string();
+    tui.wait_text(&format!("no plugin {}", &shown[..3])).await;
     assert_eq!(tui.eval("tostring(LEAKED)"), "nil");
     assert_eq!(tui.eval("table.concat(bone.plugins, ',')"), "");
 }

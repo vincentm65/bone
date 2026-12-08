@@ -380,6 +380,7 @@ async fn a_subagent_header_opens_the_running_session() {
     tui.wait_text("Found three callers.").await;
 }
 
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn the_summary_follows_a_running_turn() {
     let slow_read = r#"
@@ -520,6 +521,7 @@ fn dev_script() -> String {
     )
 }
 
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn shell_jobs_show_in_the_tray_and_open_in_place() {
     let bone = Bone::setup()
@@ -617,6 +619,7 @@ async fn tray_shells_belong_to_the_chat_on_screen() {
     );
 }
 
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn jobs_stream_output_and_report_how_they_end() {
     let bone = Bone::start().await;
@@ -855,6 +858,7 @@ async fn a_summary_click_expands_and_collapses_the_whole_group() {
     assert_eq!(screen.matches(ran).count(), 1, "{screen}");
 }
 
+#[cfg(unix)]
 const CLOCK: &str = r#"
 TEST_NOW = 1700000000000
 bone.now = function() return TEST_NOW end
@@ -864,6 +868,7 @@ bone.chat.refresh_in = function(ms)
 end
 "#;
 
+#[cfg(unix)]
 fn summary_row(screen: &str) -> String {
     screen
         .lines()
@@ -877,12 +882,14 @@ fn summary_row(screen: &str) -> String {
         .to_owned()
 }
 
+#[cfg(unix)]
 async fn advance(tui: &mut Tui, ms: u64) -> String {
     tui.lua(&format!("TEST_NOW = TEST_NOW + {ms}; bone.chat.redraw()"));
     tui.settle().await;
     summary_row(&tui.screen())
 }
 
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn the_summary_types_out_on_the_clock_and_finishes_without_retyping() {
     let bone = Bone::setup()

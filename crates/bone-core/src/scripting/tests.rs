@@ -225,7 +225,11 @@ async fn hooks_tools_and_system_prompt() {
     };
     let shout = tool("shout");
     assert_eq!(
-        shout.call(json!({"text": "hey"}), &ctx).await.unwrap(),
+        shout
+            .call(json!({"text": "hey"}), &ctx)
+            .await
+            .unwrap()
+            .replace('\r', ""),
         "HEY in /w hi\n"
     );
     assert_eq!(
@@ -305,6 +309,7 @@ fn ctx(session: &str) -> ToolContext {
     }
 }
 
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn system_sleep_and_http_wait_without_blocking() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
