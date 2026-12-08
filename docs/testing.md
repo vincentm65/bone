@@ -10,8 +10,9 @@ cargo test -q --workspace --locked
 ```
 
 Run the tests with no controlling terminal (`setsid -w cargo test ... < /dev/null`),
-as CI does. Format with `cargo fmt` or `cargo fmt -p <crate>`, never `--all` (it
-reformats the vendored gpui).
+as CI does. The pre-push hook uses `setsid` when it is installed (macOS has none).
+Format with `cargo fmt` or `cargo fmt -p <crate>`, never `--all` (it reformats the
+vendored gpui).
 
 ### Where the gate runs
 
