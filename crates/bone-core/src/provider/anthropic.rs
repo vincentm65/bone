@@ -25,16 +25,19 @@ pub(super) async fn stream(
     }
     let (body, headers) = configured(body, headers, config);
     let mut acc = Accumulator::default();
-    if !post_events(http, &url, &headers, &body, |d| {
+    let (done, response) = post_events(http, &url, &headers, &body, |d| {
         acc.apply(d, &mut *on_delta)
     })
-    .await?
-    {
-        return Err(ProviderError(
+    .await?;
+    if !done {
+        return Err(ProviderError::new(
             "the stream ended before the response completed".into(),
         ));
     }
-    acc.finish(&config.model, prefix)
+    Ok(Completion {
+        response: Some(response),
+        ..acc.finish(&config.model, prefix)?
+    })
 }
 
 fn request_body(config: &ProviderConfig, req: &CompletionRequest<'_>) -> (Value, String) {
@@ -294,10 +297,15 @@ struct Accumulator {
 impl Accumulator {
     fn apply(&mut self, data: &str, on_delta: DeltaSink<'_>) -> Result<bool, ProviderError> {
         let ev: Value = serde_json::from_str(data)
-            .map_err(|e| ProviderError(format!("bad stream event ({e}): {data}")))?;
+            .map_err(|e| ProviderError::new(format!("bad stream event ({e}): {data}")))?;
         let index = ev["index"].as_u64().unwrap_or_default();
         match ev["type"].as_str().unwrap_or_default() {
-            "error" => return Err(ProviderError(format!("provider error: {}", ev["error"]))),
+            "error" => {
+                return Err(ProviderError::new(format!(
+                    "provider error: {}",
+                    ev["error"]
+                )));
+            }
             "message_start" => {
                 self.started = true;
                 self.update_usage(&ev["message"]["usage"]);
@@ -363,7 +371,9 @@ impl Accumulator {
             }
             "message_stop" => {
                 if !self.started {
-                    return Err(ProviderError("message_stop without message_start".into()));
+                    return Err(ProviderError::new(
+                        "message_stop without message_start".into(),
+                    ));
                 }
                 return Ok(true);
             }
@@ -412,7 +422,7 @@ impl Accumulator {
             _ => "",
         };
         if !why.is_empty() {
-            return Err(ProviderError(why.into()));
+            return Err(ProviderError::new(why.into()));
         }
         let mut items = Vec::new();
         let mut tool_calls = Vec::new();
@@ -460,6 +470,7 @@ impl Accumulator {
                 prefix: Some(prefix),
                 field: None,
             }),
+            response: None,
         })
     }
 }

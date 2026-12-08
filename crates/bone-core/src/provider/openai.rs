@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::sse::SseParser;
-use super::{Completion, CompletionRequest, Delta, DeltaSink, ProviderError};
+use super::{Completion, CompletionRequest, Delta, DeltaSink, HttpResponse, ProviderError};
 use crate::config::ProviderConfig;
 
 const MAX_ATTEMPTS: u32 = 3;
@@ -23,12 +23,15 @@ pub(super) async fn stream(
     let url = format!("{}/chat/completions", super::base_url(config));
     let (body, headers) = configured(request_body(config, &req), bearer(config), config);
     let mut acc = Accumulator::default();
-    let done = post_events(http, &url, &headers, &body, |d| {
+    let (done, response) = post_events(http, &url, &headers, &body, |d| {
         acc.apply(d, &mut *on_delta)
     })
     .await?;
     acc.check_end(done)?;
-    Ok(acc.finish(&config.model))
+    Ok(Completion {
+        response: Some(response),
+        ..acc.finish(&config.model)
+    })
 }
 
 pub(super) async fn post_events(
@@ -37,21 +40,22 @@ pub(super) async fn post_events(
     headers: &[(String, String)],
     body: &Value,
     mut apply: impl FnMut(&str) -> Result<bool, ProviderError>,
-) -> Result<bool, ProviderError> {
+) -> Result<(bool, HttpResponse), ProviderError> {
     let mut capture = Capture::start(url, body);
     let resp = send(http, url, headers, body, &mut capture).await?;
+    let response = http_response(&resp);
     let mut bytes = resp.bytes_stream();
     let mut parser = SseParser::default();
     let (mut head, mut seen) = (Vec::new(), false);
     loop {
         let Ok(next) = tokio::time::timeout(STREAM_IDLE, bytes.next()).await else {
             let secs = STREAM_IDLE.as_secs();
-            return Err(ProviderError(format!(
+            return Err(ProviderError::new(format!(
                 "the response stalled: nothing came for {secs} s"
             )));
         };
         let Some(chunk) = next else { break };
-        let chunk = chunk.map_err(|e| ProviderError(format!("stream error: {e}")))?;
+        let chunk = chunk.map_err(|e| ProviderError::new(format!("stream error: {e}")))?;
         capture.chunk(&chunk);
         if !seen && head.len() < 2048 {
             head.extend_from_slice(&chunk[..chunk.len().min(2048 - head.len())]);
@@ -59,12 +63,12 @@ pub(super) async fn post_events(
         for data in parser.push(&chunk) {
             seen = true;
             if apply(&data)? {
-                return Ok(true);
+                return Ok((true, response));
             }
         }
     }
     if let Some(data) = parser.finish() {
-        return apply(&data);
+        return Ok((apply(&data)?, response));
     }
     let head = String::from_utf8_lossy(&head);
     if !seen
@@ -72,12 +76,12 @@ pub(super) async fn post_events(
             .lines()
             .any(|l| !l.trim().is_empty() && !l.starts_with(':'))
     {
-        return Err(ProviderError(format!(
+        return Err(ProviderError::new(format!(
             "unexpected response: {}",
             head.trim()
         )));
     }
-    Ok(false)
+    Ok((false, response))
 }
 
 pub(super) fn bearer(config: &ProviderConfig) -> Vec<(String, String)> {
@@ -132,7 +136,7 @@ pub(super) fn check_images(
     messages: &[ChatMessage],
 ) -> Result<(), ProviderError> {
     if config.supports_images == Some(false) && messages.iter().any(|m| !m.images().is_empty()) {
-        return Err(ProviderError(
+        return Err(ProviderError::new(
             "this model does not support images; select a vision model".into(),
         ));
     }
@@ -142,7 +146,7 @@ pub(super) fn check_images(
             .iter()
             .any(|image| image.data.as_deref().is_none_or(str::is_empty))
         {
-            return Err(ProviderError(
+            return Err(ProviderError::new(
                 "image bytes are unavailable; hydrate attachments before calling the provider"
                     .into(),
             ));
@@ -182,6 +186,23 @@ impl Capture {
     }
 }
 
+fn http_response(resp: &reqwest::Response) -> HttpResponse {
+    HttpResponse {
+        status: resp.status().as_u16(),
+        headers: (resp.headers().iter())
+            .filter_map(|(k, v)| Some((k.as_str(), v.to_str().ok()?)))
+            .fold(std::collections::BTreeMap::new(), |mut all, (k, v)| {
+                all.entry(k.to_owned())
+                    .and_modify(|have: &mut String| {
+                        have.push_str(", ");
+                        have.push_str(v);
+                    })
+                    .or_insert_with(|| v.to_owned());
+                all
+            }),
+    }
+}
+
 pub(super) async fn send(
     http: &reqwest::Client,
     url: &str,
@@ -208,18 +229,19 @@ pub(super) async fn send(
                 {
                     wait = wait.max(Duration::from_secs(secs.min(30)));
                 }
+                let response = http_response(&resp);
                 let text = resp.text().await.unwrap_or_default();
                 capture.chunk(format!("HTTP {status}\n{text}\n").as_bytes());
-                let err = ProviderError(format!("HTTP {status}: {}", text.trim()));
+                let err = ProviderError(format!("HTTP {status}: {}", text.trim()), Some(response));
                 if !(status.as_u16() == 429 || status.is_server_error()) {
                     return Err(err);
                 }
                 err
             }
             Err(e) if e.is_connect() || e.is_timeout() => {
-                ProviderError(format!("request failed: {e}"))
+                ProviderError::new(format!("request failed: {e}"))
             }
-            Err(e) => return Err(ProviderError(format!("request failed: {e}"))),
+            Err(e) => return Err(ProviderError::new(format!("request failed: {e}"))),
         };
         if attempt >= MAX_ATTEMPTS {
             return Err(retryable);
@@ -472,9 +494,9 @@ impl Accumulator {
             return Ok(true);
         }
         let chunk: Chunk = serde_json::from_str(data)
-            .map_err(|e| ProviderError(format!("bad stream chunk ({e}): {data}")))?;
+            .map_err(|e| ProviderError::new(format!("bad stream chunk ({e}): {data}")))?;
         if let Some(err) = chunk.error {
-            return Err(ProviderError(format!("provider error: {err}")));
+            return Err(ProviderError::new(format!("provider error: {err}")));
         }
         if let Some(u) = chunk.usage {
             self.usage = Some(Usage {
@@ -554,7 +576,7 @@ impl Accumulator {
             None if !done => "the stream ended before the response completed",
             _ => return Ok(()),
         };
-        Err(ProviderError(why.into()))
+        Err(ProviderError::new(why.into()))
     }
 
     fn finish(self, model: &str) -> Completion {
@@ -582,6 +604,7 @@ impl Accumulator {
                 prefix: None,
                 field: Some(f.into()),
             }),
+            response: None,
         }
     }
 }
@@ -624,6 +647,32 @@ mod tests {
         .await;
         assert!(r.unwrap_err().0.contains("stalled"));
         assert!(text.contains(r#""content":"{""#));
+    }
+
+    #[tokio::test]
+    async fn the_response_status_and_headers_are_kept() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let _ = sock.read(&mut [0u8; 65536]).await;
+            let data = "data: {}\n\n";
+            let head = format!(
+                "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nx-ratelimit-remaining: 41\r\nx-seen: a\r\nx-seen: b\r\n\r\n",
+                data.len()
+            );
+            sock.write_all(format!("{head}{data}").as_bytes())
+                .await
+                .unwrap();
+        });
+        let (done, response) = post_events(&http_client(), &url, &[], &json!({}), |_| Ok(false))
+            .await
+            .unwrap();
+        assert!(!done);
+        assert_eq!(response.status, 200);
+        assert_eq!(response.headers["x-ratelimit-remaining"], "41");
+        assert_eq!(response.headers["x-seen"], "a, b");
     }
 
     #[test]

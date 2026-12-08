@@ -31,6 +31,14 @@ const MCP_WAIT: Duration = Duration::from_secs(10);
 const MAX_PARALLEL: usize = 8;
 const MAX_RETRIES: u32 = 5;
 const STREAM_BATCH: Duration = Duration::from_millis(50);
+pub(crate) const MAX_SETTLE: u32 = 100;
+
+#[derive(PartialEq)]
+enum Compaction {
+    Done,
+    Failed,
+    Refused,
+}
 
 type Request = (
     Vec<ChatMessage>,
@@ -203,7 +211,11 @@ impl Turn<'_> {
         cfg
     }
 
-    async fn compact_in_place(&self, system: &ChatMessage, reason: &str) -> Result<bool, Stop> {
+    async fn compact_in_place(
+        &self,
+        system: &ChatMessage,
+        reason: &str,
+    ) -> Result<Compaction, Stop> {
         let mut messages = vec![system.clone()];
         messages.extend(self.session.lock().unwrap().context());
         let prefix = match self.request(messages).await {
@@ -267,19 +279,23 @@ impl Turn<'_> {
         &self,
         reason: &str,
         prefix: Option<crate::compact::Prefix>,
-    ) -> Result<bool, Stop> {
+    ) -> Result<Compaction, Stop> {
         let r = self
             .or_cancel(self.inner.compact(self.session, reason, prefix))
             .await?;
-        if let Err(error) = &r {
-            self.inner
-                .emit::<SessionCompactFailed>(SessionCompactFailedParams {
-                    session_id: self.session_id.clone(),
-                    reason: reason.into(),
-                    error: error.clone(),
-                });
-        }
-        Ok(r.is_ok())
+        Ok(match r {
+            Ok(_) => Compaction::Done,
+            Err(e) if e.refused => Compaction::Refused,
+            Err(e) => {
+                self.inner
+                    .emit::<SessionCompactFailed>(SessionCompactFailedParams {
+                        session_id: self.session_id.clone(),
+                        reason: reason.into(),
+                        error: e.message,
+                    });
+                Compaction::Failed
+            }
+        })
     }
 
     async fn or_cancel<T>(&self, f: impl Future<Output = T>) -> Result<T, Stop> {
@@ -362,6 +378,7 @@ impl Turn<'_> {
         let mut overflowed = false;
         let mut futile = false;
         let mut retried_empty = false;
+        let mut continued = 0u32;
         'call: loop {
             self.take_steer()?;
             let system = ChatMessage::System {
@@ -384,8 +401,11 @@ impl Turn<'_> {
                     (over, all)
                 };
                 if over && !futile {
-                    futile = self.compact_in_place(&system, "limit").await?
-                        && self.over_limit(Some(&system), limit);
+                    futile = match self.compact_in_place(&system, "limit").await? {
+                        Compaction::Done => self.over_limit(Some(&system), limit),
+                        Compaction::Refused => true,
+                        Compaction::Failed => false,
+                    };
                 } else {
                     checked = Some(all);
                 }
@@ -489,7 +509,7 @@ impl Turn<'_> {
                             && !overflowed
                             && compact.auto
                             && crate::compact::is_overflow(&e.0)
-                            && self.compact("overflow", None).await? =>
+                            && self.compact("overflow", None).await? == Compaction::Done =>
                     {
                         overflowed = true;
                         continue 'call;
@@ -500,6 +520,7 @@ impl Turn<'_> {
                         let ev = json!({
                             "session_id": self.session_id,
                             "error": e.0,
+                            "response": e.1,
                             "attempt": attempt,
                             "model": served.1,
                         });
@@ -573,7 +594,7 @@ impl Turn<'_> {
                 completion.reasoning,
                 completion.tool_calls,
             );
-            let ev = json!({ "session_id": self.session_id, "content": content, "reasoning": reasoning, "tool_calls": calls, "usage": completion.usage });
+            let ev = json!({ "session_id": self.session_id, "content": content, "reasoning": reasoning, "tool_calls": calls, "usage": completion.usage, "response": completion.response });
             if let Some(ev) = self.turn_hooks("message", ev).await? {
                 content = ev["content"].as_str().unwrap_or_default().to_owned();
                 reasoning = ev["reasoning"].as_str().unwrap_or_default().to_owned();
@@ -584,6 +605,8 @@ impl Turn<'_> {
             overflowed = false;
             let retry = !retried_empty && calls.is_empty() && content.trim().is_empty();
             retried_empty = retry;
+            let reply =
+                (!retry && calls.is_empty() && self.has_hook("settle")).then(|| content.clone());
             self.complete_message(
                 content,
                 reasoning,
@@ -602,8 +625,17 @@ impl Turn<'_> {
                         crate::compact::can_compact(&s, compact.keep)
                     };
                     if can {
-                        self.compact_in_place(&system, "limit").await?;
+                        futile =
+                            self.compact_in_place(&system, "limit").await? == Compaction::Refused;
                     }
+                }
+                if let Some(reply) = reply
+                    && continued < MAX_SETTLE
+                    && !self.session.lock().unwrap().has_steer()
+                    && self.settle(reply, continued).await?
+                {
+                    continued += 1;
+                    continue;
                 }
                 let mut s = self.session.lock().unwrap();
                 if s.has_steer() {
@@ -619,6 +651,7 @@ impl Turn<'_> {
             while i < calls.len() {
                 if self.cancel.is_cancelled() {
                     for skipped in &calls[i..] {
+                        self.tool_end(skipped, CANCELLED, true, 0);
                         self.record(ChatMessage::Tool {
                             call_id: skipped.id.clone(),
                             content: CANCELLED.into(),
@@ -679,6 +712,7 @@ impl Turn<'_> {
                         is_error,
                         duration_ms: Some(duration_ms),
                     });
+                    self.tool_end(call, &output, is_error, duration_ms);
                     (output, is_error, images, duration_ms)
                 }))
                 .await;
@@ -713,6 +747,53 @@ impl Turn<'_> {
                 return Err(Stop::Cancelled);
             }
         }
+    }
+
+    async fn settle(&self, content: String, continued: u32) -> Result<bool, Stop> {
+        let ev = json!({
+            "session_id": self.session_id,
+            "turn_id": self.turn_id,
+            "content": content,
+            "continued": continued,
+        });
+        let Some(ev) = self.safe_hooks("settle", ev).await? else {
+            return Ok(false);
+        };
+        let Some(text) = ev["continue"].as_str().filter(|t| !t.trim().is_empty()) else {
+            return Ok(false);
+        };
+        if self.cancel.is_cancelled() {
+            return Err(Stop::Cancelled);
+        }
+        let source = ev["source"].as_str().unwrap_or("settle");
+        self.session.lock().unwrap().enqueue_with_images(
+            text.to_owned(),
+            bone_proto::methods::QueueMode::Steer,
+            Vec::new(),
+            Some(source.to_owned()),
+        );
+        Ok(true)
+    }
+
+    fn tool_end(&self, call: &ToolCall, output: &str, is_error: bool, duration_ms: u64) {
+        let Some(s) = (self.rt.scripting.as_deref()).filter(|s| s.has_hook("tool_end")) else {
+            return;
+        };
+        let arguments =
+            parse_args(&call.arguments).unwrap_or_else(|_| Value::String(call.arguments.clone()));
+        s.fire(
+            "tool_end",
+            json!({
+                "session_id": self.session_id,
+                "turn_id": self.turn_id,
+                "id": call.id,
+                "name": call.name,
+                "arguments": arguments,
+                "output": output,
+                "is_error": is_error,
+                "duration_ms": duration_ms,
+            }),
+        );
     }
 
     fn take_steer(&self) -> Result<(), Stop> {
@@ -836,11 +917,21 @@ impl Turn<'_> {
             Err(Refused::Cancelled) => return (CANCELLED.into(), true, Vec::new()),
         }
 
+        let watch = (self.rt.scripting.clone())
+            .filter(|s| s.has_hook("tool_output"))
+            .map(|s| {
+                let ev = json!({ "session_id": self.session_id, "turn_id": self.turn_id, "id": call.id, "name": call.name });
+                Arc::new(OutputHook::new(s, ev))
+            });
         let output: crate::tools::OutputSink = {
             let events = self.inner.events.clone();
             let (session_id, turn_id, call_id) =
                 (self.session_id.clone(), self.turn_id, call.id.clone());
+            let watch = watch.clone();
             Arc::new(move |text: &str| {
+                if let Some(w) = &watch {
+                    w.push(text);
+                }
                 let _ = events.send(crate::Event::new::<ToolOutput>(ToolOutputParams {
                     session_id: session_id.clone(),
                     turn_id,
@@ -903,12 +994,18 @@ impl Turn<'_> {
             biased;
             r = tool.call_with_images(args, &ctx) => r,
             _ = grace => {
+                if let Some(w) = &watch {
+                    w.flush();
+                }
                 if let Some(s) = self.rt.scripting.as_deref() {
                     s.cancel_session(&self.session_id);
                 }
                 return ("Cancelled by the user while running.".into(), true, Vec::new());
             }
         };
+        if let Some(w) = &watch {
+            w.flush();
+        }
         let (output, is_error, images) = match result.and_then(|response| {
             let mut images = response
                 .images
@@ -969,6 +1066,47 @@ fn stream_hooks(
         }
     });
     tx
+}
+
+struct OutputHook {
+    scripting: Arc<crate::scripting::Scripting>,
+    event: Value,
+    pending: std::sync::Mutex<(String, std::time::Instant)>,
+}
+
+impl OutputHook {
+    fn new(scripting: Arc<crate::scripting::Scripting>, event: Value) -> Self {
+        let stale = std::time::Instant::now()
+            .checked_sub(STREAM_BATCH)
+            .unwrap_or_else(std::time::Instant::now);
+        Self {
+            scripting,
+            event,
+            pending: std::sync::Mutex::new((String::new(), stale)),
+        }
+    }
+
+    fn push(&self, text: &str) {
+        let mut p = self.pending.lock().unwrap();
+        p.0.push_str(text);
+        if p.1.elapsed() >= STREAM_BATCH {
+            self.send(&mut p);
+        }
+    }
+
+    fn flush(&self) {
+        self.send(&mut self.pending.lock().unwrap());
+    }
+
+    fn send(&self, p: &mut (String, std::time::Instant)) {
+        p.1 = std::time::Instant::now();
+        if p.0.is_empty() {
+            return;
+        }
+        let mut ev = self.event.clone();
+        ev["text"] = Value::String(std::mem::take(&mut p.0));
+        self.scripting.fire("tool_output", ev);
+    }
 }
 
 fn sort_keys(v: &mut Value) {

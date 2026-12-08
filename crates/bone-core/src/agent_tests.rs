@@ -20,6 +20,7 @@ enum Step {
     Gate(Arc<tokio::sync::Notify>, Completion),
     Hang(String),
     Fail(String),
+    Error(ProviderError),
 }
 
 #[derive(Default)]
@@ -69,7 +70,8 @@ impl Provider for Scripted {
                     on_delta(Delta::Text(text));
                     std::future::pending().await
                 }
-                Step::Fail(msg) => Err(ProviderError(msg)),
+                Step::Fail(msg) => Err(ProviderError::new(msg)),
+                Step::Error(e) => Err(e),
             }
         })
     }
@@ -853,6 +855,38 @@ async fn request_error_hooks_can_retry() {
     );
     let t = h.transcript().await;
     assert_eq!(tool_result(&t[2]).0, "1:overloaded,2:still overloaded");
+}
+
+#[tokio::test]
+async fn a_request_error_hook_sees_the_http_response() {
+    let response = crate::provider::HttpResponse {
+        status: 429,
+        headers: [("retry-after".to_owned(), "0".to_owned())].into(),
+    };
+    let mut h = Harness::with_lua(
+        r#"
+        bone.hook("request_error", function(ev)
+          local r = ev.response
+          bone.state.save("failed", { status = r and r.status, after = r and r.headers["retry-after"] })
+          if r and r.status == 429 then return { retry = tonumber(r.headers["retry-after"]) * 1000 } end
+        end)
+        "#,
+        vec![
+            Step::Error(ProviderError("HTTP 429: slow down".into(), Some(response))),
+            text("ok"),
+        ],
+    )
+    .await;
+    h.start("go").await;
+    assert_eq!(
+        h.until::<TurnFinished>().await.outcome,
+        TurnOutcome::Completed
+    );
+    let saved = file_text(&h._data.path().join("state/core/failed.json")).await;
+    assert!(
+        saved.contains("\"status\": 429") && saved.contains("\"after\": \"0\""),
+        "{saved}"
+    );
 }
 
 #[tokio::test]
@@ -2408,4 +2442,250 @@ async fn adding_a_second_provider_keeps_the_first_as_default() {
         current_model(&h, &h.session_id).await,
         ("x".into(), "m".into())
     );
+}
+
+#[tokio::test]
+async fn a_settle_hook_keeps_the_turn_going() {
+    let mut h = Harness::with_lua(
+        r#"
+        bone.hook("settle", function(ev)
+          if ev.continued == 0 then
+            return { continue = "check again: " .. ev.content, source = "goal" }
+          end
+          bone.state.save("settled", { continued = ev.continued, content = ev.content })
+        end)
+        "#,
+        vec![text("first"), text("second")],
+    )
+    .await;
+    h.start("go").await;
+    h.until::<TurnFinished>().await;
+    let t = h.transcript().await;
+    assert_eq!(t.len(), 4, "{t:#?}");
+    assert_eq!(
+        t[2],
+        ChatMessage::User {
+            content: "check again: first".into(),
+            images: Vec::new(),
+            source: Some("goal".into()),
+        }
+    );
+    assert!(matches!(&t[3], ChatMessage::Assistant { content, .. } if content == "second"));
+    let settled = file_text(&h._data.path().join("state/core/settled.json")).await;
+    assert!(
+        settled.contains("\"continued\": 1") && settled.contains("second"),
+        "{settled}"
+    );
+}
+
+#[tokio::test]
+async fn a_compact_hook_refuses_or_writes_the_summary() {
+    let mut h = Harness::with_lua(
+        r#"
+        bone.hook("compact", function(ev)
+          if #ev.messages == 2 then return { deny = "not yet" } end
+          return { summary = "mine: " .. #ev.messages .. " messages, " .. ev.reason }
+        end)
+        bone.hook("compacted", function(ev) bone.state.save("compacted", ev) end)
+        "#,
+        vec![text("a1"), text("a2")],
+    )
+    .await;
+    h.start("q1").await;
+    h.until::<TurnFinished>().await;
+    assert_eq!(h.compact(false).await.unwrap_err().message, "not yet");
+    h.start("q2").await;
+    h.until::<TurnFinished>().await;
+    h.compact(false).await.unwrap();
+    let session = h.core.inner.session(&h.session_id).unwrap();
+    let summary = session
+        .lock()
+        .unwrap()
+        .summary
+        .as_ref()
+        .unwrap()
+        .text
+        .clone();
+    assert_eq!(summary, "mine: 4 messages, manual");
+    assert_eq!(h.provider.seen.lock().unwrap().len(), 2);
+    let compacted = file_text(&h._data.path().join("state/core/compacted.json")).await;
+    assert!(compacted.contains("\"reason\": \"manual\""), "{compacted}");
+}
+
+#[tokio::test]
+async fn tool_end_and_tool_output_hooks_watch_every_call() {
+    let mut h = Harness::with_lua(
+        r#"
+        local ends, out = {}, ""
+        bone.hook("tool_output", function(ev)
+          if ev.id == "c1" then out = out .. ev.text end
+        end)
+        bone.hook("tool_end", function(ev)
+          ends[#ends + 1] = ev.name .. ":" .. tostring(ev.is_error) .. ":" .. (ev.id == "c1" and out or "")
+          if #ends == 2 then bone.state.save("tools", { ends = ends }) end
+        end)
+        "#,
+        vec![
+            calls(&[
+                ("c1", "shell", json!({"command": "echo hello-hooks"})),
+                ("c2", "nope", json!({})),
+            ]),
+            text("done"),
+        ],
+    )
+    .await;
+    h.start("go").await;
+    h.until::<TurnFinished>().await;
+    let tools = file_text(&h._data.path().join("state/core/tools.json")).await;
+    let v: Value = serde_json::from_str(&tools).unwrap();
+    let ends = v["ends"].as_array().unwrap();
+    assert!(
+        ends[0]
+            .as_str()
+            .is_some_and(|e| e.starts_with("shell:false:") && e.contains("hello-hooks")),
+        "{tools}"
+    );
+    assert_eq!(ends[1], "nope:true:", "{tools}");
+}
+
+#[tokio::test]
+async fn the_message_hook_sees_the_http_response() {
+    let response = crate::provider::HttpResponse {
+        status: 200,
+        headers: [("x-ratelimit-remaining".to_owned(), "41".to_owned())].into(),
+    };
+    let mut h = Harness::with_lua(
+        r#"
+        bone.hook("message", function(ev)
+          bone.state.save("response", { status = ev.response.status, left = ev.response.headers["x-ratelimit-remaining"] })
+        end)
+        "#,
+        vec![Step::Reply(Completion {
+            content: "hi".into(),
+            response: Some(response),
+            ..Default::default()
+        })],
+    )
+    .await;
+    h.start("go").await;
+    h.until::<TurnFinished>().await;
+    let saved = file_text(&h._data.path().join("state/core/response.json")).await;
+    assert!(
+        saved.contains("\"status\": 200") && saved.contains("\"left\": \"41\""),
+        "{saved}"
+    );
+}
+
+#[tokio::test]
+async fn settle_stops_at_its_cap_and_a_refusal_fails_the_turn() {
+    let cap = crate::agent::MAX_SETTLE;
+    let mut steps: Vec<Step> = (0..=cap).map(|i| text(&format!("r{i}"))).collect();
+    steps.push(text("deny me"));
+    let mut h = Harness::with_lua(
+        r#"
+        bone.hook("settle", function(ev)
+          if ev.content == "deny me" then return { deny = "not done" } end
+          return { continue = "more" }
+        end)
+        "#,
+        steps,
+    )
+    .await;
+    h.start("go").await;
+    assert_eq!(
+        h.until::<TurnFinished>().await.outcome,
+        TurnOutcome::Completed
+    );
+    let t = h.transcript().await;
+    assert_eq!(t.len(), 2 + 2 * cap as usize);
+    assert!(
+        matches!(t.last(), Some(ChatMessage::Assistant { content, .. }) if *content == format!("r{cap}"))
+    );
+    h.start("again").await;
+    assert_eq!(
+        h.until::<TurnFinished>().await.outcome,
+        TurnOutcome::Failed {
+            message: "not done".into()
+        }
+    );
+}
+
+#[tokio::test]
+async fn a_refused_limit_compaction_waits_for_the_next_turn() {
+    let mut h = Harness::with_lua(
+        r#"
+        bone.config.compact = { keep = 1, limit = 1 }
+        local n = 0
+        bone.hook("compact", function(ev)
+          n = n + 1
+          bone.state.save("compact", { n = n })
+          if n == 1 then return { deny = "not now" } end
+          return { summary = "", prompt = "" }
+        end)
+        "#,
+        vec![
+            text("a1"),
+            calls(&[("b1", "read", json!({}))]),
+            text("a2"),
+            calls(&[("b2", "read", json!({}))]),
+            text("SUM"),
+            text("a3"),
+        ],
+    )
+    .await;
+    h.start("q1").await;
+    h.until::<TurnFinished>().await;
+    h.start("q2").await;
+    loop {
+        let e = h.next().await;
+        assert!(
+            e.method != SessionCompactFailed::METHOD && e.method != SessionCompacted::METHOD,
+            "{}",
+            e.method
+        );
+        if e.method == TurnFinished::METHOD {
+            break;
+        }
+    }
+    let state = h._data.path().join("state/core/compact.json");
+    assert!(file_text(&state).await.contains("\"n\": 1"));
+    h.start("q3").await;
+    assert_eq!(h.until::<SessionCompacted>().await.reason, "limit");
+    h.until::<TurnFinished>().await;
+    let session = h.core.inner.session(&h.session_id).unwrap();
+    let summary = (session.lock().unwrap().summary.as_ref()).map(|s| s.text.clone());
+    assert_eq!(summary.as_deref(), Some("SUM"));
+}
+
+#[tokio::test]
+async fn tool_output_reaches_its_hook_when_the_tool_is_cancelled() {
+    let mut h = Harness::with_lua(
+        r#"
+        local out = ""
+        bone.hook("tool_output", function(ev) out = out .. ev.text end)
+        bone.hook("tool_end", function(ev)
+          bone.state.save("cancelled", { out = out, output = ev.output })
+        end)
+        "#,
+        vec![calls(&[(
+            "c1",
+            "shell",
+            json!({"command": "printf 'a\\n'; ls / >/dev/null; printf 'b\\n'; exec tail -f /dev/null"}),
+        )])],
+    )
+    .await;
+    h.start("go").await;
+    let mut seen = String::new();
+    while !seen.contains('b') {
+        seen.push_str(&h.until::<ToolOutput>().await.text);
+    }
+    h.cancel().await;
+    assert_eq!(
+        h.until::<TurnFinished>().await.outcome,
+        TurnOutcome::Cancelled
+    );
+    let saved = file_text(&h._data.path().join("state/core/cancelled.json")).await;
+    let v: Value = serde_json::from_str(&saved).unwrap();
+    assert_eq!(v["out"], "a\nb\n", "{saved}");
+    assert_eq!(v["output"], "Cancelled by the user while running.");
 }

@@ -700,7 +700,7 @@ impl Core {
                 let done = if p.clear {
                     self.inner.clear_compaction(&session)
                 } else {
-                    self.inner.compact(&session, "manual", None).await
+                    (self.inner.compact(&session, "manual", None).await).map_err(|e| e.message)
                 };
                 done.map(|d| serde_json::to_value(d).unwrap_or_default())
                     .map_err(|e| RpcError::new(RpcError::INVALID_PARAMS, e))

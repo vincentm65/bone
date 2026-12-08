@@ -1,6 +1,6 @@
 use bone_proto::methods::{SessionCompacted, SessionCompactedParams};
 use bone_proto::types::{ChatMessage, ToolCall};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::Inner;
 use crate::config::CompactConfig;
@@ -495,6 +495,26 @@ pub(crate) fn tokens(s: &Session, messages: &[ChatMessage]) -> u64 {
     .round() as u64
 }
 
+pub(crate) struct CompactError {
+    pub(crate) message: String,
+    pub(crate) refused: bool,
+}
+
+impl From<String> for CompactError {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            refused: false,
+        }
+    }
+}
+
+impl From<&str> for CompactError {
+    fn from(message: &str) -> Self {
+        message.to_owned().into()
+    }
+}
+
 struct Plan {
     from: usize,
     cut: usize,
@@ -684,7 +704,7 @@ impl Inner {
         session: &SessionHandle,
         reason: &str,
         prefix: Option<Prefix>,
-    ) -> Result<SessionCompactedParams, String> {
+    ) -> Result<SessionCompactedParams, CompactError> {
         let cfg = self.compact_config();
         let (session_id, plan, generation, messages_len, pin, kept, standing, ask) = {
             let mut s = session.lock().unwrap();
@@ -726,12 +746,40 @@ impl Inner {
             source: Some("compact"),
         };
         let mut text = String::new();
-        if let Some(p) = prefix.filter(|_| cfg.provider.is_none()) {
+        let mut prompt = cfg.prompt.clone();
+        if let Some(s) = rt.scripting.as_deref().filter(|s| s.has_hook("compact")) {
+            let ev = json!({
+                "session_id": session_id,
+                "reason": reason,
+                "messages": plan.input,
+                "kept": messages_len.saturating_sub(plan.cut),
+                "prompt": prompt,
+            });
+            let out = s.hooks("compact", ev).await;
+            if let Some(why) = out.deny {
+                return Err(CompactError {
+                    message: why,
+                    refused: true,
+                });
+            }
+            if let Some(p) = out.event["prompt"]
+                .as_str()
+                .filter(|p| !p.trim().is_empty())
+            {
+                prompt = Some(p.to_owned());
+            }
+            if let Some(summary) =
+                (out.event["summary"].as_str()).filter(|t| !take_standing(t).text.is_empty())
+            {
+                text = summary.trim().to_owned();
+            }
+        }
+        if let Some(p) = prefix.filter(|_| cfg.provider.is_none() && text.is_empty()) {
             let mut messages = p.messages;
             messages.push(ChatMessage::User {
                 content: format!(
                     "{}{ask}",
-                    in_place_instruction(cfg.prompt.as_deref(), kept.as_deref())
+                    in_place_instruction(prompt.as_deref(), kept.as_deref())
                 ),
                 images: Vec::new(),
                 source: None,
@@ -766,7 +814,7 @@ older, so quote the findings and the remaining work exactly. Do not list tool na
             };
             let mut messages = vec![
                 ChatMessage::System {
-                    content: cfg.prompt.clone().unwrap_or_else(|| PROMPT.into()),
+                    content: prompt.unwrap_or_else(|| PROMPT.into()),
                 },
                 ChatMessage::User {
                     content: format!("{}\n\n{note}{ask}", render(&plan.input)),
@@ -817,6 +865,9 @@ older, so quote the findings and the remaining work exactly. Do not list tool na
         };
         drop(s);
         self.emit::<SessionCompacted>(done.clone());
+        if let Some(s) = rt.scripting.as_deref() {
+            s.fire("compacted", serde_json::to_value(&done).unwrap_or_default());
+        }
         Ok(done)
     }
 

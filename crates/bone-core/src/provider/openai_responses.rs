@@ -14,11 +14,14 @@ pub(super) async fn stream(
     let url = format!("{}/responses", super::base_url(config));
     let (body, headers) = configured(request_body(config, &req), bearer(config), config);
     let mut acc = Accumulator::default();
-    post_events(http, &url, &headers, &body, |d| {
+    let (_, response) = post_events(http, &url, &headers, &body, |d| {
         acc.apply(d, &mut *on_delta)
     })
     .await?;
-    acc.finish(&config.model)
+    Ok(Completion {
+        response: Some(response),
+        ..acc.finish(&config.model)?
+    })
 }
 
 fn request_body(config: &ProviderConfig, req: &CompletionRequest<'_>) -> Value {
@@ -198,7 +201,7 @@ impl Accumulator {
             return Ok(true);
         }
         let ev: Value = serde_json::from_str(data)
-            .map_err(|e| ProviderError(format!("bad stream event ({e}): {data}")))?;
+            .map_err(|e| ProviderError::new(format!("bad stream event ({e}): {data}")))?;
         let text = || {
             ev["delta"]
                 .as_str()
@@ -207,7 +210,10 @@ impl Accumulator {
         };
         match ev["type"].as_str().unwrap_or_default() {
             _ if ev["error"].is_object() && ev["type"].is_null() => {
-                return Err(ProviderError(format!("provider error: {}", ev["error"])));
+                return Err(ProviderError::new(format!(
+                    "provider error: {}",
+                    ev["error"]
+                )));
             }
             "response.output_text.delta" => {
                 if let Some(t) = text() {
@@ -234,7 +240,7 @@ impl Accumulator {
             "response.incomplete" => {
                 let reason = &ev["response"]["incomplete_details"]["reason"];
                 let reason = reason.as_str().unwrap_or("no reason given");
-                return Err(ProviderError(format!("response incomplete: {reason}")));
+                return Err(ProviderError::new(format!("response incomplete: {reason}")));
             }
             "response.completed" => {
                 self.completed = true;
@@ -255,9 +261,9 @@ impl Accumulator {
             }
             "response.failed" => {
                 let err = &ev["response"]["error"];
-                return Err(ProviderError(format!("provider error: {err}")));
+                return Err(ProviderError::new(format!("provider error: {err}")));
             }
-            "error" => return Err(ProviderError(format!("provider error: {ev}"))),
+            "error" => return Err(ProviderError::new(format!("provider error: {ev}"))),
             _ => {}
         }
         Ok(false)
@@ -265,7 +271,7 @@ impl Accumulator {
 
     fn finish(mut self, model: &str) -> Result<Completion, ProviderError> {
         if !self.completed {
-            return Err(ProviderError(
+            return Err(ProviderError::new(
                 "the stream ended before the response completed".into(),
             ));
         }
@@ -309,6 +315,7 @@ impl Accumulator {
                 prefix: None,
                 field: None,
             }),
+            response: None,
         })
     }
 }

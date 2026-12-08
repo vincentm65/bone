@@ -821,21 +821,28 @@ async fn a_final_event_without_a_blank_line_is_still_used() {
         let completion = chat_raw(&body).await.unwrap();
         assert_eq!(completion.content, "tail", "{body}");
     }
-    let empty = chat_raw("data: [DONE]").await.unwrap();
+    let mut empty = chat_raw("data: [DONE]").await.unwrap();
+    assert_eq!(empty.response.take().map(|r| r.status), Some(200));
     assert_eq!(empty, Completion::default());
 }
 
 #[tokio::test]
 async fn client_errors_are_reported_with_the_body_and_not_retried() {
     for status in [400, 401, 404, 422] {
-        let server = serve(vec![Reply::status(status, "bad things\n"), ok_reply()]).await;
+        let mut reply = Reply::status(status, "bad things\n");
+        reply.headers.push(("x-request-id".into(), "req-7".into()));
+        let server = serve(vec![reply, ok_reply()]).await;
         let (result, _) = run(
             config(&server.url, "completions", json!({})),
             &[user("hi")],
             &[],
         )
         .await;
-        let err = result.unwrap_err().to_string();
+        let err = result.unwrap_err();
+        let response = err.1.as_ref().expect("the HTTP response");
+        assert_eq!(response.status, status);
+        assert_eq!(response.headers["x-request-id"], "req-7");
+        let err = err.to_string();
         assert!(err.starts_with(&format!("HTTP {status} ")), "{err}");
         assert!(err.ends_with(": bad things"), "{err}");
         assert_eq!(server.seen().len(), 1, "{status} was retried");

@@ -653,7 +653,7 @@ impl crate::provider::Provider for LuaProvider {
     ) -> BoxFuture<'a, Result<crate::provider::Completion, crate::provider::ProviderError>> {
         use crate::provider::{Delta, ProviderError};
         Box::pin(async move {
-            let err = |e: String| ProviderError(format!("{} provider: {e}", self.kind));
+            let err = |e: String| ProviderError::new(format!("{} provider: {e}", self.kind));
             let request = json!({
                 "messages": req.messages,
                 "tools": req.tools,
@@ -765,6 +765,7 @@ fn completion(v: &Json) -> Result<crate::provider::Completion, String> {
         tool_calls,
         usage,
         reasoning_state: None,
+        response: None,
     })
 }
 

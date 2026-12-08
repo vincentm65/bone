@@ -37,11 +37,24 @@ pub struct Completion {
     pub tool_calls: Vec<ToolCall>,
     pub usage: Option<Usage>,
     pub reasoning_state: Option<ReasoningState>,
+    pub response: Option<HttpResponse>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub struct HttpResponse {
+    pub status: u16,
+    pub headers: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
-pub struct ProviderError(pub String);
+pub struct ProviderError(pub String, pub Option<HttpResponse>);
+
+impl ProviderError {
+    pub fn new(message: String) -> Self {
+        Self(message, None)
+    }
+}
 
 pub type DeltaSink<'a> = &'a mut (dyn FnMut(Delta) + Send);
 
@@ -66,7 +79,7 @@ impl Provider for Unconfigured {
         _on_delta: DeltaSink<'a>,
     ) -> BoxFuture<'a, Result<Completion, ProviderError>> {
         Box::pin(async {
-            Err(ProviderError(
+            Err(ProviderError::new(
                 "no model provider is configured: run /setup (or add one to core.lua)".into(),
             ))
         })
