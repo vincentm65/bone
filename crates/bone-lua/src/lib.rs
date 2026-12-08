@@ -739,12 +739,7 @@ pub fn tui_libraries(config_dir: &Path) -> Vec<String> {
 
 pub fn library_entry(app: &str, base: &str) -> String {
     let file = if base == "bare" { "bare" } else { "defaults" };
-    format!(
-        "-- This library starts from bone's built-in {ui} UI, run by the line below\n\
-         -- (always the version of bone in use). Put your changes after it.\n\
-         bone.builtin(\"{app}/{file}.lua\")\n",
-        ui = if base == "bare" { "bare" } else { "standard" },
-    )
+    format!("bone.builtin(\"{app}/{file}.lua\")\n")
 }
 
 pub fn create_tui_library(
