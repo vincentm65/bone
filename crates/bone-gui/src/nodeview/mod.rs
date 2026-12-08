@@ -306,7 +306,6 @@ pub(in crate::nodeview) fn needs_key(p: &Placed) -> bool {
         || s.focus.is_some()
         || s.focusable == Some(true)
         || s.tooltip.is_some()
-        || s.role.is_some()
         || s.transition.is_some()
         || s.block_input
         || s.autofocus

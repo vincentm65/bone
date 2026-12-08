@@ -120,19 +120,6 @@ impl Easing {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Role {
-    Button,
-    Link,
-    Checkbox,
-    Radio,
-    Option,
-    Image,
-    Dialog,
-    Text,
-    None,
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum ScrollbarShow {
     #[default]
@@ -261,7 +248,6 @@ pub struct Style {
     pub block_input: bool,
     pub focusable: Option<bool>,
     pub autofocus: bool,
-    pub role: Option<Role>,
     pub key_guard: f32,
     pub window_control: Option<WindowControl>,
     pub shadows: Vec<Shadow>,
@@ -626,10 +612,6 @@ names! {
     Justify { "start" => Start, "center" => Center, "end" => End, "between" => Between }
     BorderStyle { "solid" => Solid, "dashed" => Dashed, "dotted" => Dotted }
     Overflow { "visible" => Visible, "hidden" => Hidden, "scroll" => Scroll }
-    Role {
-        "button" => Button, "link" => Link, "checkbox" => Checkbox, "radio" => Radio,
-        "option" => Option, "image" => Image, "dialog" => Dialog, "text" => Text, "none" => None
-    }
     Fit { "contain" => Contain, "cover" => Cover, "fill" => Fill, "none" => None }
     TextAlign { "left" => Left, "center" => Center, "right" => Right }
     Easing {
@@ -1096,7 +1078,6 @@ pub fn parse(
             .unwrap_or(0.0)
             .clamp(0.0, 86_400_000.0),
         window_control: p.choice("window_control")?,
-        role: p.choice("role")?,
         shadows: shadows(&p, colors)?,
     };
     let handlers = Handlers {
