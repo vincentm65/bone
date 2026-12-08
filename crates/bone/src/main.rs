@@ -135,6 +135,12 @@ fn tune_malloc() {
 #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
 fn tune_malloc() {}
 
+fn time_locale() {
+    // SAFETY: setlocale changes process-wide state that other threads read, and main
+    // calls this before any thread starts; the empty C string outlives the call.
+    unsafe { libc::setlocale(libc::LC_TIME, c"".as_ptr()) };
+}
+
 fn default_home() {
     if cfg!(windows)
         && std::env::var_os("HOME").is_none_or(|h| h.is_empty())
@@ -166,6 +172,7 @@ fn main() -> ExitCode {
         bone_lua::sys::set_no_console();
     }
     tune_malloc();
+    time_locale();
     if std::env::args_os().len() == 2
         && std::env::args_os()
             .nth(1)

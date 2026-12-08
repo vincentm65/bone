@@ -1,7 +1,6 @@
 local M = {}
 local kinds = { "user", "reasoning", "assistant", "tool", "notice" }
 
-os.setlocale("", "time")
 local probe = 1700003200
 local marker = os.date("%p", probe)
 local clock = marker ~= "" and os.date("%X", probe):find(marker, 1, true) and "%I:%M %p" or "%H:%M"
