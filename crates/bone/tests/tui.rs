@@ -116,31 +116,6 @@ async fn standard_ui_without_plugins() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn init_templates_load() {
-    let init = tempfile::tempdir().unwrap();
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_bone"))
-        .arg("--init")
-        .env("BONE_CONFIG_DIR", init.path())
-        .output()
-        .unwrap();
-    assert!(out.status.success());
-    let read = |name: &str| std::fs::read_to_string(init.path().join(name)).unwrap();
-    let bone = Bone::setup()
-        .no_provider()
-        .core_lua(&read("core.lua"))
-        .tui_lua(&read("tui.lua"))
-        .env("BONE_BASE_URL", "http://127.0.0.1:9/v1")
-        .env("BONE_MODEL", "m")
-        .start()
-        .await;
-    let mut tui = bone.tui().await;
-    let screen = tui.wait_text("New session.").await;
-    assert!(!screen.to_lowercase().contains("error"), "{screen}");
-    tui.send("/where");
-    tui.wait_text("new session (not started yet)").await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn settings_survive_a_restart() {
     let bone = Bone::setup()
         .tui_lua(

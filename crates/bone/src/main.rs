@@ -14,7 +14,6 @@ const USAGE: &str = "\
 usage: bone [-r [ID]] [--connect [PATH]]
        bone --gui [--connect [PATH]]
        bone --headless [--listen [PATH]]
-       bone --init
 
   (no options)      open the TUI on the server at the default PATH if one
                     is running; otherwise start the core as a process of
@@ -31,7 +30,6 @@ usage: bone [-r [ID]] [--connect [PATH]]
                     (how the TUI and the GUI start their shared core)
   --listen [PATH]   with --headless: serve on a Unix socket (a named pipe on
                     Windows) instead of stdio
-  --init            write starter core.lua and tui.lua (never overwrites)
   -h, --help        show this help
   -V, --version     show the version
 
@@ -53,7 +51,6 @@ Environment variables override core.lua for one run:
 
 #[derive(Debug, PartialEq)]
 enum Mode {
-    Init,
     Stdio,
     Listen {
         path: PathBuf,
@@ -74,14 +71,12 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Option<Mode>, St
     let mut listen = None;
     let mut connect = None;
     let mut resume = None;
-    let mut init = false;
     let mut gui = false;
     let mut exit_idle = false;
     while let Some(arg) = args.next() {
         let mut value = || args.next_if(|a| !a.starts_with('-'));
         match arg.as_str() {
             "--headless" => headless = true,
-            "--init" => init = true,
             "--gui" => gui = true,
             "--listen" => listen = Some(value().map_or_else(default_socket_path, PathBuf::from)),
             "--exit-idle" => exit_idle = true,
@@ -97,9 +92,6 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Option<Mode>, St
             }
             other => return Err(format!("unknown argument {other:?}")),
         }
-    }
-    if init {
-        return Ok(Some(Mode::Init));
     }
     if headless {
         if gui {
@@ -286,45 +278,12 @@ fn version() -> String {
     }
 }
 
-const TEMPLATES: &[(&str, &str)] = &[
-    ("core.lua", include_str!("../templates/core.lua")),
-    ("tui.lua", include_str!("../templates/tui.lua")),
-];
-
-fn init_config(dir: &Path) -> StartupResult<()> {
-    std::fs::create_dir_all(dir)
-        .map_err(|e| (1, format!("cannot create {}: {e}", dir.display())))?;
-    for (name, body) in TEMPLATES {
-        let path = dir.join(name);
-        if path.exists() {
-            println!("kept    {} (already exists)", path.display());
-            continue;
-        }
-        std::fs::write(&path, body)
-            .map_err(|e| (1, format!("cannot write {}: {e}", path.display())))?;
-        println!("created {}", path.display());
-    }
-    println!(
-        "Next: pick a provider in {}, then run bone.",
-        dir.join("core.lua").display()
-    );
-    Ok(())
-}
-
 type StartupResult<T> = Result<T, (u8, String)>;
 
 fn server(config_dir: &Path) -> StartupResult<Server> {
     scripting::load(config_dir)
         .map(|loaded| Server::new(Arc::new(Core::from_loaded(loaded))))
-        .map_err(|mut why| {
-            if !config_dir.join("core.lua").exists() {
-                why += &format!(
-                    "\nRun `bone --init` to create a starter config in {}.",
-                    config_dir.display()
-                );
-            }
-            (2, why)
-        })
+        .map_err(|why| (2, why))
 }
 
 async fn wait_idle(mut count: tokio::sync::watch::Receiver<usize>, listener: &Listener) {
@@ -408,7 +367,6 @@ async fn spawn_core(path: &Path) -> StartupResult<Connection> {
 
 async fn run(mode: Mode, config_dir: PathBuf) -> StartupResult<()> {
     match mode {
-        Mode::Init => init_config(&config_dir)?,
         Mode::Stdio => server(&config_dir)?.serve_stdio().await,
         Mode::Listen { path, exit_idle } => {
             let listener = Listener::bind(&path)
@@ -593,7 +551,6 @@ mod tests {
             }))
         );
         assert!(parse(&["--listen"]).is_err());
-        assert_eq!(parse(&["--init"]), Ok(Some(Mode::Init)));
         assert!(parse(&["--headless", "-r"]).is_err());
         assert!(parse(&["--headless", "--bogus"]).is_err());
     }

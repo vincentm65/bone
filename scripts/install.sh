@@ -46,4 +46,3 @@ case ":$PATH:" in
   *":$dir:"*) ;;
   *) echo "note: $dir is not on your PATH" ;;
 esac
-[ -e "${BONE_CONFIG_DIR:-$HOME/.bone}/core.lua" ] || echo "next: $name --init"

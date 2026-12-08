@@ -150,7 +150,6 @@ Options are set in `~/.bone/tui.lua` (`bone.o.tool_detail = "rows"`). What you c
 bone [-r [ID]] [--connect [PATH]]   TUI (on the shared core, or the server you name)
 bone --gui [--connect [PATH]]       the desktop app, on the same core
 bone --headless [--listen [PATH]]   core only, on stdio or a local socket/named pipe
-bone --init                         starter ~/.bone/core.lua and tui.lua
 ```
 
 Without `--connect`, the TUI and the GUI share one core on the default socket:
