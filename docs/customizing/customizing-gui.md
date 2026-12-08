@@ -283,13 +283,6 @@ under it. `bone.gui.focus(id)` gives a node or text input the keyboard
 text input that has it. Keymaps (`bone.keymap`) still apply to everything a focused node does
 not take.
 
-### Roles
-
-`role` says what a node is: `"button"`, `"link"`, `"checkbox"`, `"radio"`,
-`"option"` (one of a set to choose from, such as a list entry), `"image"`,
-`"dialog"`, `"text"` or `"none"`. `widgets.press` sets one. The desktop app
-has no screen reader support, so a role changes nothing you see.
-
 ### Scrolling
 
 `overflow = "scroll"` with an `id` is a scrolling column (wheel, a thin bar).

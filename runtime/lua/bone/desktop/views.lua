@@ -109,7 +109,7 @@ local function images(item, out)
       out[#out + 1] = style.finish({
         width = math.max(1, math.floor(w * k)), max_width = "100%", aspect_ratio = w / h, shrink = 1,
         radius = style.radius.md, margin = { #out > 0 and 6 or 0, 0, 0, 0 },
-        cursor = "pointer", on_click = open, role = "image",
+        cursor = "pointer", on_click = open,
         image = { id = image.id, path = image.path, width = w, height = h, fit = "contain" },
       })
     else

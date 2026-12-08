@@ -284,12 +284,12 @@ function M.open(want, keep)
         if disabled then
           return style.finish({
             width = 24, height = 24, justify = "center", align = "center",
-            opacity = 0.3, role = "button", on_click = function() end,
+            opacity = 0.3, on_click = function() end,
             { text = glyph, size = SMALL, hl = "Dim" },
           })
         end
         return widgets.press(style.finish({ width = 24, height = 24, justify = "center", align = "center",
-          { text = glyph, size = SMALL, hl = "Dim" } }), set(by), "button")
+          { text = glyph, size = SMALL, hl = "Dim" } }), set(by))
       end
       return style.finish({
         direction = "row", align = "center", height = 26, shrink = 0,

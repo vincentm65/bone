@@ -399,7 +399,7 @@ function M.header(session, width)
         or " · click to choose where new chats start (/cd)"),
       icons.node("folder", { size = 13, hl = "Dim" }),
       { text = path_tail(path, 30), size = style.size.small, hl = muted, wrap = false, text_overflow = "ellipsis", shrink = 1 },
-    }, function() bone.cmd("/cd") end, "button")
+    }, function() bone.cmd("/cd") end)
   end
   -- The chat's actions, quiet at the right: a menu of what you can do to it.
   bar[#bar + 1] = { grow = 1 }

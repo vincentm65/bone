@@ -90,8 +90,8 @@ function M.node()
       head[#head + 1] = widgets.press({
         text = pg[2] .. " " .. (n > 0 and n or #rows), size = style.size.caption, wrap = false, shrink = 0,
         hl = ui.page == name and "StatusLine" or "Dim", bold = ui.page == name,
-        role = "option", hover = { color = "StatusLine" },
-      }, function() ui.page, ui.sel = name, 1 end, "option", false)
+        hover = { color = "StatusLine" },
+      }, function() ui.page, ui.sel = name, 1 end, nil, false)
     end
   end
   head[#head + 1] = { grow = 1 }
@@ -113,7 +113,7 @@ function M.node()
       bg = on and "Selection" or nil, hover = { bg = "InputBackground" },
       transition = style.motion.slow,
       { text = glyph[1], hl = glyph[2], size = style.size.caption, wrap = false, shrink = 0 },
-    }, function() ui.sel = i; open(r) end, "option", false))
+    }, function() ui.sel = i; open(r) end, nil, false))
     if r.name then
       line[#line + 1] = { text = r.name, hl = live and "Accent" or "Dim", size = style.size.caption, wrap = false,
         text_overflow = "ellipsis", shrink = 1, max_width = "30%", overflow = "hidden" }

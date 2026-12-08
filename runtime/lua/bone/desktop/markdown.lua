@@ -185,7 +185,7 @@ local function picture(src, alt, redraw)
     -- No wider than the text (a phone's is narrow); the height follows.
     return style.finish({
       width = math.max(1, math.floor(w * k)), max_width = "100%", aspect_ratio = w / h, shrink = 1,
-      radius = style.radius.md, cursor = "pointer", role = "image",
+      radius = style.radius.md, cursor = "pointer",
       on_click = function() bone.gui.preview({ id = ref.id, name = name, width = w, height = h }) end,
       image = { id = ref.id, width = w, height = h, fit = "contain" },
     })

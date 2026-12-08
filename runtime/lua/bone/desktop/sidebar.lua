@@ -597,7 +597,6 @@ local function row(i)
     local name = chats.sections[r.section]
     return {
       height = ROW.header, padding = { 12, 0, 2, 0 }, direction = "column", cursor = "pointer",
-      role = "button",
       on_click = function()
         close_catalog()
         if st.query == "" then chats.toggle_folded(r.section) end
@@ -687,7 +686,7 @@ local function row(i)
   return {
     id = r.id and ("sidebar-row:" .. r.id) or nil,
     height = ROW.card, padding = { 2, 0 }, direction = "column",
-    cursor = "pointer", role = "option", tooltip = not menu_open and tip or nil,
+    cursor = "pointer", tooltip = not menu_open and tip or nil,
     on_click = function()
       close_catalog()
       if st.page == "running" then
@@ -771,7 +770,7 @@ local function project_menu()
       bg = on and "Selection" or nil,
       { text = label, size = style.size.caption, hl = on and "Normal" or nil, text_overflow = "ellipsis", grow = 1, shrink = 1 },
       count and { text = tostring(count), size = style.size.micro, hl = "Dim" } or nil,
-    }, function() set_project(cwd) end, "option", not on)
+    }, function() set_project(cwd) end, nil, not on)
   end
   menu[#menu + 1] = item("All projects", #st.all, nil)
   for _, p in ipairs(projects()) do menu[#menu + 1] = item(p.name, p.count, p.cwd) end
@@ -798,7 +797,7 @@ local function context_menu()
       st.context = nil
       fn()
       redraw()
-    end, "option")
+    end)
   end
   item("chat", "Open", function() choose(c.item, true) end)
   item("pin", c.pinned and "Unpin" or "Pin", function() toggle_pin(c.id) take_keys() end)

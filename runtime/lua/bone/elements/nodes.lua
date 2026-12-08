@@ -123,7 +123,7 @@ function kinds.checklist(el, _, F)
   for i, row in ipairs(node) do
     local click = F.press(el, i)
     if click then
-      widgets.press(row, click, "checkbox")
+      widgets.press(row, click)
       target(cursor(row, F.at(el, i)), F, el, i)
       row.radius = style.radius.sm
     end
@@ -187,7 +187,7 @@ function kinds.image(el, ctx, F)
   local room = { math.max(0, math.floor(tonumber(ctx and ctx.width) or 0)),
     math.max(0, math.floor(tonumber(ctx and ctx.height) or 0)) }
   local node = {
-    role = "image", align_self = "center", max_width = "100%",
+    align_self = "center", max_width = "100%",
     radius = style.radius.md, bg = "Selection", overflow = "hidden",
     border = 1, border_color = F.at(el) and "Accent" or "transparent",
     image = { path = el.path and tostring(el.path), fit = "contain",
@@ -202,7 +202,7 @@ function kinds.image(el, ctx, F)
     node.max_height = room[2] > 0 and math.floor(room[2] * 0.8) or nil
   end
   local click = F.press(el)
-  if click then widgets.press(node, click, "image") end
+  if click then widgets.press(node, click) end
   return target(style.finish(node), F, el)
 end
 

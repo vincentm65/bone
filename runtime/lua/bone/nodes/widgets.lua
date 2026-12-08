@@ -1,7 +1,7 @@
 -- The desktop library's widgets: the small pieces its windows are made of,
 -- each a function that returns a node. Whatever answers a press (a button,
--- a tab, a row, a link) also gets the pointer cursor, a name for screen
--- readers, a hover look and a fade, so none of them can be left out. The
+-- a tab, a row, a link) also gets the pointer cursor, a hover look and a
+-- fade, so none of them can be left out. The
 -- sizes, corners and spaces come from bone.nodes.style. An `o` table, where
 -- one is taken, replaces any field of the node it makes.
 local M = {}
@@ -18,12 +18,11 @@ end
 M.extend = extend
 
 --- Make `node` something a press answers: `click` runs, the pointer is a
---- hand, readers hear a `role` (default "button"), and it lightens under the
---- pointer (`hover = false` for no look of its own).
-function M.press(node, click, role, hover)
+--- hand, and it lightens under the pointer (`hover = false` for no look of
+--- its own). The third argument is ignored: callers may still pass one.
+function M.press(node, click, _, hover)
   node.on_click = click
   node.cursor = node.cursor or "pointer"
-  node.role = node.role or role or "button"
   node.transition = node.transition or style.motion.base
   if hover ~= false and node.hover == nil then node.hover = { bg = style.hover() } end
   return style.finish(node)
@@ -73,7 +72,7 @@ end
 function M.link(text, click, o)
   return M.press(extend({
     text = text, hl = "Accent", size = style.size.caption, hover = { opacity = 0.75 },
-  }, o), click, "link")
+  }, o), click)
 end
 
 --- A small label on a tinted chip ("IN USE"). o: hl, bg.
@@ -117,12 +116,12 @@ end
 function M.entry(on, children, click)
   local node = {
     direction = "column", bg = on and "Selection" or nil, radius = style.radius.lg,
-    padding = { 5, 10 }, role = "option",
+    padding = { 5, 10 },
     transition = style.motion.base,
     hover = click and not on and { bg = style.hover() } or nil,
   }
   for _, c in ipairs(children) do node[#node + 1] = c end
-  if click then M.press(node, click, "option", false) end
+  if click then M.press(node, click, nil, false) end
   return style.finish(node)
 end
 
@@ -136,11 +135,11 @@ function M.button(label, click, primary, on, o)
     color = ink, bg = fill, radius = style.radius.lg, padding = { 7, 14 },
     border = 1, border_color = on and (primary and "PromptBorder" or "Muted") or "transparent",
     transition = style.motion.slow, hover = { opacity = 0.85 },
-  }, o), click, "button", false))
+  }, o), click, nil, false))
 end
 
 --- A button that is a glyph, or an icon of bone.nodes.icons by name:
---- `label` names it for readers and in a tooltip.
+--- `label` is its tooltip.
 --- o: box (side, default 22), size (the glyph's or icon's), hl, radius.
 function M.icon_button(glyph, label, click, o)
   o = o or {}
@@ -157,7 +156,7 @@ function M.icon_button(glyph, label, click, o)
   }
   o = extend({}, o)
   o.box, o.size, o.hl = nil, nil, nil
-  return style.finish(M.press(extend(node, o), click, "button", false))
+  return style.finish(M.press(extend(node, o), click, nil, false))
 end
 
 -- When each copy button was last pressed, by its key.
@@ -203,10 +202,10 @@ function M.switch(on, click)
   local node = style.finish({
     width = 30, height = 18, radius = 9, padding = 2, shrink = 0, bg = fill,
     direction = "row", justify = on and "end" or "start", align = "center",
-    role = "checkbox", transition = style.motion.slow,
+    transition = style.motion.slow,
     { width = 14, height = 14, radius = 7, bg = knob },
   })
-  if click then M.press(node, click, "checkbox", false) end
+  if click then M.press(node, click, nil, false) end
   return node
 end
 
@@ -215,7 +214,7 @@ function M.checkbox(on, o)
   local fill = on and style.alpha("Normal", "ff", "fg", "TextSelection") or nil
   return style.finish(extend({
     width = 14, height = 14, radius = 4, shrink = 0, bg = fill, justify = "center", align = "center",
-    border = 1, border_color = fill or "Muted", role = "checkbox",
+    border = 1, border_color = fill or "Muted",
     on and require("bone.nodes.icons").node("check", { size = 10, width = 2.4,
       hl = style.alpha("Normal", "ff", "bg", "#000000") }) or nil,
   }, o))
@@ -229,7 +228,7 @@ function M.checklist(items, o)
   for _, it in ipairs(items) do
     local done, active = it.state == "done", it.state == "active"
     list[#list + 1] = {
-      direction = "row", gap = 6, align = "start", role = "checkbox",
+      direction = "row", gap = 6, align = "start",
       M.mark(it.state),
       { text = tostring(it.text or ""), hl = done and "Dim" or "Normal", size = style.size.body,
         bold = active or nil, strike = done or nil, grow = 1, width = 0 },
@@ -243,9 +242,9 @@ local function segment(text, on, pick, o)
   return style.finish(M.press(extend({
     text = text, size = style.size.small, medium = on, hl = on and "Normal" or "Muted",
     padding = { 4, 10 }, radius = style.radius.sm, bg = on and "Selection" or nil,
-    hover = not on and { color = "Normal" } or nil, role = "option",
+    hover = not on and { color = "Normal" } or nil,
     transition = style.motion.slow,
-  }, o), function() if not on then pick() end end, "option", false))
+  }, o), function() if not on then pick() end end, nil, false))
 end
 
 --- A switch between a few views, joined in one rounded box. `names` are
@@ -302,7 +301,7 @@ function M.search_box(query, o)
       wrap = false, text_overflow = "ellipsis" },
     (query ~= "" and o.clear) and M.icon_button("close", "Clear the search", o.clear, { box = 20, size = 13 })
       or (o.key and not o.typing and M.keycap(o.key)) or nil,
-  }, o.click, "button", false)
+  }, o.click, nil, false)
 end
 
 --- A form field: `label` over a box holding `value` (`editing` adds the
@@ -531,7 +530,7 @@ function M.spinner(side, color)
   local rest = style.alpha(base, "30", "fg", "Dim")
   local lead = color or "ToolRunning"
   return {
-    width = side, height = side, role = "none",
+    width = side, height = side,
     canvas = {
       fps = 2000 / s.interval,
       draw = function(ctx)
@@ -579,7 +578,7 @@ function M.status_dot(state, o)
   -- around waiting: a dot is enough to say "this one needs you".
   local animate = state == "waiting" or state == "running"
   return {
-    width = size, height = size, shrink = 0, tooltip = tooltip, role = "none",
+    width = size, height = size, shrink = 0, tooltip = tooltip,
     canvas = { fps = animate and 20 or nil, draw = function(ctx)
       local a = 1
       if state == "running" then a = 0.675 + 0.325 * math.sin(ctx.time * 3.5)

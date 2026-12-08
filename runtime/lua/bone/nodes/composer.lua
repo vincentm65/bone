@@ -86,7 +86,7 @@ local function suggestions()
         wrap = false, text_overflow = "ellipsis", shrink = argument and 1 or 0 },
       { text = it.desc or "", hl = on and "Muted" or "Dim", size = style.size.body, grow = 1, width = 0,
         wrap = false, text_overflow = "ellipsis" },
-    }, function() menu.selected = i; menu.complete() end, "option", false))
+    }, function() menu.selected = i; menu.complete() end, nil, false))
   end
   -- The keys, under a hairline.
   local keys = widgets.hints("↑↓ move · enter run · tab complete · esc close")
@@ -221,7 +221,7 @@ local function toolbar(opts, running, empty, has_ghost)
       width = 30, height = 30, radius = 15, bg = fill, justify = "center", align = "center",
       tooltip = "Stop (ctrl+c)", hover = { opacity = 0.85 },
       icons.node("stop", { size = 14, hl = ink, width = 2 }),
-    }), function() stop(session) end, "button", false)
+    }), function() stop(session) end, nil, false)
   else
     bar[#bar + 1] = widgets.press(style.finish({
       width = 30, height = 30, radius = 15, bg = fill, justify = "center", align = "center",
@@ -231,7 +231,7 @@ local function toolbar(opts, running, empty, has_ghost)
     }), function()
       if opts.chat then if opts.on_focus then opts.on_focus() end return end
       if not empty then bone.action("submit") end
-    end, "button", false)
+    end, nil, false)
   end
   return bar
 end
