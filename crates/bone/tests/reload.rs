@@ -201,10 +201,8 @@ mod live {
         AskList, AskRespond, AskRespondParams, Empty, SettingSet, SettingsSet,
     };
     use bone_testkit::{Bone, Reply, WAIT, eventually, json};
-    use std::ffi::CStr;
-    use std::fs::{File, OpenOptions};
+    use std::fs::File;
     use std::io::{Read, Write};
-    use std::os::fd::{AsRawFd, FromRawFd};
     use std::os::unix::process::CommandExt;
     use std::process::{Child, Command, Stdio};
     use std::sync::{Arc, Mutex};
@@ -415,38 +413,8 @@ mod live {
 
     impl Term {
         fn spawn(bone: &Bone, args: &[&str]) -> Term {
-            // SAFETY: fd is checked before use and owned by the File from here on;
-            // size outlives the ioctl.
-            let master = unsafe {
-                let fd = libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY);
-                assert!(fd >= 0, "no pty");
-                assert_eq!(libc::grantpt(fd), 0);
-                assert_eq!(libc::unlockpt(fd), 0);
-                libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
-                let size = libc::winsize {
-                    ws_row: ROWS,
-                    ws_col: COLS,
-                    ws_xpixel: 0,
-                    ws_ypixel: 0,
-                };
-                libc::ioctl(fd, libc::TIOCSWINSZ, &size);
-                File::from_raw_fd(fd)
-            };
-            // SAFETY: buf is a live 128-byte buffer, and ptsname_r NUL-terminates what
-            // it writes when it returns 0, as asserted.
-            let name = unsafe {
-                let mut buf = [0 as libc::c_char; 128];
-                assert_eq!(
-                    libc::ptsname_r(master.as_raw_fd(), buf.as_mut_ptr(), 128),
-                    0
-                );
-                CStr::from_ptr(buf.as_ptr()).to_str().unwrap().to_owned()
-            };
-            let slave = OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(name)
-                .unwrap();
+            let (master, slave) = bone_lua::sys::open_pty(ROWS, COLS).unwrap();
+            let (master, slave) = (File::from(master), File::from(slave));
             let data = tempfile::tempdir().unwrap();
             let log = File::create(data.path().join("stderr.log")).unwrap();
             let mut cmd = Command::new(env!("CARGO_BIN_EXE_bone"));
