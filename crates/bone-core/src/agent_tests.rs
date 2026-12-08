@@ -1077,6 +1077,7 @@ async fn cancelling_a_turn_cancels_its_child_sessions() {
     assert!(ended.contains(&(h.session_id.clone(), TurnOutcome::Cancelled)));
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn mcp_tools_reach_the_model_and_survive_reloads() {
     let fixtures = tempfile::tempdir().unwrap();
@@ -1148,6 +1149,7 @@ async fn mcp_tools_reach_the_model_and_survive_reloads() {
     assert!(h.call::<McpList>(Empty {}).await.unwrap().is_empty());
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn mcp_servers_can_wait_and_empty_lists_survive_hooks() {
     let fixtures = tempfile::tempdir().unwrap();
@@ -1348,7 +1350,13 @@ async fn cd_moves_the_session_and_tells_the_model_where() {
     };
     assert!(h.call::<SessionCd>(cd("missing")).await.is_err());
     let to = h.call::<SessionCd>(cd("sub")).await.unwrap().cwd;
-    assert_eq!(to, format!("{from}/sub"));
+    assert_eq!(
+        to,
+        std::path::Path::new(&from)
+            .join("sub")
+            .display()
+            .to_string()
+    );
     h.start("q2").await;
     h.until::<TurnFinished>().await;
     h.start("q3").await;

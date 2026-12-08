@@ -256,6 +256,7 @@ fn results_become_text() {
     assert!(ServerConfig::from_lua_json(json!({ "name": "x" })).is_err());
 }
 
+#[cfg(unix)]
 pub const BASH_SERVER: &str = r#"
 [ -n "$STARTS" ] && echo started >> "$STARTS"
 echo "a log line on stderr" >&2

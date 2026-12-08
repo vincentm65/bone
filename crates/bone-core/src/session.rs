@@ -531,10 +531,13 @@ impl SessionStore {
             }
             Err(e) => return Err(e),
         };
-        let file = OpenOptions::new().append(true).open(&path)?;
-        if file.metadata()?.len() > good_len {
-            file.set_len(good_len)?;
+        if std::fs::metadata(&path)?.len() > good_len {
+            OpenOptions::new()
+                .write(true)
+                .open(&path)?
+                .set_len(good_len)?;
         }
+        let file = OpenOptions::new().append(true).open(&path)?;
         let session = self.open(info, messages, summary, model, users, Some(file));
         session.lock().unwrap().tool_times = tool_times;
         session.lock().unwrap().turn_ends = turn_ends;
