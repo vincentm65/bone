@@ -13,7 +13,6 @@ eq(catalog.supports({ files = files("tui.lua"), frontends = { "tui", "gui" } }),
   "the entry's frontends list wins")
 eq(catalog.supports({ kind = "tui" }), "tui", "a TUI library")
 
--- (A local source is an absolute path, which this test only has on Unix.)
 if package.config:sub(1, 1) == "/" then
   local source, dir, state = catalog.source, bone.config_dir, nil
   bone.fs.write(dir .. "/plugins/p/x", "x")
