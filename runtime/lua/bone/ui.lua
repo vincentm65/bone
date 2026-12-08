@@ -1,16 +1,10 @@
--- Bone's built-in Lua interface. Every visual decision lives in these Lua
--- modules and can be replaced from ~/.bone/lua or a plugin.
 local M = {}
 
--- /health: this frontend's checks, then the core's (over the protocol).
 local MARK = { ok = { "✓ ", "DiffAdd" }, warn = { "! ", "WarningMsg" }, error = { "✗ ", "ErrorMsg" },
   skip = { "· ", "Dim" } }
 
--- Providers that sign in through their own CLI, by type: they take no key.
 local CLI_LOGIN = { claude_code = "Claude CLI login" }
 
--- The core's check cannot tell that, so its "no api key" warning is reworded
--- (the type is named by its "reachable" line).
 local function core_items(items)
   local login
   for _, it in ipairs(items) do
@@ -31,7 +25,6 @@ local function health_lines(title, items, out)
   out[#out + 1] = { { title, "Accent" } }
   for _, it in ipairs(items) do
     local m = MARK[it.status] or MARK.warn
-    -- Not checked is no pass.
     if it.status == "ok" and tostring(it.message):find("^not checked") then m = MARK.skip end
     local rows = {}
     for line in (tostring(it.message) .. "\n"):gmatch("(.-)\n") do
@@ -47,8 +40,6 @@ end
 
 function M.setup(opts)
   opts = opts or {}
-  -- Reasoning is hidden by default (the option's default); only an
-  -- explicit choice here changes it, so ctrl+r survives a reload.
   if opts.show_reasoning ~= nil then
     bone.o.show_reasoning = opts.show_reasoning
   end
@@ -61,15 +52,12 @@ function M.setup(opts)
   require("bone.ui.turn_timing")
   require("bone.ui.statusline")
   require("bone.ui.tray")
-  -- Loaded now so its Processes page sees background work from the start.
   require("bone.ui.sessions")
   require("bone.ui.layout").setup(opts)
-  -- The conversation sidebar (ctrl+o, /sessions), implemented entirely in Lua.
   function bone.ui.sessions()
     return require("bone.ui.sessions").open()
   end
 
-  -- /help and F1: the Lua help browser; /help topic opens a docs section.
   function bone.ui.help(topic)
     local help = require("bone.help")
     if topic and topic:match("%S") then
@@ -78,10 +66,6 @@ function M.setup(opts)
     return help.open()
   end
 
-  -- Matching slash commands while typing "/…", attached to the prompt.
-  -- ctx = { items = { { name, desc } }, selected, width, height, argument };
-  -- `argument`: the items complete a command's argument (a file, a name),
-  -- not the command's own name, and are shown as they are.
   function bone.ui.suggestions(ctx)
     local name_w, desc_w = 0, 0
     for _, it in ipairs(ctx.items) do

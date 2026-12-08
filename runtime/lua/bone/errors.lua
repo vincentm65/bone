@@ -1,10 +1,5 @@
--- A failed model call as a person reads it, for both apps: what went wrong
--- in a line, the provider's own words, and what to try next.
 local M = {}
 
---- What `message` means, in a line: the provider bone could not reach, or
---- the HTTP status it answered with; nil when the message says it plainly
---- enough itself.
 function M.explain(message, provider)
   message = tostring(message or "")
   local named = type(provider) == "string" and provider ~= ""
@@ -29,18 +24,14 @@ function M.explain(message, provider)
   return nil
 end
 
---- The HTTP status in `message`, if it names one.
 function M.status(message)
   return tonumber(tostring(message or ""):match("HTTP (%d%d%d)"))
 end
 
---- Whether `message` says nothing answered at all.
 function M.unreachable(message)
   return tostring(message or ""):find("error sending request for url", 1, true) ~= nil
 end
 
---- The provider's own words when its answer carries them
---- ({"error":{"message":"…"}}), else the message, cut to `max` bytes.
 function M.detail(message, max)
   message = tostring(message or "")
   local said = message:match('"message"%s*:%s*"([^"]+)"') or message
@@ -51,7 +42,6 @@ function M.detail(message, max)
   return said
 end
 
---- What to try next, in a line, or nil.
 function M.next_step(message)
   if M.unreachable(message) then
     return "Is the server running, and is the URL right? It usually ends in /v1."

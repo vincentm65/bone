@@ -1,6 +1,3 @@
--- Small pure-Lua helpers shared by the core and the TUI.
--- Available as `bone.util` on both sides; `bone.inspect` is `util.inspect`.
-
 local M = {}
 
 local function is_identifier(k)
@@ -25,7 +22,6 @@ local function sorted_keys(t)
   return keys
 end
 
---- Human-readable representation of any value, for debugging.
 function M.inspect(value, indent, seen)
   indent = indent or ""
   seen = seen or {}
@@ -60,7 +56,6 @@ function M.inspect(value, indent, seen)
   return "{\n" .. table.concat(parts, ",\n") .. "\n" .. indent .. "}"
 end
 
---- Split `s` on a plain (non-pattern) separator.
 function M.split(s, sep)
   local out, start = {}, 1
   while true do
@@ -82,7 +77,6 @@ function M.startswith(s, prefix)
   return s:sub(1, #prefix) == prefix
 end
 
---- Shallow-merge tables left to right into a new table.
 function M.extend(...)
   local out = {}
   for i = 1, select("#", ...) do
@@ -96,7 +90,6 @@ function M.extend(...)
   return out
 end
 
---- Human-readable duration: `0.65s`, `45s`, `1m 05s`, `1h 04m`.
 function M.duration(secs)
   if not secs then
     return ""
@@ -113,7 +106,6 @@ function M.duration(secs)
   return s .. "s"
 end
 
---- Compact token count: `850`, `12.3k`, `1.2m`.
 function M.tokens(n)
   n = math.floor((n or 0) + 0.5)
   if n >= 1000000 then
@@ -124,9 +116,6 @@ function M.tokens(n)
   return tostring(n)
 end
 
---- Split a Markdown file's front matter from its body:
---- "---\nname: x\ndescription: y\n---\nbody" -> { name = "x", ... }, "body".
---- Only simple `key: value` lines; quotes around a value are dropped.
 function M.front_matter(text)
   local meta = {}
   text = text:gsub("\r\n", "\n")
@@ -161,7 +150,6 @@ end
 
 local function normalize_path(path)
   if type(path) ~= "string" then return "" end
-  -- Only Windows paths use backslashes: elsewhere a backslash is part of a name.
   if not is_windows() then return path end
   return (path:gsub("\\", "/"):gsub("^//%?/", ""))
 end
@@ -179,7 +167,6 @@ local function strip_prefix(path, prefix, win)
   return nil
 end
 
---- The user's home directory, normalized with forward slashes (`/` if unset).
 function M.home_dir()
   local h = os.getenv("HOME")
   if not h or h == "" then h = os.getenv("USERPROFILE") end
@@ -191,8 +178,6 @@ function M.home_dir()
   return h ~= "" and h or "/"
 end
 
---- `path` normalized with `/` and abbreviated with `~` when inside the home
---- directory (handles `HOME`/`USERPROFILE`, `\\?\`, and Windows case).
 function M.short_dir(path)
   if type(path) ~= "string" or path == "" then return path end
   local norm = normalize_path(path)
@@ -204,9 +189,6 @@ function M.short_dir(path)
   return norm
 end
 
---- `path` as the chat shows it: relative to the session's folder and, given
---- `max`, cut to that many characters in the middle ("/tmp/…/dir/file.txt"),
---- the file name kept.
 function M.short_path(path, max)
   local win = is_windows()
   if win or (type(path) == "string" and path:sub(1, 4) == "\\\\?\\") then
@@ -225,7 +207,7 @@ function M.short_path(path, max)
   for seg in path:gmatch("[^/]+") do segs[#segs + 1] = seg end
   local lead = path:sub(1, 1) == "/" and "/" or ""
   if #segs < 3 or #segs[#segs] + #lead + #segs[1] + 4 > max then
-    return "…" .. (path:sub(-(max - 1)):gsub("^[\128-\191]+", "")) -- not mid-character
+    return "…" .. (path:sub(-(max - 1)):gsub("^[\128-\191]+", ""))
   end
   local tail, i = { segs[#segs] }, #segs - 1
   while i > 1 and #lead + #segs[1] + 3 + #table.concat(tail, "/") + #segs[i] + 1 <= max do
@@ -237,10 +219,6 @@ end
 
 local DESTRUCTIVE = { archive = true, delete = true, reset = true }
 
---- The order of command lists (the help's and the / menu's): alphabetical,
---- the destructive commands (archive, delete, reset) last. `a` and
---- `b` are commands, or matches: `name` is what is listed, `base` the
---- command it belongs to (an alias's own command).
 function M.command_less(a, b)
   local da, db = DESTRUCTIVE[a.base or a.name] == true, DESTRUCTIVE[b.base or b.name] == true
   if da ~= db then return not da end

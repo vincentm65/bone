@@ -1,20 +1,9 @@
--- The / command menu: which commands (or arguments) match what you type,
--- the selection, and what tab, up/down, the wheel, esc, enter and a click do
--- while it shows. The composer shows as many matches as fit and scrolls
--- through the rest (wheel, shift+up/down, pageup/pagedown). The terminal
--- lists the best match first with one row per command; the desktop app draws
--- its own list.
--- It handles those builtin actions through bone.ui.actions, so keymaps that
--- name "submit", "complete", "dismiss", "up" or "down" keep working; how it
--- looks is bone.ui.suggestions(ctx). A library of yours can have its own
--- lua/bone/menu.lua (starting from bone.builtin) to change how matching works.
-
 local M = {
-  offset = 0, -- first match row shown (the list scrolls when it overflows)
-  selected = 1, -- of the current matches (it may point past them)
-  hidden_for = nil, -- esc hid the menu for exactly this prompt text
-  last_text = nil, -- the prompt text the current scroll is for
-  last_selected = 1, -- to tell a moved selection from a scrolled list
+  offset = 0,
+  selected = 1,
+  hidden_for = nil,
+  last_text = nil,
+  last_selected = 1,
 }
 
 local TUI = not require("bone.keylabel").is_gui()
@@ -22,12 +11,10 @@ local TUI = not require("bone.keylabel").is_gui()
 local region
 local update_region
 
--- A popup or panel with the keyboard has no menu.
 local function blocked()
   return bone.keymap.current() == "popup" or bone.ui.panel.focused() ~= nil
 end
 
--- Words, as the command line splits them.
 local function words(s)
   local out = {}
   for w in s:gmatch("%S+") do
@@ -36,14 +23,11 @@ local function words(s)
   return out
 end
 
--- Commands a plugin registers a second time: aliases in all but name. `desc`
--- is how to know it is that one (default: the same as its twin's).
 local TWINS = {
   stats = { of = "usage" },
   history = { of = "sessions", desc = "resume a recent conversation" },
 }
 
---- One entry per command: { name, desc, aliases }, twins among the aliases.
 function M.commands()
   local list, by = bone.cmd.list(), {}
   for _, c in ipairs(list) do
@@ -66,7 +50,6 @@ function M.commands()
   return out
 end
 
--- The command `word` is folded into, if it is a twin listed as its alias.
 local function twin_of(word)
   local twin = TWINS[word]
   if not twin then return end
@@ -79,7 +62,6 @@ local function twin_of(word)
   end
 end
 
--- `word`'s letters in order inside `name`, from the same first letter.
 local function fuzzy(name, word)
   if #word < 2 or name:sub(1, 1) ~= word:sub(1, 1) then
     return false
@@ -94,9 +76,6 @@ local function fuzzy(name, word)
   return true
 end
 
--- How well `word` names command `c`, lower is better: the name itself, an
--- alias itself, the start of the name, the start of an alias, then letters
--- in order (never for a destructive command).
 local function rank(c, word)
   if c.name == word then return 1 end
   local best
@@ -126,11 +105,7 @@ local function ranked(word)
   return out
 end
 
---- All of the matches for `text`: { { name, desc } }, and whether they are
---- a command's arguments (completion) rather than command names. No cap:
---- the composer shows what fits and scrolls through the rest.
 function M.all(text)
-  -- Spaces typed before the / do not hide the menu (submit trims them too).
   local line = TUI and (text:gsub("^%s+", "")) or text
   if blocked() or line:sub(1, 1) ~= "/" then
     return {}, false
@@ -141,7 +116,6 @@ function M.all(text)
   end
   local ws = rest:find("%s")
   if ws then
-    -- "/name args": the command's own completion, for the last word.
     local word = rest:sub(1, ws - 1)
     local args = rest:sub(ws + 1):gsub("^%s+", "")
     local command = bone.cmd.find(word)
@@ -173,7 +147,6 @@ function M.all(text)
     end
     return out, true
   end
-  -- "/partial": command names and aliases starting with it.
   if TUI then
     return ranked(rest), false
   end
@@ -185,8 +158,6 @@ function M.all(text)
       end
     end
   end
-  -- The name typed, when it is exactly a command, comes first; the rest keep
-  -- the help's order (alphabetical, destructive commands last).
   table.sort(out, function(a, b)
     local ea, eb = a.name == rest, b.name == rest
     if ea ~= eb then return ea end
@@ -201,8 +172,6 @@ function M.all(text)
   return unique, false
 end
 
---- The ghost suggestion the prompt shows for `text` (the suffix tab accepts),
---- or nil.
 function M.ghost(text, session, running)
   if type(bone.ui.prompt_highlight) ~= "function" then
     return nil
@@ -226,15 +195,11 @@ function M.ghost(text, session, running)
   return nil
 end
 
---- tab: put the selected match in the prompt, or accept the ghost
---- suggestion when there is no match to complete.
 function M.complete()
   local text = bone.prompt.get()
   local items, argument = M.all(text)
   local item = items[M.selected]
   if not item then
-    -- The ghost shows after the end of the text: only accepted with the
-    -- cursor there.
     local ok_c, cur = pcall(bone.prompt.cursor)
     local ok_l, lines = pcall(bone.prompt.lines)
     if ok_c and ok_l and type(cur) == "table" and type(lines) == "table" and #lines > 0 then
@@ -264,7 +229,6 @@ function M.complete()
   return true
 end
 
---- esc: hide the menu until the text changes (or let esc do its usual).
 function M.dismiss()
   local text = bone.prompt.get()
   if #M.all(text) > 0 then
@@ -277,7 +241,6 @@ function M.dismiss()
   return false
 end
 
---- up/down: move through the matches (or let them move in the prompt).
 function M.move(by)
   if bone.prompt.info().history then
     return false
@@ -290,11 +253,8 @@ function M.move(by)
   return true
 end
 
---- enter: run a /command (the selected match for a partial name), or let
---- the text be sent. "//text" sends "/text"; "/etc/hosts …" is a message.
 function M.submit()
   local text = bone.prompt.get()
-  -- Nothing but spaces: nothing to send, so do not leave them behind.
   if TUI and text ~= "" and not text:find("%S") and #bone.prompt.images() == 0 then
     bone.prompt.set("")
     return true
@@ -312,8 +272,6 @@ function M.submit()
     return false
   end
   local line = rest
-  -- In the terminal a row the selection was moved to is what enter runs, even
-  -- when what is typed is a command of its own ("/q", then down).
   local moved = TUI and word == rest and M.selected > 1 and M.all(text)[M.selected] ~= nil
   if moved or not bone.cmd.find(word) then
     local item = M.all(text)[M.selected]
@@ -323,7 +281,6 @@ function M.submit()
     end
     line = item.name .. rest:sub(#word + 1)
   elseif TUI and twin_of(word) then
-    -- It runs what its row shows (/history is the sessions picker).
     line = twin_of(word) .. rest:sub(#word + 1)
   end
   bone.prompt.history_add(text)
@@ -343,9 +300,6 @@ bone.ui.actions.down = function()
   return M.move(1)
 end
 
---- The wheel, shift+up/down and pageup/pagedown move the selection through
---- the whole list (the composer follows it), when the menu overflows
---- (returning false lets the chat scroll instead).
 local function scroll_by(by)
   local n = #M.all(bone.prompt.get())
   if n == 0 then
@@ -367,9 +321,6 @@ bone.ui.actions.page_down = function()
   return scroll_by(8)
 end
 
--- The menu is the above_prompt region directly above the prompt. Its fixed size changes with
--- the matches, so the prompt composer grows instead of being covered by a
--- floating popup.
 local MAX_ROWS = 8
 region = { size = 0, max = MAX_ROWS }
 
@@ -383,7 +334,6 @@ local function reset(text)
   M.last_selected = 1
 end
 
--- The aliases' own group: dim on the menu's background.
 local function alias_group()
   local fg = (bone.hl.get("Dim") or {}).fg
   local bg = (bone.hl.get("InputBackground") or {}).bg
@@ -394,14 +344,9 @@ local function alias_group()
 end
 
 update_region = function()
-  -- Esc hides the menu for the text on screen only: once that changed, typing
-  -- the same text again (a lone "/" a turn later) must show the menu.
   if TUI and M.hidden_for and M.hidden_for ~= bone.prompt.get() then
     M.hidden_for = nil
   end
-  -- `bone.ui.clear()` removes region registrations. Re-register this shared
-  -- region whenever the prompt or focus changes so it remains live after a
-  -- reset, while leaving an explicit user replacement alone.
   if bone.ui.regions.above_prompt ~= nil and bone.ui.regions.above_prompt ~= region then
     return
   end
@@ -416,16 +361,12 @@ update_region = function()
   local rows = math.min(#items, MAX_ROWS)
   if TUI then
     alias_group()
-    -- A list that scrolls says where it is on a row of its own.
     if #items > MAX_ROWS then rows = rows + 1 end
     region.max = MAX_ROWS + 1
   end
   region.size = rows
 end
 
--- The terminal's rows: best match first, aliases dim after their command,
--- "›" on the selected one and the position when the list scrolls. Looks still
--- come from bone.ui.suggestions.
 local function render_tui(ctx, items, argument)
   local n = #items
   local room = math.max(ctx.height, 1)
@@ -441,13 +382,10 @@ local function render_tui(ctx, items, argument)
   for i = M.offset + 1, math.min(n, M.offset + height) do
     local it = items[i]
     local aliases = it.aliases and #it.aliases > 0 and ctx.width >= 60 and ("  " .. table.concat(it.aliases, " ")) or nil
-    -- The space keeps a long alias list apart from the description.
     shown[#shown + 1] = { name = it.name .. (aliases and aliases .. " " or ""), desc = it.desc }
     extra[#shown] = aliases
   end
   M.shown = #shown
-  -- Cut each description to the room left: padded to one long one, every row
-  -- would end in "…".
   local name_w = 0
   for _, it in ipairs(shown) do
     name_w = math.max(name_w, bone.text.width(it.name) + 1)
@@ -512,8 +450,6 @@ local function render(ctx)
   local first = M.offset + 1
   local shown = {}
   local last = math.min(n, first + height - 1)
-  -- M.all keeps the closest match first. Draw the rows in reverse so that
-  -- that match is nearest to the text the user typed, at the bottom.
   for i = last, first, -1 do
     shown[#shown + 1] = items[i]
   end
@@ -531,7 +467,6 @@ region.render = render
 bone.ui.regions.above_prompt = region
 bone.on("prompt/changed", update_region)
 bone.on("focus/changed", update_region)
--- A click on a row puts it in the prompt, where enter runs it.
 if TUI then
   bone.on("mouse", function(ev)
     if ev.action ~= "down" or ev.button ~= "left" or ev.region ~= "above_prompt" or ev.popup or ev.panel

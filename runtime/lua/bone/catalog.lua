@@ -1,25 +1,9 @@
--- The plugin catalog: packages to install into ~/.bone/plugins, from
--- settings "catalog.url" (default: the main branch of the bone-catalog
--- repository on GitHub) or a local folder ("~/projects/bone-catalog").
--- The source holds catalog.json, plugins/<name>/<files> and tuis/<name>/<files>
--- (kind "tui": TUI libraries, installed into ~/.bone/libraries); every file is
--- checked against catalog.json's SHA-256 before anything is installed.
---
---   local catalog = require("bone.catalog")
---   catalog.index(function(entries, err) end)   -- with .state for each
---   catalog.install(entry, function(ok, err) end)
---   catalog.remove(name, function(ok, err) end, kind)
---   catalog.open()                              -- the /catalog page
--- The page supports space to select, a to select all available/updated
--- packages, and one confirmation to install the selection.
-
 local M = {}
 
 local OMIT = { history = true, cron = true, themes = true }
 
 M.DEFAULT_URL = "https://raw.githubusercontent.com/vincentm65/bone-catalog/refs/heads/main"
 
---- Where packages come from: a URL, or a local folder.
 function M.source()
   local s = bone.settings.get("catalog.url")
   return type(s) == "string" and s ~= "" and s or M.DEFAULT_URL
@@ -43,7 +27,6 @@ local function read_file(path)
   return text
 end
 
--- One file of the source: cb(text) or cb(nil, err).
 local function fetch(rel, cb)
   local source = M.source()
   local dir = local_dir(source)
@@ -79,9 +62,6 @@ local function installed_names(kind)
   return out
 end
 
---- Why `entry` cannot be installed here, or nil: it needs a newer bone,
---- or its catalog entry's `os` list (e.g. { "linux", "macos" }) leaves
---- this system out.
 function M.blocked(entry)
   if not M.at_least(bone.version, entry.min_bone_version) then
     return ("needs bone %s or newer (this is %s)"):format(entry.min_bone_version, bone.version)
@@ -98,16 +78,10 @@ function M.blocked(entry)
   return nil
 end
 
--- A catalog entry's file path must stay inside its package.
 local function safe_path(p)
   return type(p) == "string" and p:sub(1, 1) ~= "/" and not p:find("%.%.")
 end
 
--- "update" when an installed file differs from the catalog's; for a TUI,
--- which is yours to edit, only when the catalog's version is newer.
--- A plugin newer than the catalog's (a local build) is never an "update":
--- installing the catalog's copy would downgrade it.
--- "unavailable" when it is not installed and cannot be here (M.blocked).
 local function state_of(entry, installed)
   if not installed[entry.name] then
     return M.blocked(entry) and "unavailable" or "available"
@@ -130,10 +104,6 @@ local function state_of(entry, installed)
   return "installed"
 end
 
---- Which frontends a package's UI runs in: its catalog entry's
---- `frontends` list when it has one, else what its files say (ui.lua is
---- both, tui.lua and gui.lua one each). Returns the list and whether it has
---- a core half.
 function M.frontends(entry)
   local core, ui, tui, gui = false, false, false, false
   for _, f in ipairs(entry.files or {}) do
@@ -151,13 +121,10 @@ function M.frontends(entry)
   return list, core
 end
 
---- Whether this is the desktop app (its libraries are GUIs, not TUIs).
 function M.desktop()
   return bone.gui ~= nil and type(bone.gui.view) == "function"
 end
 
---- Whether library `entry` draws the desktop app: a gui/ folder, or
---- "gui" in its `frontends`.
 function M.has_gui(entry)
   for _, f in ipairs(type(entry.frontends) == "table" and entry.frontends or {}) do
     if f == "gui" then return true end
@@ -168,7 +135,6 @@ function M.has_gui(entry)
   return false
 end
 
---- A short label of where a package runs: "both", "tui", "gui", or "core".
 function M.supports(entry)
   if entry.kind == "tui" then
     return "tui"
@@ -180,13 +146,10 @@ function M.supports(entry)
   return list[1] or (core and "core" or "")
 end
 
---- A package's display name: its catalog title ("Git Diff"), else its name.
 function M.label(entry)
   return type(entry.title) == "string" and entry.title ~= "" and entry.title or entry.name
 end
 
---- Whether version `have` is at least `need` ("3.0.2"; a missing `need`
---- always is).
 function M.at_least(have, need)
   local a, b = {}, {}
   for n in tostring(have or ""):gmatch("%d+") do
@@ -203,8 +166,6 @@ function M.at_least(have, need)
   return true
 end
 
---- The catalog's packages, each with .state: "available", "installed",
---- "update" or "unavailable" (.blocked says why). cb(entries) or cb(nil, err).
 function M.index(cb)
   fetch("catalog.json", function(text, err)
     if not text then
@@ -231,7 +192,6 @@ function M.index(cb)
   end)
 end
 
--- POSIX tmpname creates a file; Windows only supplies a name.
 local function temp_name()
   local ok, tmp, err = pcall(os.tmpname)
   if not ok or not tmp then
@@ -249,8 +209,6 @@ local function backup_dir()
   return tmp and (plugins_dir() .. "-backup/" .. tmp), err
 end
 
--- Load, reload or unload a package's halves now: the core's, and this
--- frontend's (its ui.lua, or tui.lua / gui.lua).
 local function switch(name, files, on, cb)
   local side = bone.api_info().side
   local has_core, has_tui, tui_error = false, false
@@ -284,9 +242,6 @@ local function switch(name, files, on, cb)
   end)
 end
 
---- Fetch every file, check each against the catalog, stage them, then put
---- the package in place (a version already there goes to plugins-backup/)
---- and load it. cb(true) or cb(false, err).
 function M.install(entry, cb)
   local files = entry.files or {}
   local name = entry.name
@@ -340,7 +295,6 @@ function M.install(entry, cb)
       return cb(true)
     end
     switch(name, files, true, function(loaded, why)
-      -- Without the RPC and Lua wrapping ("rpc error -32602: runtime error: …").
       why = why and tostring(why):gsub("rpc error %-?%d+: ", ""):gsub("runtime error: ", "")
       cb(loaded, why and ("installed, but loading failed: " .. why) or nil)
     end)
@@ -371,8 +325,6 @@ function M.install(entry, cb)
   next_file()
 end
 
---- Unload a package and move it to plugins-backup/ (a TUI: delete it with
---- bone.library.delete, which keeps a copy). cb(true) or cb(false, err).
 function M.remove(name, cb, kind)
   if kind == "tui" then
     local ok, err = pcall(bone.library.delete, name)
@@ -401,8 +353,6 @@ function M.remove(name, cb, kind)
   end)
 end
 
--- ---- the /catalog page -------------------------------------------------------
-
 local function pad(s, w)
   s = tostring(s or "")
   local n = bone.text.width(s)
@@ -418,8 +368,6 @@ M.HEAD = { update = "Updates", installed = "Installed", available = "Available",
 local PAST = { install = "installed", update = "updated", reinstall = "reinstalled" }
 local SCAN_TIMEOUT = 20000
 
--- Why the catalog could not be read, without the source's long address
--- (the page's title already says it).
 local function reason(err)
   local prefix = "cannot get the catalog from " .. M.source() .. ": "
   err = tostring(err)
@@ -433,31 +381,26 @@ local function reason(err)
   return (err:gsub(" for url %b()", ""):gsub("%s+", " "))
 end
 
---- The catalog's state and what its keys do, drawn by whoever opens it:
---- `hooks.changed()` asks for a redraw, `hooks.close()` closes the window.
---- Returns { st, rows(), selected_rows(list), note(), hint(), on_key }.
 function M.page(hooks)
   local st = {
     entries = nil,
     err = nil,
     sel = 1,
     selected = {},
-    page = "plugin", -- "plugin" or "tui"; tab switches
+    page = "plugin",
     note = nil,
     ask = nil,
     busy = false,
     progress = nil,
     loading = false,
     scanning = nil,
-    gen = 0, -- only the newest load may answer
+    gen = 0,
   }
   local redraw = hooks.changed
 
   local function rows()
     local list = {}
     for _, e in ipairs(st.entries or {}) do
-      -- The libraries page lists what this app can use: GUIs in the
-      -- desktop app, TUIs in the terminal.
       if (e.kind == "tui") == (st.page == "tui")
           and not (e.kind == "tui" and M.desktop() and not M.has_gui(e)) then
         list[#list + 1] = e
@@ -486,7 +429,6 @@ function M.page(hooks)
     return e.state == "available" or e.state == "update"
   end
 
-  -- The list re-sorts as states change: the selection stays on its package.
   local function follow(name)
     for i, e in ipairs(rows()) do
       if e.name == name then
@@ -504,8 +446,6 @@ function M.page(hooks)
     return n == 0 and "scan done: no updates" or ("scan done: %d update%s"):format(n, n == 1 and "" or "s")
   end
 
-  -- (Re)read the catalog. A list already shown stays up until the new one is
-  -- in, and a source that never answers is given up on.
   local function load(scan)
     st.gen = st.gen + 1
     local gen = st.gen
@@ -535,7 +475,6 @@ function M.page(hooks)
           st.note = { scan_result() }
         end
       elseif st.entries then
-        -- Keep what happened ("X updated") in front of the failure.
         local said = st.note
         st.note = { (said and (said[1] .. " · ") or "") .. "scan failed: " .. reason(err) .. " · r retry",
           said and said[2], "ErrorMsg" }
@@ -554,7 +493,6 @@ function M.page(hooks)
     redraw()
   end
 
-  --- What happened, or what is asked: the line under the list.
   local function note()
     return st.ask and st.ask.text
       or (st.note and ((st.note[2] and "error: " or "") .. st.note[1]))
@@ -564,10 +502,8 @@ function M.page(hooks)
       or ""
   end
 
-  -- Every page of the catalog answers tab and esc, working or not.
   local NAV = " · tab page · esc close"
 
-  --- The keys that do something now.
   local function hint()
     local e = rows()[st.sel]
     if st.ask then
@@ -587,7 +523,6 @@ function M.page(hooks)
     return "r refresh" .. NAV
   end
 
-  -- Show an action's result at once; the rescan that follows confirms it.
   local function mark(entry, state)
     local current = rows()[st.sel]
     for _, e in ipairs(st.entries or {}) do
@@ -616,7 +551,6 @@ function M.page(hooks)
     end
   end
 
-  -- "installed 1, updated 2 packages", from the states they had before.
   local function summary(counts)
     local parts, n = {}, 0
     for _, s in ipairs({ { "available", "installed" }, { "update", "updated" }, { "installed", "reinstalled" } }) do
@@ -688,7 +622,6 @@ function M.page(hooks)
     elseif k == "down" or k == "j" or k == "wheeldown" then
       st.sel = math.min(math.max(#list, 1), st.sel + 1)
     elseif k == "tab" or k == "shift+tab" or k == "backtab" then
-      -- Two pages, so back and forward are the same step; works while busy.
       st.page, st.sel, st.selected = st.page == "tui" and "plugin" or "tui", 1, {}
     elseif (k == "r" or k == "u") and not st.busy and not st.loading then
       load(k == "u")
@@ -740,8 +673,6 @@ function M.page(hooks)
   return { st = st, rows = rows, selected_rows = selected_rows, note = note, hint = hint, on_key = on_key }
 end
 
--- What to drop first when the hint bar is too narrow; the last hint (the
--- exit key) always stays.
 local DROP = { "^↑↓", "^a all", "^u scan", "^n clear", "^x remove", "^space", "^tab", "^enter" }
 
 local function fit_hint(text, width)
@@ -769,7 +700,6 @@ local function fit_hint(text, width)
   return bone.text.truncate(joined(), math.max(width - bone.text.width(exit) - 3, 1)) .. " · " .. exit
 end
 
--- A message cut to fit that keeps its "r retry".
 local function fit_note(text, width)
   local tail = " · r retry"
   if bone.text.width(text) > width and text:sub(-#tail) == tail then
@@ -778,8 +708,6 @@ local function fit_note(text, width)
   return bone.text.truncate(text, width)
 end
 
--- The first and last body line to show in `cap` lines, keeping line `at`
--- in view; a line is given up at each end that has more beyond it.
 local function window(n, cap, at, top, head_above)
   if n <= cap then
     return 1, n
@@ -803,7 +731,6 @@ local function window(n, cap, at, top, head_above)
   return top, last_of(top)
 end
 
--- Where the page names sit, for drawing and for clicks.
 local PILL_ROW, PILLS = 4, { plugin = { 4, 12 }, tui = { 14, 19 } }
 
 local function render(page, ctx)
@@ -846,7 +773,6 @@ local function render(page, ctx)
     name_w = math.max(name_w, bone.text.width(M.label(e)))
   end
   name_w = name_w + 3
-  -- Headings and rows as one list of lines, scrolled together.
   local body, counts, at = {}, {}, 1
   for i, e in ipairs(list) do
     if not counts[e.state] then
@@ -859,7 +785,6 @@ local function render(page, ctx)
       at = #body
     end
   end
-  -- Eight lines of the window are not the list.
   local cap = math.max(math.min((ctx.height or 24) - 8, 20), 3)
   local first, last = window(#body, cap, at, st.top or 1, at > 1 and body[at - 1].head)
   st.top = first
@@ -921,8 +846,6 @@ local function render(page, ctx)
   return out
 end
 
---- /catalog: the page in a window. A library draws it differently by
---- setting `bone.ui.windows.catalog(page)`, which returns the window's spec.
 function M.open(keep)
   local id, mouse
   local page = M.page({
@@ -938,7 +861,6 @@ function M.open(keep)
   spec.on_key = page.on_key
   id = bone.ui.popup(spec)
   if not view then
-    -- A press on the other page's name is the tab key.
     mouse = bone.on("mouse", function(ev)
       if ev.popup ~= id or ev.action ~= "down" or ev.button ~= "left" or ev.popup_row ~= PILL_ROW then
         return

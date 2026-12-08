@@ -1,7 +1,3 @@
--- The GUI's own commands: /gui shows and chooses the GUI's library, which
--- is separate from the TUI's (/tui): standard (graphite, bubbles and cards,
--- drawn like the Android app), bare (flat text), or a library of yours
--- under libraries/ that has a gui/ folder.
 local function error_text(e)
   return (tostring(e):gsub("^runtime error: ", ""):gsub("\nstack traceback:.*$", ""))
 end
@@ -87,8 +83,6 @@ end, {
   end,
 })
 
--- Terminals in panels (/term, ctrl+]): runtime/lua/bone/terminal.lua. A
--- plugin that defines /term too (the term plugin) replaces these.
 local terminal = require("bone.terminal")
 terminal.setup()
 bone.cmd.create("term", function(c)

@@ -1,9 +1,3 @@
--- The desktop library's /setup (and the window that opens by itself on a
--- first run): a card the size of every dialog; a welcome with buttons in
--- the middle of it, then the
--- provider as a card to choose, its details as a form, and the plugins to
--- add. The steps, their rows and what keys do are bone.setup's page; this
--- draws it.
 local M = {}
 
 local style = require("bone.nodes.style")
@@ -13,8 +7,6 @@ local entry, button, field, hints = widgets.entry, widgets.button, widgets.field
 local STEPS = { provider = 1, details = 2, packages = 3 }
 local NAMES = { "Provider", "Details", "Packages" }
 
--- Where you are: a bar of the steps, the ones done and this one lit, and
--- "Step 2 of 3 · Details" under it.
 local function steps(st)
   local at = STEPS[st.step]
   if not at then return nil end
@@ -32,7 +24,6 @@ local function steps(st)
   }
 end
 
--- A heading and a line under it; `size` defaults to a window's title.
 local function heading(text, sub, hl, size)
   return {
     direction = "column", padding = { 2, style.inset }, margin = { 0, 0, 6, 0 },
@@ -41,7 +32,6 @@ local function heading(text, sub, hl, size)
   }
 end
 
--- A label over a group of entries.
 local function section(text)
   return widgets.heading(text:sub(1, 1):upper() .. text:sub(2))
 end
@@ -50,19 +40,15 @@ local function paragraph(text)
   return { text = text, hl = "Normal", size = style.size.body, padding = { 2, style.inset }, margin = { 0, 0, 6, 0 } }
 end
 
--- Buttons side by side.
 local function buttons(...)
-  -- Inset as the text is, so a button's edge lines up with the lines above.
   return { direction = "row", gap = 8, margin = { 10, 0, 0, 0 }, padding = { 0, style.inset }, ... }
 end
 
---- The window's spec for `page` (bone.ui.windows.setup).
 function M.view(page)
   local st = page.st
   local setup = require("bone.setup")
   local presets = setup.PRESETS
 
-  -- A press selects, and acts on what is already selected.
   local function click(i)
     return function()
       if st.sel == i then page.on_key("enter") else st.sel = i end
@@ -104,7 +90,6 @@ function M.view(page)
           widgets.spinner(18),
           { text = "Setting things up…", hl = "Normal", bold = true, size = style.size.title } })
       end
-      -- Each thing done: an accent ▸ while it runs, then a green ✓ (✗ when it failed).
       for _, e in ipairs(st.log) do
         local active, failed = e.state == "active", e.state == "error"
         add({ direction = "row", gap = 6, align = "start", padding = { 1, 10 },
@@ -133,7 +118,6 @@ function M.view(page)
       add(heading("Choose a provider", "Where the model runs."))
       local list = page.rows()
       st.sel = math.max(1, math.min(st.sel, math.max(#list, 1)))
-      -- The choices two to a row, as outlined cards; the selected one lit.
       local function card(i)
         local r = list[i]
         if not r then return { grow = 1, width = 0 } end
@@ -199,8 +183,6 @@ function M.view(page)
         add({ text = st.note[1], hl = st.note[2] and "ErrorMsg" or "Dim", size = style.size.caption, padding = { 2, 10 } })
       end
     end
-    -- The one dialog size, whichever step it shows. The welcome is short:
-    -- it stands in the middle of the card rather than at its top.
     if st.step == "welcome" then
       local middle = { grow = 1, direction = "column", justify = "center" }
       for _, n in ipairs(items) do middle[#middle + 1] = n end

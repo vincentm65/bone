@@ -1,14 +1,3 @@
--- Line icons drawn on a canvas: one stroke weight, on a 16px grid, in a
--- highlight group's color, so they follow the colorscheme and stay sharp at
--- any size.
---
---   local icons = require("bone.nodes.icons")
---   icons.node("search", { hl = "Dim" })        -- 16px
---   icons.node("folder", { size = 13 })
---
--- A shape is { "circle", x, y, r } | { "line", x1, y1, x2, y2 } |
--- { "poly", { x, y, x, y, ... }, closed } | { "rect", x, y, w, h, radius }
--- | { "dot", x, y, r } (filled). Add one with M.define(name, shapes).
 local M = {}
 
 local shapes = {
@@ -37,7 +26,6 @@ local shapes = {
   arrow_up = { { "line", 8, 13, 8, 3 }, { "poly", { 4, 7, 8, 3, 12, 7 } } },
   arrow_down = { { "line", 8, 3, 8, 13 }, { "poly", { 4, 9, 8, 13, 12, 9 } } },
   stop = { { "rect", 4.5, 4.5, 7, 7, 1.5 } },
-  -- A cog: eight teeth round a hub (rays alone read as a sun).
   gear = { { "circle", 8, 8, 2 }, { "poly", { 6.63, 3.51, 7.01, 1.78, 8.99, 1.78, 9.37, 3.51, 10.21, 3.85, 11.7, 2.9,
     13.1, 4.3, 12.15, 5.79, 12.49, 6.63, 14.22, 7.01, 14.22, 8.99, 12.49, 9.37, 12.15, 10.21, 13.1, 11.7, 11.7, 13.1,
     10.21, 12.15, 9.37, 12.49, 8.99, 14.22, 7.01, 14.22, 6.63, 12.49, 5.79, 12.15, 4.3, 13.1, 2.9, 11.7, 3.85, 10.21,
@@ -51,18 +39,12 @@ local shapes = {
     9, 3, 4, 8, 3, 9.5, 3, 11, 3.6, 12.4, 5, 13.3, 6.5, 13.5, 8, 13 } } },
 }
 
--- Draw lists already made, by icon, size, color and stroke: the window is
--- built again often, and an icon need not be worked out again each time.
 local made = {}
 
---- Add or replace icon `name` (shapes on a 16px grid).
 function M.define(name, list) shapes[name], made = list, {} end
 
---- Whether there is an icon called `name`.
 function M.has(name) return shapes[name] ~= nil end
 
--- The draw list for `list` scaled by `k`, stroked in `color`; and whether
--- it holds for good (a dot is filled in a group's color as it is now).
 local function draw_list(list, k, color, width)
   local d = bone.gui.draw
   local out, fixed = {}, true
@@ -71,7 +53,6 @@ local function draw_list(list, k, color, width)
     if kind == "circle" then
       out[#out + 1] = d.circle({ x = s[2] * k, y = s[3] * k, r = s[4] * k, stroke = color, width = width })
     elseif kind == "dot" then
-      -- A fill names a group's background; a dot is in its text color.
       local fill = color
       if not tostring(color):match("^#") then
         local g = bone.hl.get(color) or {}
@@ -92,8 +73,6 @@ local function draw_list(list, k, color, width)
   return out, fixed
 end
 
---- Icon `name` as a node. o: size (16), hl (a group or "#rrggbb"; "Dim"),
---- width (stroke, 1.5 at 16px), and any node fields to add (margin, tooltip…).
 function M.node(name, o)
   o = o or {}
   local list = shapes[name]

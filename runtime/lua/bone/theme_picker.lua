@@ -1,7 +1,3 @@
--- /theme: the colorschemes, previewed as the selection moves. Enter keeps one
--- (settings.json's tui.colorscheme), esc puts the old one back. Terminal only:
--- the desktop app has its own looks.
-
 local M = {}
 
 local OPTION = "colorscheme"
@@ -15,8 +11,6 @@ local function apply(name)
   return ok
 end
 
---- The tui.colorscheme option. Defined with the commands, before saved
---- settings apply, so the kept theme loads at start.
 function M.define()
   if pcall(bone.o.info, OPTION) then return end
   bone.o.define(OPTION, bone.api.colors_name() or "black", {
@@ -25,8 +19,6 @@ function M.define()
   })
 end
 
---- Every colorscheme bone.colorscheme() can load, by name: your own, loaded
---- plugins', the library's and the built-in ones.
 function M.names()
   local dirs = { bone.config_dir .. "/colors" }
   for _, p in ipairs(bone.plugin.list()) do
@@ -55,7 +47,6 @@ function M.names()
   return names
 end
 
---- Use `name` now and from now on.
 function M.keep(name)
   if not apply(name) then return end
   M.define()
@@ -98,7 +89,6 @@ function M.open()
       text = bone.text.truncate(text, inner)
       body[#body + 1] = { { text .. string.rep(" ", inner - bone.text.width(text)), on and "Selection" or "Normal" } }
     end
-    -- The exit hint stays when there is no room for the rest.
     local hint = "↑↓ preview · enter keep · esc cancel"
     if bone.text.width(hint) > inner then hint = "enter keep · esc cancel" end
     if bone.text.width(hint) > inner then hint = "esc cancel" end

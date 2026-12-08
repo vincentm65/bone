@@ -1,7 +1,3 @@
--- Elements as desktop nodes: the desktop app's renderer for bone.elements,
--- made of bone.nodes.widgets, so elements look like the rest of the window
--- and follow bone.nodes.style (and its bare look). A library replaces this
--- file to draw them its own way.
 local E = require("bone.elements")
 local style = require("bone.nodes.style")
 local widgets = require("bone.nodes.widgets")
@@ -9,15 +5,11 @@ local M = {}
 
 local group = E.group
 
--- The keyboard's cursor on what it is on: the hover's lift, a little
--- stronger, over a node that has no fill of its own (a button and a field
--- show it their own way).
 local function cursor(node, on)
   if on and node.bg == nil then node.bg = style.alpha("Normal", "14", "fg", "Selection") end
   return node
 end
 
--- A target's node, named so the cursor can be scrolled into view.
 local function target(node, F, el, i)
   node.id = node.id or F.id(F.n(el, i))
   return node
@@ -45,7 +37,6 @@ function kinds.column(el, ctx, F)
   return children({ direction = "column", gap = style.space.sm }, el, ctx, F)
 end
 
--- A text with `truncate` takes the row's room left over, and gives up the rest.
 function kinds.row(el, ctx, F)
   local one_line = false
   local node = { direction = "row", gap = style.space.md, align = "center" }
@@ -68,7 +59,6 @@ function kinds.section(el, ctx, F)
   return children(node, el, ctx, F)
 end
 
--- A narrow column beside the rest.
 function kinds.split(el, ctx, F)
   local kids = E.children(el)
   return {
@@ -84,7 +74,6 @@ function kinds.list(el, _, F)
     return el.empty and widgets.note(tostring(el.empty), { 0, 0 }) or nil
   end
   local owned = E.controlled(el)
-  -- `on` is a mark beside an entry (as in the terminal), not a selection.
   local marks = false
   for _, it in ipairs(items) do marks = marks or it.on ~= nil end
   local list = { direction = "column" }
@@ -135,8 +124,6 @@ function kinds.button(el, _, F)
   return target(widgets.button(tostring(el.label or ""), F.press(el), el.primary, F.at(el)), F, el)
 end
 
--- The window's switch between views (the sidebar's Chats/Processes), as
--- wide as its choices.
 function kinds.tabs(el, _, F)
   local node = widgets.segmented(el.names or {}, el.current, function(i)
     local click = F.press(el, i)
@@ -178,10 +165,6 @@ function kinds.markdown(el)
   return node
 end
 
--- A picture, fitted to the room it is drawn in: never larger than its own
--- pixels, than what holds it, or than most of the pane's height, so the rest
--- stays reachable (the box keeps the picture's shape). Where its size is not
--- known, a square the pane's width. With no path, the node says so.
 function kinds.image(el, ctx, F)
   local w, h = tonumber(el.width) or 0, tonumber(el.height) or 0
   local room = { math.max(0, math.floor(tonumber(ctx and ctx.width) or 0)),
@@ -246,8 +229,6 @@ function draw(el, ctx, F)
   return fn(el, ctx, F)
 end
 
---- `tree` as a node; `ctx` is the window's or panel's, `F` bone.elements.focus's.
---- In a window or panel it scrolls (the page keys and the wheel move it).
 function M.render(tree, ctx, F)
   local node = draw(tree, ctx, F)
   if not node or not F.scroll_id then return node end

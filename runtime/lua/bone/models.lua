@@ -1,13 +1,8 @@
--- Switching models. Each provider keeps a list of models to switch between
--- (`providers.<name>.models`; model/list always counts `model`, the one in
--- use). /model, alt+m and the desktop's model button all come here; the
--- core's model/use moves the on-screen chat to a model, makes it the default
--- for new chats and adds it to its provider's list, in one change.
 local M = {}
 
-local last    -- the last model/list, for completion (which cannot wait)
-local gen = 0 -- invalidates out-of-order model/list replies
-local pending -- { session_id, model } being switched to: alt+m again goes on from it
+local last
+local gen = 0
+local pending
 
 local function index(list, value)
   for i, v in ipairs(list or {}) do
@@ -29,16 +24,12 @@ local function is_gui()
   return require("bone.keylabel").is_gui()
 end
 
---- Whether `p` (of model/list) would be refused for want of a key. A Lua
---- provider type (claude_code, codex, …) signs in its own way, and a server
---- on this machine takes none.
 function M.missing_key(p)
   if not p or p.has_key or (p.type and p.type ~= "") then return false end
   local url = p.base_url or ""
   return not (url:find("://localhost") or url:find("://127%.") or url:find("://%[::1%]") or url:find("://0%.0%.0%.0"))
 end
 
--- model/list for the on-screen chat, its provider first: cb(providers).
 local function list(cb)
   bone.model.list(function(providers, err)
     if err then return bone.notify("cannot list models: " .. tostring(err), "error") end
@@ -51,7 +42,6 @@ local function list(cb)
   end)
 end
 
--- Completion cannot wait: keep `last` the shown chat's.
 for _, event in ipairs({ "chat/shown", "settings/changed", "session/changed", "core/reloaded" }) do
   bone.on(event, function(ev)
     local p = ev and ev.path
@@ -62,7 +52,6 @@ for _, event in ipairs({ "chat/shown", "settings/changed", "session/changed", "c
   end)
 end
 
---- Switch the on-screen chat to `model` of `provider` (nil: the chat's).
 function M.use(provider, model)
   local mine = { session_id = (bone.chat.session() or {}).session_id, model = model }
   pending = mine
@@ -70,14 +59,12 @@ function M.use(provider, model)
     if pending == mine then pending = nil end
     last = nil
     local name = M.label((all or {}).provider or provider, model)
-    -- A sub-agent's chat switches alone: nothing is saved.
     bone.notify(err and ("cannot switch the model: " .. tostring(err))
       or (all or {}).session_only and ("model: " .. name .. " (this agent only)")
       or ((is_gui() and "model: " or "Saved · Model = ") .. name), err and "error" or nil)
   end)
 end
 
---- The chat's provider's next model (step -1: the one before), round its list.
 function M.cycle(step)
   local sid = (bone.chat.session() or {}).session_id
   list(function(providers)
@@ -90,13 +77,11 @@ function M.cycle(step)
   end)
 end
 
---- Take `model` off the chat's provider's list (not the one in use).
 function M.remove(model)
   list(function(providers)
     local here = current(providers)
     if not here then return end
     if model == here.model then return bone.notify(model .. " is in use; switch to another first", "error") end
-    -- The provider's saved list, not this chat's (which counts the chat's own model).
     bone.request("model/list", {}, function(all)
       local p
       for _, q in ipairs(all or {}) do if q.name == here.name then p = q end end
@@ -118,7 +103,6 @@ function M.remove(model)
   end)
 end
 
--- The longest of the picker's hints that fits, the way out always last.
 local function footer_for(width)
   for _, hint in ipairs({
     "type to filter or name a model to add · enter switch · esc close",
@@ -130,10 +114,6 @@ local function footer_for(width)
   return "esc close"
 end
 
--- bone.ui.select, in the terminal: kept over the chat (off the prompt and
--- status rows), home/end, and `question(match)` may name a reason to ask
--- before a choice is taken (enter goes on, esc returns to the list). The
--- select gives no handle on its window, so its popup is wrapped as it opens.
 local function select_in_chat(opts, question)
   if is_gui() then return bone.ui.select({}, opts) end
   local page, asking
@@ -186,8 +166,6 @@ local function select_in_chat(opts, question)
   return picker
 end
 
---- The picker: the chat's provider's models (the one in use marked), with
---- a row to add what is typed; under them, the other providers' models.
 function M.pick()
   local here
   local by_name = {}
@@ -235,7 +213,6 @@ function M.pick()
   end)
 end
 
---- Completion for /model: the chat's provider's models.
 function M.complete(token)
   if not last then list(function() end) end
   local p, out = current(last), {}

@@ -1,34 +1,18 @@
--- Lua's windows (bone.ui.popup, bone.ui.win) drawn as nodes. A window of
--- `lines` is placed like the TUI's (the same anchors, sized in character
--- cells, in pixels). A window with a `node` function gets the anchor
--- (`bounds`) and is centered in it, sized to the content box, capped.
--- What they look like is this file: the card, its border, corners, shadow
--- and padding in `M.chrome`, the text of a window of `lines` in the
--- monospace font, and a window with a `node` function (settings, help,
--- health, setup, catalog, the picker and the pager) as what it returns. Keys and
--- focus are the shared ones. Replace this file, or change M.chrome, to look
--- different. The pieces a window of nodes is built from (`title`, `note`,
--- `entry`, `button`, `field`, `hints`, `list`) are bone.nodes.widgets', here
--- under the names this module has always had.
 local M = {}
 
 local style = require("bone.nodes.style")
 local widgets = require("bone.nodes.widgets")
 
---- The look of every window.
 M.chrome = {
   bg = "Panel",
   border = 1,
   border_color = "PromptBorder",
   radius = style.radius.xl,
   shadow = style.shadow.card,
-  -- Room around the content of a window of nodes.
   pad = 14,
   z = 20,
 }
 
---- Whether a centered dialog takes the composer's edges (its left and its
---- width) rather than a fixed width in the middle of the window.
 M.align_to_prompt = true
 
 for _, name in ipairs({ "title", "note", "entry", "button", "field", "hints", "list" }) do
@@ -42,7 +26,6 @@ local function card(p, extra)
     bg = c.bg, border = c.border, border_color = c.border_color, radius = c.radius,
     shadow = c.shadow, overflow = "hidden", block_input = true,
   }
-  -- A plain look (bone.nodes.style.plain) is a flat square card.
   if style.plain then
     node.radius = 0
     node.shadow = nil
@@ -52,17 +35,12 @@ local function card(p, extra)
   return node
 end
 
--- A window of `lines` (a plugin's, written for the TUI): one row of
--- monospace text to a cell row. Its keys are the shared ones; there is no
--- pointer in it, a window that wants one is made of nodes.
 local function lines_window(p, cell)
   local size = bone.o.font_size or 14
   local node = card(p, { direction = "column" })
   for _, spans in ipairs(p.lines) do
     local row = {}
     for i, s in ipairs(spans) do
-      -- A group's background is a chip behind its text (a selected row),
-      -- except Normal's, which is the window's.
       row[i] = { text = s.text, hl = s.hl, bg = s.hl ~= "Normal" and s.hl or nil }
     end
     node[#node + 1] = {
@@ -73,14 +51,8 @@ local function lines_window(p, cell)
   return node
 end
 
--- The content box of a node window is at most this, or the `width` and
--- `height` it asked for when larger, and at most the anchor minus the
--- card's padding.
 local CONTENT_W, CONTENT_H = 880, 680
 
--- A window of nodes: its `node` function's, in the card's padding.
--- `bounds`: x/y/w/h are the anchor, not the card; `want_w`/`want_h` the
--- size it asked for, in pixels.
 local function node_window(p)
   local c = M.chrome
   local inner_w, inner_h
@@ -91,17 +63,12 @@ local function node_window(p)
     inner_w = p.w - 2 * c.pad
     inner_h = p.h - 2 * c.pad
   end
-  -- A dialog stands on the composer's column: its edges are the
-  -- composer's, wherever the chat is (beside the sidebar or not).
   local prompt = p.bounds and M.align_to_prompt and bone.gui.rect("prompt")
   if not (prompt and prompt.w >= 320 and prompt.x >= p.x and prompt.x + prompt.w <= p.x + p.w) then
     prompt = nil
   end
-  -- A window that asked for more room than a dialog has (a dashboard, a
-  -- reader) is not one: it keeps the width it asked for, centered.
   if prompt and (p.want_w or 0) > math.max(CONTENT_W, prompt.w) then prompt = nil end
   if prompt then inner_w = prompt.w - 2 * c.pad end
-  -- What a dialog's widgets can lay out to (bone.nodes.widgets.detail).
   style.dialog.inner = prompt and inner_w or nil
   local ok, content = pcall(p.node, { width = inner_w, height = inner_h })
   style.dialog.inner = nil
@@ -110,13 +77,11 @@ local function node_window(p)
   end
   local inner = content and { grow = 1, direction = "column", content } or nil
   if p.bounds then
-    -- Content with a `max_width` or `max_height` makes the card smaller.
     local want_w = content and tonumber(content.max_width) or inner_w
     local want_h = content and tonumber(content.max_height) or inner_h
     local card_w = math.min(p.w, math.min(inner_w, want_w) + 2 * c.pad)
     local card_h = math.min(p.h, math.min(inner_h, want_h) + 2 * c.pad)
     if prompt then
-      -- Its width is the composer's, whatever width it asked for.
       if content then content.max_width = nil end
       local box = card({ x = 0, y = 0, w = prompt.w, h = card_h, z = 0 },
         { direction = "column", padding = c.pad, inner })
@@ -132,8 +97,6 @@ local function node_window(p)
     end
     local box = card({ x = 0, y = 0, w = card_w, h = card_h, z = 0 },
       { direction = "column", padding = c.pad, inner })
-    -- Centered in the anchor. The size is already inside it; a `fit`
-    -- window is only as tall as it holds, still no bigger than this box.
     box.position, box.left, box.top, box.z = nil, nil, nil, nil
     if content and content.fit then
       box.height = nil
@@ -148,8 +111,6 @@ local function node_window(p)
   end
   local box = card(p, { direction = "column", padding = c.pad, inner })
   if not (content and content.fit) then return box end
-  -- Sized to what it holds: the card, no bigger than the room the window
-  -- was given, centered in a box of that size.
   box.position, box.left, box.top, box.width, box.height, box.z = nil, nil, nil, nil, nil, nil
   box.max_height = p.h
   return {
@@ -158,12 +119,6 @@ local function node_window(p)
   }
 end
 
---- A window of choices, one entry each: a heading, a line under it, the
---- entries (a label, what it is, a badge) and the keys. spec: `title`,
---- `note`, `items` (a table, or a function that returns one, of `{ label,
---- detail, badge, active }`), `selected` (index), `choose(i)`, `hints`.
---- Returns the window's id. The card is centered in the anchor and sized
---- to the content box (capped).
 function M.menu(spec)
   local selected = spec.selected or 1
   local id
@@ -210,8 +165,6 @@ function M.menu(spec)
   return id
 end
 
---- The windows now open, as nodes (bottom first). Each fades in as it
---- opens (named by its id, so one opening does not fade the others again).
 function M.nodes()
   local out = {}
   local placed = bone.gui.popups()
@@ -222,7 +175,6 @@ function M.nodes()
   end
   for _, p in ipairs(placed) do
     if p.node then
-      -- A dialog dims the window behind it, once, under the first one.
       if not dimmed and not style.plain then
         dimmed = true
         add({ position = "absolute", left = 0, top = 0, right = 0, bottom = 0,

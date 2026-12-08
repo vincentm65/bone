@@ -1,41 +1,13 @@
--- Terminals (/term, ctrl+]) for the TUI and the GUI: a shell, or any command, in a
--- pseudo-terminal (bone.job with pty), drawn as a panel's content. It is
--- the term plugin's module, over shared APIs only.
---
--- Where it goes is the panel's business: any
--- bone.ui.panel option (dock, size, hidden, …) passes through, or put
--- "panel:<id>" in bone.ui.layout. While it has the keyboard every key goes to
--- the program except those in M.escape, which gives the keyboard back to the prompt;
--- the wheel and shift+page keys scroll back; xterm mouse reporting
--- receives clicks, drags and wheel events. In the desktop app the screen is
--- laid out on a grid of character cells, and when the program does not take
--- the mouse a drag selects (a double click a word, a triple click a line);
--- releasing copies the selection, and ctrl+c while there is one copies it
--- again and ends it (with none, ctrl+c goes to the program).
---
---   local term = require("bone.terminal")
---   term.open({ id = "logs", dock = "right", size = 0.5 }, { cmd = "tail -f log" })
-
--- Keep the public facade across reloads, including callers holding open.
--- This is deliberately not persisted plugin state.
 local M = bone._gui_term_module or {}
-if M._active then return M end -- A dependency can evict package.loaded while we run.
+if M._active then return M end
 bone._gui_term_module = M
 local active, stopped = false, false
 
---- The panel spec /term and ctrl+] open terminals with.
 M.defaults = M.defaults or { dock = "bottom", size = 0.4 }
---- Keys that leave a terminal for the prompt; from the prompt, ctrl+] calls
---- M.toggle. Terminals without the kitty keyboard protocol send ctrl+] as
---- the byte crossterm reads as ctrl+5.
 M.escape = M.escape or { ["ctrl+]"] = true, ["ctrl+5"] = true }
---- Keys a terminal leaves to the keymaps (the "panel" context), such as a
---- window manager's prefix: M.passthrough["alt+w"] = true.
 M.passthrough = M.passthrough or {}
 
--- id -> { job, screen, scroll }
 local terms = {}
--- The terminal last opened or typed into.
 local last
 
 local function shift_scroll(t, by)
@@ -48,13 +20,12 @@ local function page_scroll(t, direction)
   shift_scroll(t, direction * page)
 end
 
--- Key names (as on_key gets them) to the bytes a terminal sends.
 local CSI = "\27["
 local tilde = { insert = 2, delete = 3, pageup = 5, pagedown = 6, f5 = 15, f6 = 17, f7 = 18, f8 = 19, f9 = 20, f10 = 21, f11 = 23, f12 = 24 }
 local letter = { up = "A", down = "B", right = "C", left = "D", home = "H", ["end"] = "F", f1 = "P", f2 = "Q", f3 = "R", f4 = "S" }
 local plain = { enter = "\r", tab = "\t", backspace = "\127", esc = "\27", space = " " }
 local ctrl_punct = { ["@"] = 0, space = 0, ["["] = 27, ["\\"] = 28, ["]"] = 29, ["^"] = 30, ["_"] = 31, ["/"] = 31,
-  ["4"] = 28, ["5"] = 29, ["6"] = 30, ["7"] = 31 } -- crossterm's legacy byte aliases
+  ["4"] = 28, ["5"] = 29, ["6"] = 30, ["7"] = 31 }
 
 local function encode(key, app_cursor)
   local mods, name = {}, key
@@ -65,7 +36,6 @@ local function encode(key, app_cursor)
     end
     mods[m], name = true, rest
   end
-  -- xterm's modifier parameter: 1 + shift + 2·alt + 4·ctrl.
   local param = 1 + (mods.shift and 1 or 0) + (mods.alt and 2 or 0) + (mods.ctrl and 4 or 0)
   if letter[name] then
     if param > 1 then
@@ -98,7 +68,6 @@ local function encode(key, app_cursor)
 end
 M.encode = encode
 
--- Give the cell at `col` of a line the cursor's look.
 local function with_cursor(line, col)
   local out, at, done = {}, 1, false
   for _, item in ipairs(line) do
@@ -146,7 +115,6 @@ local function render(id, t, ctx)
   return lines
 end
 
--- Desktop app: the space around the screen, in pixels.
 local PAD_X, PAD_Y = 6, 4
 local CHAR = "[%z\1-\127\194-\244][\128-\191]*"
 
@@ -159,10 +127,6 @@ local function codepoint(ch)
   return (b1 % 0x08) * 0x40000 + (b2 % 0x40) * 0x1000 + (b3 % 0x40) * 0x40 + b4 % 0x40
 end
 
--- Characters a monospace font draws one cell wide: Latin, Greek, Cyrillic,
--- punctuation, box drawing and blocks. Any other one (wide, an icon, an
--- emoji, one from a fallback font) is placed in its cells on its own, so a
--- glyph that is not exactly as wide cannot move the rest of the line.
 local function regular(ch)
   if #ch == 1 then return true end
   local cp = codepoint(ch)
@@ -174,8 +138,6 @@ local function char_width(ch)
   return bone.text.width(ch)
 end
 
--- A line's characters by column: cells[col] is the character there, "" for
--- the second cell of a wide one.
 local function cells_of(line)
   local cells = {}
   for _, item in ipairs(line or {}) do
@@ -194,9 +156,6 @@ local function cells_of(line)
   return cells
 end
 
--- Selection: t.sel = { a = { line, col }, b = { line, col }, unit = 1 | 2 | 3
--- (characters, words, lines) }. A line is a screen row minus the scroll, so
--- a selection stays on its text while scrolling back.
 local WORD_STOP = "[%s\"'`()%[%]{}<>|,;]"
 
 local function word_edge(t, line, col, dir)
@@ -218,7 +177,6 @@ local function word_edge(t, line, col, dir)
   return col
 end
 
--- The selection's first and last cell, in order: l1, c1, l2, c2.
 local function sel_range(t)
   local s = t.sel
   if not s then return end
@@ -233,7 +191,6 @@ local function sel_range(t)
   return l1, c1, l2, c2
 end
 
--- The selected text: each line's cells, trailing blanks dropped.
 local function sel_text(t)
   local l1, c1, l2, c2 = sel_range(t)
   if not l1 or not t.screen then return nil end
@@ -249,8 +206,6 @@ local function sel_text(t)
   return text ~= "" and text or nil
 end
 
--- "@term/<fg>/<bg>/<flags>" (see bone-ui's term.rs) drawn in reverse: a group
--- with the colors swapped, the defaults being Normal's.
 local reversed = {}
 local function reverse_group(fg, bg, flags, normal)
   local name = "@termrev/" .. fg .. "/" .. bg .. "/" .. flags
@@ -267,7 +222,6 @@ local function reverse_group(fg, bg, flags, normal)
   return name
 end
 
--- A run of cells with one look, as a box exactly that many cells wide.
 local function segment(seg, look)
   local width = seg.cols * look.cw
   local text = table.concat(seg.parts)
@@ -293,7 +247,6 @@ local function segment(seg, look)
   }
 end
 
--- One screen row: its runs of cells, with the selection and the cursor.
 local function row_node(t, line, row, cursor, sel, look)
   local kids, seg, col = { direction = "row", height = look.ch, shrink = 0 }, nil, 1
   local l1, c1, l2, c2 = sel[1], sel[2], sel[3], sel[4]
@@ -328,7 +281,6 @@ local function row_node(t, line, row, cursor, sel, look)
       end
     end
   end
-  -- The selection and the cursor reach past the end of the text.
   local to = cursor or 0
   if selected then to = math.max(to, line < l2 and look.cols or math.min(c2, look.cols)) end
   while col <= to do add(" ", 1, "Normal", false) end
@@ -336,7 +288,6 @@ local function row_node(t, line, row, cursor, sel, look)
   return kids
 end
 
--- The desktop app's view: the screen on a grid of character cells.
 local function node(id, t, ctx)
   local cell = ctx.cell or bone.gui.window_info().cell or { w = 8, h = 18 }
   local cols = math.max(1, math.floor((ctx.width - 2 * PAD_X) / cell.w))
@@ -368,9 +319,6 @@ local function on_key(id, t, key)
   if M.passthrough[key] then
     return false
   elseif key == "ctrl+c" and t.sel then
-    -- With a selection, ctrl+c copies it (and ends it) instead of
-    -- interrupting the program. Key names fold shift into letters, so
-    -- ctrl+shift+c arrives as this too.
     local text = sel_text(t)
     if text then bone.clipboard.copy(text) end
     t.sel = nil
@@ -400,12 +348,9 @@ end
 
 local pasting
 local mouse_events
--- The terminal being selected in with the pointer, and the last press.
 local selecting
 local last_press
 
--- In the desktop app: the cell under the pointer of terminal `t`, from its
--- grid's place on screen (unclamped; nil when it has not been drawn).
 local function gui_cell(id, t, ev)
   local r = t.cell and ev.px and bone.gui.rect("term:" .. id)
   if not r then return end
@@ -437,7 +382,6 @@ local function mouse_position(ev)
   return id, t, row, col
 end
 
--- A drag in progress: extend the selection, scrolling back past the top.
 local function drag_selection(id, t, ev)
   local row, col = gui_cell(id, t, ev)
   if not row then return end
@@ -451,8 +395,6 @@ local function drag_selection(id, t, ev)
   t.sel.b = { row - t.scroll, col }
 end
 
--- Press, drag and release of the left button where the program does not
--- take the mouse: select, and copy on release.
 local function select_mouse(ev)
   local t = selecting and terms[selecting]
   if t and t.sel and (ev.action == "drag" or ev.action == "up") then
@@ -484,11 +426,7 @@ local function mouse_code(t, ev, row, col)
     code = button == "up" and 64 or 65
   else
     code = button and ({ left = 0, middle = 1, right = 2 })[button] or (action == "move" and 35)
-    if not code then return end -- a button xterm has no report for (back, forward)
-    -- A release names its button in SGR, where the final "m" says it is one
-    -- (tmux picks MouseUp1Pane, MouseDragEnd1Pane, … by that number, and
-    -- passes it on to the program in the pane). The older encodings have
-    -- no such letter: there 3 is the release, of whichever button.
+    if not code then return end
     if action == "up" then
       if t.screen.mouse_encoding ~= "sgr" then code = 3 end
     elseif action == "drag" then
@@ -498,7 +436,7 @@ local function mouse_code(t, ev, row, col)
   if t.screen.mouse_encoding == "sgr" then
     return string.format("\27[<%d;%d;%d%s", code, col, row, action == "up" and "m" or "M")
   end
-  if t.screen.mouse_encoding == "utf8" then -- LuaJIT has no utf8 library: two bytes past 127
+  if t.screen.mouse_encoding == "utf8" then
     local function u(n) return n < 128 and string.char(n) or string.char(192 + math.floor(n / 64), 128 + n % 64) end
     return "\27[M" .. u(32 + code) .. u(32 + col) .. u(32 + row)
   end
@@ -515,8 +453,6 @@ function M.setup()
     if not active or ev.context ~= "panel" or not t or type(ev.text) ~= "string" then
       return
     end
-    -- Line breaks are typed as enter, as terminals paste them; the bracket's
-    -- own end in the text would end the paste early and run the rest.
     local text = ev.text:gsub("\r?\n", "\r")
     if t.screen and t.screen.bracketed_paste then
       text = "\27[200~" .. text:gsub("\27%[20[01]~", "") .. "\27[201~"
@@ -538,7 +474,6 @@ function M.setup()
     if ev.action == "wheel" then
       shift_scroll(t, ev.button == "up" and 3 or -3); if bone.gui then bone.gui.invalidate() end; return true
     end
-    -- The desktop app selects; the TUI's own selection works over panels.
     if ev.action == "down" and ev.button == "left" and ev.px and t.cell then
       local now, line = bone.now(), row - t.scroll
       local p = last_press
@@ -555,10 +490,6 @@ function M.setup()
   end)
 end
 
---- The shell a terminal runs when given no command, as an argv list:
---- $SHELL, else /bin/sh. On Windows $SHELL counts only when it names a file
---- there (Git Bash sets a Unix one); else PowerShell 7 (pwsh) when it is on
---- the PATH, then Windows PowerShell, then %ComSpec% (cmd).
 function M.shell()
   local function file(path)
     local f = path and path ~= "" and io.open(path, "rb")
@@ -578,19 +509,13 @@ function M.shell()
   return { os.getenv("ComSpec") or "cmd.exe" }
 end
 
---- Open a terminal in a panel. `spec`: panel options over M.defaults (an `id`
---- of a "panel:<id>" layout leaf puts it there). `opts`: { cmd (a shell
---- command or an argv list; default M.shell()), cwd (default: the session's) }.
---- Returns the panel's handle; closing the panel stops the program, and the
---- shell ending closes the panel (a command's output stays until it is closed).
--- Installed once, so a window manager's saved term_open remains valid.
 if not M.open then
   M.open = function(spec, opts) return M._open(spec, opts) end
 end
 
 local function release(id, t)
   if terms[id] ~= t then return end
-  terms[id] = nil -- Invalidate before cancel, which can trigger on_exit.
+  terms[id] = nil
   if last == id then
     last = next(terms)
   end
@@ -609,8 +534,6 @@ function M._open(spec, opts)
     p.id = "term" .. n
   end
   local id = p.id
-  -- Do not cancel a live job then fail opening its still-existing panel.
-  -- Explicit duplicate ids are errors, just like bone.ui.panel.open.
   assert(not bone.ui.panel.get(id), "panel " .. id .. " is already open")
   bone.hl.set("TermCursor", { link = "Normal", reverse = true })
   local session = bone.chat.session()
@@ -629,14 +552,13 @@ function M._open(spec, opts)
       if not opts.cmd then
         bone.ui.panel.close(id)
       else
-        t.screen = t.job:screen() or t.screen -- Keep a final screen after job-cache expiry.
+        t.screen = t.job:screen() or t.screen
       end
     end,
   })
   terms[id] = t
   last = id
   p.focusable = true
-  -- Every key goes to the program (F6 and f1 too); ctrl+] is the way out.
   p.global_keys = false
   p.title = p.title or "terminal · " .. (type(opts.cmd) == "table" and table.concat(opts.cmd, " ") or opts.cmd or shell[1]:match("[^/\\\\]+$"))
   if p.focus == nil then p.focus = true end
@@ -663,13 +585,10 @@ function M._open(spec, opts)
   return panel
 end
 
---- The terminal's job handle, for writing to it or reading its screen.
 function M.job(id)
   return terms[id] and terms[id].job
 end
 
---- Close terminal `id` (default: the focused one, else the last), which
---- stops its program. Returns whether one was open.
 function M.close(id)
   local focused = bone.ui.panel.focused()
   id = id or (terms[focused or ""] and focused) or last
@@ -678,16 +597,11 @@ function M.close(id)
   end
   local t = terms[id]
   local ok, closed = pcall(bone.ui.panel.close, id)
-  -- Also clean up if the panel was already removed or its on_close failed.
   release(id, t)
   if not ok then error(closed, 0) end
   return closed
 end
 
---- Close every terminal, including ones opened from another plugin's callback.
---- Bone's owner is the caller in that case, so automatic ownership alone is
---- not enough to stop those jobs when term unloads. Snapshot before callbacks
---- mutate the table, and continue cleanup even if a caller's on_close fails.
 function M.close_all()
   local snapshot = {}
   for id, t in pairs(terms) do snapshot[#snapshot + 1] = { id, t } end
@@ -701,13 +615,9 @@ function M.close_all()
   last = nil
 end
 
---- Deactivate callbacks before closing panels/cancelling jobs. Idempotent.
 function M.shutdown()
   if not active then return end
   active, stopped, M._active = false, true, false
-  -- Another plugin (or an older runtime's defaults) may have required us
-  -- first, so Bone's per-plugin module ownership need not include this name.
-  -- Explicitly evict this generation; the stable facade still serves wrappers.
   if package.loaded["bone.terminal"] == M then
     package.loaded["bone.terminal"] = nil
   end
@@ -720,7 +630,6 @@ function M.shutdown()
   M.close_all()
 end
 
---- Focus the last terminal (showing it if hidden), or open one.
 function M.toggle()
   if not active then return nil end
   local panel = last and terms[last] and bone.ui.panel.get(last)

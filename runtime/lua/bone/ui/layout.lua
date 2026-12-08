@@ -1,19 +1,15 @@
--- Standard prompt and empty-session layout.
 local M = {}
 
 function M.setup(opts)
   opts = opts or {}
   local change_count = require("bone.ui.change_count")
   change_count.setup()
-  -- The bar of the panel with the keys is lit (WinSeparatorFocus); the
-  -- prompt's sign dims while a panel has them.
   bone.hl.set("WinSeparatorFocus", { link = "Accent", default = true })
   bone.ui.prompt = opts.prompt or {
     prefix = function()
       return { { "› ", bone.ui.panel.focused() and "Dim" or "UserPrompt" } }
     end,
     continuation = { { "  ", "InputText" } },
-    -- Shorter in a narrow window, so it is never cut to "…".
     placeholder = function(ctx)
       local w = ctx and ctx.width or 200
       local text = w >= 80 and "Message bone… (enter sends, alt+enter for a new line, / for commands)"
@@ -21,9 +17,6 @@ function M.setup(opts)
         or "Message bone…"
       return { { text, "Placeholder" } }
     end,
-    -- Three-row composer: the Git change count above, the text row, and a
-    -- blank row below. The edge rows stand in for vertical padding, so the
-    -- cursor stays put. Rust fills all three with this highlight group.
     background = "InputBackground",
     top = change_count.top,
     bottom = {},
@@ -31,8 +24,6 @@ function M.setup(opts)
     min = 1,
   }
 
-  -- Drawn inside the chat viewport, after side panels have taken their space:
-  -- the dot field and hint while a chat is empty.
   bone.ui.regions.chat_empty = {
     render = require("bone.ui.dot_matrix").setup(),
   }
@@ -54,8 +45,6 @@ function M.setup(opts)
       return out
     end,
   }
-  -- "message" has its own place so a notice takes its rows from the chat and
-  -- never moves the prompt (left out, they go under the status line).
   bone.ui.layout = { "top", "chat", "message", "input_gap", "above_prompt", "prompt", "attachments", "tray", "statusline" }
   bone.on("mouse", function(ev)
     if ev.region == "input_gap" and ev.button == "left" and ev.action == "down"

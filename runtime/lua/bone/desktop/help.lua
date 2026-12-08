@@ -1,9 +1,3 @@
--- The desktop library's help (/help, f1), document reader and /health, as
--- windows in the middle of the screen. Help: Commands, Keys and Docs
--- (click or tab), a search field (type to filter), each entry as a card
--- with what it does; enter puts a command in the prompt or opens its
--- documentation in the reader, which lays Markdown out as the chat does.
--- The content is bone.help's.
 local M = {}
 
 local help = require("bone.help")
@@ -15,8 +9,6 @@ local widgets = require("bone.nodes.widgets")
 
 local note, entry, hints = widgets.note, widgets.entry, widgets.hints
 
--- A dialog that is read: its title and × over what scrolls (`body()`'s
--- nodes), and esc. `sized`: the size of every dialog, not all the room.
 local function reader(name, key, body, keys, sized)
   local id
   id = bone.ui.popup({
@@ -34,7 +26,6 @@ local function reader(name, key, body, keys, sized)
   return id
 end
 
---- Read Markdown `text` in a window titled `name`; esc closes it.
 function M.read(text, name)
   return reader(name or "Help", "read:", function()
     local body = { direction = "column", size = md.text_size, padding = { 0, 10 } }
@@ -43,7 +34,6 @@ function M.read(text, name)
   end, "wheel scroll · esc close")
 end
 
---- A guide or section by name ("lua", "keys"), in the reader.
 function M.topic(topic)
   local text, name = help.find(topic)
   if not text then
@@ -52,7 +42,6 @@ function M.topic(topic)
   return M.read(text, name)
 end
 
---- The help browser.
 function M.open()
   local st = { tab = 1, query = "", sel = 1 }
   local id
@@ -72,8 +61,6 @@ function M.open()
       list = raw
     end
     st.sel = math.max(1, math.min(st.sel, math.max(1, #list)))
-    -- As every dialog: the title with the sections and × at its right,
-    -- the search under it (typing goes there), one line per entry, the keys.
     local top = { direction = "column", shrink = 0,
       widgets.dialog_head("Help", {
         tabs = help.TABS, tab = st.tab,
@@ -90,16 +77,13 @@ function M.open()
     local selected, group
     for i, it in ipairs(list) do
       local on = i == st.sel
-      -- Keys come in groups: a quiet heading over each.
       local g = st.tab == 2 and (it.meta or ""):match("^(.-) · ") or nil
       if g and g ~= group then
         items[#items + 1] = widgets.heading(g)
       end
       group = g
-      -- One line: the name (a key as a cap), and what it does.
       local lines
       if st.tab == 3 then
-        -- A doc: its path takes the line, what kind it is quiet at the right.
         lines = { {
           direction = "row", gap = 10, align = "center", height = 24,
           { text = it.label, hl = "Normal", size = style.size.body, grow = 1, width = 0,
@@ -179,8 +163,6 @@ function M.open()
   return id
 end
 
--- /health: this window's checks, then the core's. Each with its mark: a
--- green dot, a cross for an error, an amber dot for anything else.
 local function checks(name, items, out)
   out[#out + 1] = widgets.heading(name)
   for _, it in ipairs(items) do

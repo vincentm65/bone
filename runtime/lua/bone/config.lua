@@ -1,10 +1,3 @@
--- /config for the TUI: General, Providers and Plugins, with settings detail
--- pages, as a pane resting on the prompt. The page's state and actions are
--- bone.settings_page (options saved as tui.<name>); this draws it.
---
--- require("bone.config").open(tab) opens a section or detail page by name or
--- title ("providers", "web_search").
-
 local M = {}
 
 local function text_width(s)
@@ -39,11 +32,8 @@ function M.open(want)
   })
   local st, rows = page.st, page.rows
 
-  -- Match the catalog's restrained palette: Accent is the theme's blue, while
-  -- Dim carries secondary values and help text in a quiet grey.
   local MUTED, KEY, NOTE = "Dim", "Accent", "Dim"
 
-  -- A line of { text, group } items, cut to the width as it grows.
   local function line(w, selected)
     local items, used = {}, 0
     local function add(text, hl)
@@ -61,7 +51,6 @@ function M.open(want)
     return items, add
   end
 
-  -- Keep the current choice identifiable even without color.
   local function choices_into(add, list, value)
     for i, c in ipairs(list) do
       if i > 1 then
@@ -79,15 +68,12 @@ function M.open(want)
     end
   end
 
-  -- A column of `w` cells: cut with … short of the next one.
   local function column(add, s, w, hl)
     if w > 0 then
       add(pad(bone.text.truncate(tostring(s), math.max(w - 2, 1)), w), hl)
     end
   end
 
-  -- The providers' model and URL widths in `room` columns: the tags after
-  -- them are kept whole, and the URL goes first when there is little.
   local function provider_columns(list, room)
     local tags = 0
     for _, r in ipairs(list) do
@@ -102,7 +88,6 @@ function M.open(want)
     return model, url
   end
 
-  -- A row's value, added to a line.
   local function value_into(add, row, cols)
     if row.kind == "provider" then
       column(add, row.model or "", cols.model)
@@ -145,7 +130,6 @@ function M.open(want)
       if row.error then
         add("  " .. row.error, "ErrorMsg")
       end
-      -- Enter opens its settings page.
       if row.page then
         add("  ›", KEY)
       end
@@ -160,10 +144,8 @@ function M.open(want)
     end
   end
 
-  -- Which hints go first when they do not all fit; the way out never does.
   local DROP = { "/", "↑↓", "tab", "-/+", "d", "a", "r", "e", "space", "enter", "y" }
 
-  -- Key hints: the key bold, what it does dim, as many as the width takes.
   local function hints_into(add, pairs_, w)
     local kept = { unpack(pairs_) }
     local gap = 3
@@ -191,11 +173,8 @@ function M.open(want)
     end
   end
 
-  -- A full-width pane resting on the prompt.
   local function render(ctx)
     local w = math.max(ctx.width, 1)
-    -- Preserve each span's foreground/emphasis on a full-row selection background.
-    -- Refresh on render so changing the colorscheme also updates an open page.
     local selection = bone.hl.get("Selection") or {}
     for _, group in ipairs({ "Normal", "Dim", "Accent", "ErrorMsg" }) do
       local style = bone.hl.get(group) or {}
@@ -214,7 +193,6 @@ function M.open(want)
     st.sel = math.max(1, math.min(st.sel, math.max(#list, 1)))
 
     local out = {}
-    -- The title in the top rule.
     local section = t.section or st.tab
     local title = t.page and (st.tabs[section].title .. " › " .. t.title) or (st.prov and (st.prov.new and "new provider" or st.prov.name))
     local top = { { "── ", "WinSeparator" }, { "Settings", "Accent" } }
@@ -226,7 +204,6 @@ function M.open(want)
     top[#top + 1] = { fill = "─", hl = "WinSeparator" }
     out[1] = top
 
-    -- The tabs, the current one bold and underlined, wrapped to the width.
     if #st.tabs > 1 then
       local items, used = { { "  " } }, 2
       for i, tab in ipairs({ st.tabs[1], st.tabs[2], st.tabs[3] }) do
@@ -242,7 +219,6 @@ function M.open(want)
       end
       out[#out + 1] = items
     end
-    -- The search, in the line under the tabs (blank without one).
     if st.search or st.query ~= "" then
       out[#out + 1] = { { "    / ", KEY }, { st.query, "Normal" }, { st.search and "▏" or "", KEY } }
     else
@@ -255,8 +231,6 @@ function M.open(want)
     end
     label_w = math.min(label_w + 4, math.floor(w / 2))
 
-    -- Reserve ten slots on every page (fewer on short terminals), plus a
-    -- permanent footer/counter slot so empty and overflowing pages stay level.
     local room = math.max(1, math.min(10, (ctx.height or 24) - #out - 5))
     local body_start = #out
     if t.name == "providers" and not st.providers then
@@ -272,7 +246,6 @@ function M.open(want)
     for i = first, math.min(#list, first + room - 1) do
       local r = list[i]
       if r.kind == "header" then
-        -- A section label among a page's fields; never selected.
         local items, add = line(w)
         add("    " .. r.label:upper(), MUTED)
         out[#out + 1] = items
@@ -289,8 +262,6 @@ function M.open(want)
           add("▏")
         else
           value_into(add, r, cols)
-          -- tui.lua runs last; say so when it overrides the saved value (or
-          -- the saved one is outside what the option takes).
           if r.kind == "option" then
             local saved = bone.settings.get(r.path)
             if saved ~= nil and saved ~= r.value then
@@ -321,8 +292,6 @@ function M.open(want)
     local current = list[st.sel]
     local items, add = line(w)
     if st.ask and st.ask.enter then
-      -- The question and its keys read as one line; narrow, the keys go
-      -- to the hint line below.
       local full = st.ask.text .. " · enter " .. st.ask.enter .. " · esc cancel"
       st.ask.one_line = text_width(full) + 4 <= w
       add("    " .. (st.ask.one_line and full or st.ask.text), "WarningMsg")
@@ -357,7 +326,6 @@ function M.open(want)
     else
       hint = { { "↑↓", "move" }, { "/", "search" }, { "enter", "change" }, { "r", "reset" }, { "tab", "section" }, { "esc", "close" } }
     end
-    -- A number can be stepped where it is.
     local row = list[st.sel]
     if not st.ask and not st.search and not st.edit and row and row.kind ~= "pfield"
       and (row.type == "integer" or row.type == "number") then

@@ -1,10 +1,3 @@
--- The node library's window: the chat with its welcome and "jump to
--- latest", the composer, tray and status bar under it, the sessions
--- sidebar, docked panels, and what floats over them. Everything is a node;
--- the pieces are files of their own (bone.nodes.composer, .statusbar,
--- .overlays, .popups, bone.desktop.sidebar, .tray),
--- so replace one, or
--- this file, to draw the window differently.
 local M = {}
 
 local nodes = require("bone.nodes")
@@ -18,28 +11,15 @@ local keylabel = require("bone.keylabel")
 
 local function slot(name, ctx) return bone.gui.slots.nodes(name, ctx) end
 
--- The lit edge of the panel with the keys (a scheme can set its own).
 bone.hl.set("WinSeparatorFocus", { link = "Accent", default = true })
 
--- The chat and composer column, in pixels: 1250 of text (about 165
--- characters a line of prose) and the scrollbar's inset beside it.
 M.max_width = 1280
--- The list reserves this much room on its right for its scrollbar. Keep the
--- composer and bottom docks on the same visual edge as the chat items.
 M.chat_scrollbar_inset = 14
 
--- ---- docked panels: those drawn as nodes (bone.ui.panel.open{ node = fn }) --
-
---- Panels placed by a window manager rather than a dock. Keep them visible
---- in the shared panel API so they can still receive keyboard focus.
 M.embedded = {}
 
---- Optional manager hook: attach_panel(id) embeds an existing panel; nil by default.
--- Set by a catalog/window manager, not by the shared panel API.
 M.attach_panel = nil
 
---- Reserve a panel for a manager. Only the latest owner can release it;
---- releasing twice is harmless, and never closes the shared panel.
 function M.embed(id)
   local owner = {}
   M.embedded[id] = owner
@@ -51,10 +31,6 @@ function M.embed(id)
   end
 end
 
---- A panel's content in its allocated pixels, without docking chrome.
---- ctx.width/height are the fallback until the first placement.
---- The shared panel API still owns keyboard focus and key handling.
---- ctx.auto: as tall as the content (up to ctx.height) rather than all of it.
 function M.panel(id, ctx)
   local panel = bone.ui.panel.get(id)
   local info = panel and panel:info()
@@ -77,7 +53,6 @@ function M.panel(id, ctx)
   }
 end
 
--- A docked panel's title, as the terminal draws one over it.
 local function heading(title)
   if type(title) ~= "string" or title == "" then return nil end
   return style.finish({
@@ -86,30 +61,20 @@ local function heading(title)
   })
 end
 
--- A panel docked at the window's side or top is flush with its edges, as
--- the sidebar is: the sidebar's black, a hairline on the side that faces
--- the chat, its content `M.dock_pad` ({ v, h }) inside. One over the
--- composer (`flush`) is a card lined up with it.
 M.dock_inset = 0
 M.dock_pad = { 12, 12 }
 
--- The pixels around a dock's content: the padding and the edge.
 local function chrome(sideways, flush)
   return 2 * (sideways and M.dock_pad[2] or M.dock_pad[1]) + (flush and 2 or 1)
 end
 
--- The hairline of a dock on `side`: on the edge toward the chat.
 local EDGE = { left = { 0, 1, 0, 0 }, right = { 0, 0, 0, 1 }, top = { 0, 0, 1, 0 }, bottom = { 1, 0, 0, 0 } }
 
--- Sizes set by dragging a dock's edge, in pixels, by panel id (kept
--- between runs as "dock-size.<id>").
 M.dock_px = {}
 
--- A state name for panel `id` (state names are letters, digits, _, - and .).
 local function size_key(id)
   return "dock-size." .. tostring(id):gsub("[^%w_%-%.]", "_")
 end
--- The least a dragged dock keeps, and the least it leaves the chat.
 M.dock_min, M.chat_min = 160, 320
 
 local function dragged_size(id)
@@ -123,8 +88,6 @@ local function dock_size(info, ctx, sideways, flush)
   local cell = ctx.cell or bone.gui.window_info().cell or { w = 8, h = 18 }
   local room = sideways and ctx.width or ctx.height
   local px = info.size ~= "auto" and dragged_size(info.id)
-  -- A dragged size gives way as the window narrows: beside the chat it
-  -- leaves the chat its least, as the drag itself does.
   if px then return math.max(0, math.min(room, sideways and math.max(M.dock_min, room - M.chat_min) or room, px)) end
   local size = tonumber(info.size)
   if size and size < 1 then return math.max(0, room * size) end
@@ -132,10 +95,6 @@ local function dock_size(info, ctx, sideways, flush)
   return math.max(0, math.min(room, cells * (sideways and cell.w or cell.h) + chrome(sideways, flush)))
 end
 
--- The edge of a dock on `side` that faces the chat, as a handle: drag it
--- to set the dock's size (kept between runs). The edge stays as far from
--- the pointer as where it was grabbed. `room` is the window's width (or
--- height) the dock and the chat share.
 local function edge(side, info, room)
   local id, sideways = info.id, side == "left" or side == "right"
   local grab = 0
@@ -166,8 +125,6 @@ local function edge(side, info, room)
   return handle
 end
 
--- The insets of a dock on `side`: away from the window's edges, none
--- toward the chat (its own margins keep it off).
 local function insets(side)
   local i = M.dock_inset
   if i == 0 then return { 0, 0, 0, 0 } end
@@ -177,11 +134,6 @@ local function insets(side)
   return { 0, i, i, i }
 end
 
---- The nodes docked on `side` ("left", "right", "top" or "bottom"), and
---- the pixels they take from it. Each is a card, its `title` over it. One
---- above or below the chat with `size = "auto"` is as tall as its content,
---- up to its `max` rows (default 10). `flush`: no inset (the bottom ones,
---- which stand in the chat's column over the composer, lined up with it).
 function M.docked(side, ctx, available, flush)
   local out, used = {}, 0
   ctx = ctx or {}
@@ -192,13 +144,11 @@ function M.docked(side, ctx, available, flush)
       local size = math.min(remaining, dock_size(info, ctx, sideways, flush))
       local auto = not sideways and info.size == "auto"
       local id = "dock:" .. info.id
-      -- An auto panel takes what it took last frame (the cap before then).
       local took = auto and math.min(size, (bone.gui.rect(id) or {}).h or size) or size
       remaining, used = remaining - took, used + took
       local width, height = sideways and size or ctx.width, sideways and ctx.height or size
       local title = heading(info.title)
       local pad = flush and { 0, 0, 0, 0 } or insets(side)
-      -- A card has a border all round; a flush dock, its hairline on one edge.
       local bw = flush and 2 or (sideways and 1 or 0)
       local bh = flush and 2 or (sideways and 0 or 1)
       local inner_w = width - pad[2] - pad[4] - 2 * M.dock_pad[2] - bw
@@ -215,7 +165,6 @@ function M.docked(side, ctx, available, flush)
         card = style.finish({
           grow = not auto and 1 or nil, direction = "column", padding = M.dock_pad, overflow = "hidden",
           bg = (bone.hl.get("Sidebar") or {}).bg and "Sidebar" or "Panel",
-          -- The panel with the keys has its edge lit: where the keys are.
           border = EDGE[side],
           border_color = bone.ui.panel.focused() == info.id and "WinSeparatorFocus" or "WinSeparator",
         })
@@ -225,7 +174,6 @@ function M.docked(side, ctx, available, flush)
         width = math.max(0, inner_w), height = math.max(0, inner_h), cell = ctx.cell, auto = auto,
       })
       out[#out][1] = card
-      -- Its inner edge resizes it; an auto-sized one fits its content instead.
       if not auto and not flush then
         out[#out][2] = edge(side, info, sideways and ctx.width or ctx.height)
       end
@@ -234,24 +182,17 @@ function M.docked(side, ctx, available, flush)
   return out, used
 end
 
--- ---- the chat -------------------------------------------------------------
-
--- Whether chat `s` (a column's) is new: nothing in it yet, nothing running.
 local function is_new(s)
   if bone.api.session() or not s then return false end
   return (s.items or 0) == 0 and not s.loading and not s.running
 end
 
---- What a new chat offers to start with: { label, text = a message to
---- start, or cmd = a command to run }. A gui.lua can replace them.
 M.suggestions = {
   { label = "Review my unstaged changes", icon = "check", text = "Review my unstaged changes" },
   { label = "Find where a function is used", icon = "search", text = "Find where this function is used: " },
   { label = "Explain a failing test", icon = "terminal", text = "Explain why this test fails: " },
 }
 
--- A new chat leads with the composer: a short greeting over it, places to
--- start under it, and the keys that go elsewhere. `input` is the composer.
 local function welcome(width, input, height)
   local unset = bone.settings.get("setup.skipped")
   local compact = width < 240
@@ -292,8 +233,6 @@ end
 local function jump(gutter)
   local i = bone.gui.scroll_info("chat")
   if not i or i.offset >= i.max - 4 then return nil end
-  -- A small round button at the foot of the scrollbar's lane, beside the
-  -- text: it covers none of it.
   return {
     position = "absolute", bottom = 4, right = math.max(0, gutter - M.chat_scrollbar_inset), z = 2,
     widgets.icon_button("arrow_down", "Jump to latest", function() bone.gui.scroll("chat", "end") end,
@@ -301,27 +240,15 @@ local function jump(gutter)
   }
 end
 
--- ---- the window -----------------------------------------------------------
-
--- The chat remains an opaque surface, even when the window is see-through.
 local function see_through()
   local a = bone.gui.window_info().opacity or 1
   return a < 1 and a or nil
 end
 
--- The pixels under the chat's last item, above the composer. The list keeps
--- them as its bottom padding: at the end of the chat the last line rests
--- above them, and what scrolls down through them fades into the composer.
 M.chat_fade = 32
 
--- The same at the top, shorter: what scrolls up out of the chat fades at
--- the window's edge instead of being cut there. It covers no more than the
--- list's top padding, so the first line at the top of a chat is clear.
 M.chat_fade_top = 14
 
--- The fade over that padding, from clear to the chat's surface at the
--- composer's edge (`top`: at the window's). nil when the scheme's
--- background is not a hex color.
 local function chat_fade(gutter, top)
   local clear, solid = style.alpha("Normal", "00", "bg"), style.alpha("Normal", "ff", "bg")
   if not clear or not solid then return nil end
@@ -331,19 +258,14 @@ local function chat_fade(gutter, top)
   }
 end
 
---- The header over the chat: the sidebar's button while it is closed, the
---- chat's title and its folder, a hairline under them. Off where the window
---- draws a title bar of its own (macOS, Windows), which shows the title.
 M.header_height = 48
 
 local function title_of(session)
   local t = session and session.title
-  -- None yet: a placeholder ("[new session]", "[untitled]") stays out.
   if type(t) ~= "string" or not t:match("%S") or t:match("^%[.*%]$") then return nil end
   return t
 end
 
--- A long path keeps its end: the folder's own name says more than /home.
 local function path_tail(path, max)
   if #path <= max then return path end
   local cut = path:sub(-(max - 1)):gsub("^[\128-\191]+", "")
@@ -357,8 +279,6 @@ function M.header(session, width)
   local sidebar = require("bone.desktop.sidebar")
   local title = title_of(session)
   local muted = (bone.hl.get("Muted") or {}).fg and "Muted" or "Dim"
-  -- A new chat has no folder of its own yet: it starts where bone runs,
-  -- or where /cd said.
   local folder = (session and session.cwd) or bone.api.cwd()
   local path = folder and folder ~= "" and bone.util.short_dir(folder) or nil
   if path == "~" then path = "~/" end
@@ -367,8 +287,6 @@ function M.header(session, width)
     padding = { 0, 16, 0, sidebar.is_open() and 20 or 12 },
   }
   if not sidebar.is_open() then
-    -- Another chat needs you (a question for you, or a reply you have not
-    -- seen): a dot on the button, which the sidebar's rows then explain.
     local other = require("bone.chats").elsewhere()
     local state = (other.waiting > 0 and "waiting") or (other.unread > 0 and "unread") or nil
     local tip = "Chats (" .. keylabel.for_action("sessions") .. ")"
@@ -388,9 +306,6 @@ function M.header(session, width)
   end
   bar[#bar + 1] = { text = title or "New chat", size = style.size.body, medium = title ~= nil,
     hl = title and "Normal" or muted, wrap = false, text_overflow = "ellipsis", shrink = 1 }
-  -- The folder keeps its shape (the title gives way first), and goes where
-  -- there is no room for it. It is a button: /cd, to move this chat to
-  -- another folder (or, before it has started, to choose where it starts).
   if path and (width or math.huge) >= 420 then
     bar[#bar + 1] = widgets.press({
       direction = "row", align = "center", gap = 6, height = 24, padding = { 0, 9, 0, 8 }, shrink = 0, max_width = 220,
@@ -401,13 +316,10 @@ function M.header(session, width)
       { text = path_tail(path, 30), size = style.size.small, hl = muted, wrap = false, text_overflow = "ellipsis", shrink = 1 },
     }, function() bone.cmd("/cd") end)
   end
-  -- The chat's actions, quiet at the right: a menu of what you can do to it.
   bar[#bar + 1] = { grow = 1 }
   if title then
     bar[#bar + 1] = widgets.icon_button("more", "Chat actions", function()
       M.chat_menu = not M.chat_menu
-      -- esc reaches the menu through Lua's dismiss, which a focused panel
-      -- would take first (it would only give up the keyboard).
       if M.chat_menu then bone.gui.focus(nil) end
       bone.gui.invalidate()
     end, { box = 28, size = 16, hl = muted, radius = style.radius.md, id = "header-more" })
@@ -422,8 +334,6 @@ function M.header(session, width)
         { text = label, size = style.size.body, hl = danger and "ErrorMsg" or "Normal", wrap = false },
       }), function() M.chat_menu = false run() bone.gui.invalidate() end)
     end
-    -- Over everything (M.body puts it at the window's top), with a press
-    -- anywhere else closing it.
     local menu = widgets.surface({
       id = "chat-menu", transition = style.appear(-6),
       position = "absolute", right = 12, top = require("bone.nodes.titlebar").offset() + M.header_height - 4,
@@ -439,7 +349,6 @@ function M.header(session, width)
     M.menu_nodes = {
       { position = "absolute", left = 0, top = 0, right = 0, bottom = 0, z = 29,
         on_click = function() M.chat_menu = false bone.gui.invalidate() end,
-        -- The menu owns the wheel: it must not scroll the chat behind it.
         on_scroll = function() end },
       menu,
     }
@@ -447,33 +356,21 @@ function M.header(session, width)
   return style.finish(bar)
 end
 
---- One chat's column: the chat, with the composer, tray and status bar
---- under it, and its header (`header = false`: none). opts: `width` (pixels), `chat` (a chat number; nil or the chat
---- on screen gets the editor, any other its read-only draft), `on_focus` (a
---- press on that draft), `gutter` (pixels each side; default centers M.max_width).
 function M.column(ctx, opts)
   opts = opts or {}
   local n = opts.chat
   local session = bone.chat.session(n ~= nil and { session = tostring(n) } or nil)
   local here = n == nil or (session and session.current)
   local width = opts.width or ctx.width
-  -- The usual 24px gutter is comfortable, but would leave no chat column on
-  -- a very narrow window. Let it scale down before the composer does.
-  -- Past M.max_width the column is centered, never with less than that
-  -- gutter (a width just over it would otherwise get almost none).
   local gutter = opts.gutter
     or math.max(math.min(24, width / 10), (width - M.max_width) / 2)
   local content_width = math.max(0, width - 2 * gutter)
-  -- `nodes.chat` keeps a right inset for its scrollbar. Reserve that same
-  -- inset below it so the composer is centered on the usable chat width,
-  -- rather than extending underneath the scrollbar gutter.
   local scrollbar_inset = content_width >= 240 and M.chat_scrollbar_inset or 0
   local usable_width = content_width - scrollbar_inset
   local chat = { grow = 1, direction = "column", padding = { 0, gutter, 0, gutter } }
   local new = is_new(session)
   local top = here and slot("chat.top", ctx) or nil
   if not new then nodes.append(chat, top) end
-  -- A chat being read in: say so, rather than show a blank page.
   if not new and session and session.loading and (session.items or 0) == 0 then
     chat[#chat + 1] = widgets.note("Loading this chat…", { 4, 2 })
   end
@@ -489,8 +386,6 @@ function M.column(ctx, opts)
   local below = {
     direction = "column", padding = { 0, gutter + scrollbar_inset, 18, gutter }, gap = 4,
   }
-  -- Panels docked at the bottom stand over the composer, as in the terminal
-  -- they stand over the prompt.
   if here then
     local docks = M.docked("bottom", { width = usable_width, height = ctx.height, cell = ctx.cell },
       ctx.height and ctx.height / 2, true)
@@ -500,8 +395,6 @@ function M.column(ctx, opts)
   local input = composer.node({ session = session, width = usable_width,
     chat = not here and n or nil, on_focus = opts.on_focus })
   if new then
-    -- The chat's list stays (empty, out of the way); the composer moves up
-    -- to the middle with the welcome.
     chat.grow, chat.height, chat.overflow = 0, 0, "hidden"
   else
     below[#below + 1] = input
@@ -514,26 +407,18 @@ function M.column(ctx, opts)
     nodes.append(middle, top)
     middle[#middle + 1] = welcome(usable_width, input, ctx.height)
   end
-  -- A column a window manager places (it passes `on_focus`) has the
-  -- manager's title bar instead, unless it asks for `header = true`.
   local header = opts.header
   if header == nil then header = opts.on_focus == nil end
   return { id = here and "chat-column" or nil, grow = 1, direction = "column",
     header and M.header(session, width) or nil, chat, middle, below }
 end
 
--- A press anywhere in the chat on screen gives the prompt the keys back,
--- from a panel, a text field or a button that had them: typing goes on in
--- the prompt without aiming for it. The press itself still selects text or
--- presses what it lands on.
 bone.on("mouse", function(ev)
   if ev.action ~= "down" or ev.button ~= "left" or not ev.px then return end
   if not bone.ui.panel.focused() and not bone.gui.focused() then return end
   local function inside(r)
     return r and ev.px >= r.x and ev.px < r.x + r.w and ev.py >= r.y and ev.py < r.y + r.h
   end
-  -- A panel docked at the bottom stands in the chat's column (a terminal
-  -- over the composer): a press on it is that panel's.
   for _, info in ipairs(bone.ui.panel.list() or {}) do
     if inside(bone.gui.rect("dock:" .. info.id)) or inside(bone.gui.rect("panel:" .. info.id)) then return end
   end
@@ -543,16 +428,10 @@ bone.on("mouse", function(ev)
   end
 end)
 
---- The chats beside the sidebar: the chat on screen's column. A plugin
---- replaces it to show several (ctx = { width, height, cell } of the area).
 function M.area(ctx)
   return M.column(ctx, { width = ctx.width })
 end
 
---- The window: the title bar it draws itself (bone.nodes.titlebar; none
---- where the system draws one) over the rest (M.body), which starts
---- under it. What floats (dialogs, popups) is still placed on the whole
---- window, and a dialog's backdrop dims the bar too.
 function M.view(ctx)
   local alpha = see_through()
   local bar = require("bone.nodes.titlebar").node(alpha and (bone.hl.get("Normal") or {}).bg or "Normal")
@@ -567,24 +446,15 @@ function M.view(ctx)
   return root
 end
 
--- Over the sidebar floating on a narrow window (and its backdrop), under
--- dialogs and popups.
 M.titlebar_z = 9
 
---- Everything under the title bar: the docks, the sidebar, the chat, and
---- what floats over them. ctx = { width, height, cell } of that area.
 function M.body(ctx)
   local sidebar = require("bone.desktop.sidebar")
   local alpha = see_through()
   local chat_bg = alpha and (bone.hl.get("Normal") or {}).bg or "Normal"
-  -- The chat fills the window. The sidebar is a card on it, in a lane at
-  -- its left that the chat makes room for; a narrow window has no room for
-  -- one, and it floats over.
   local main = style.finish({
     grow = 1, width = 0, direction = "row", bg = chat_bg, overflow = "hidden",
   })
-  -- The sidebar floats over the chat where what the docks leave has no
-  -- room for both.
   local width, height = ctx.width, ctx.height
   local left, used = M.docked("left", ctx, width)
   width = width - used
@@ -597,14 +467,11 @@ function M.body(ctx)
   local top
   top, used = M.docked("top", dock_ctx, height)
   height = height - used
-  -- The lanes the docks stand in are the chat's surface too: a see-through
-  -- window would show the desktop around their cards.
   for _, docks in ipairs({ left, right, top }) do
     for _, d in ipairs(docks) do d.bg = chat_bg end
   end
   local area = { width = math.max(0, width - room), height = height, cell = ctx.cell }
   local ok, node = pcall(M.area, area)
-  -- A broken replacement leaves the one chat, and says so once.
   if not ok then
     if M.area_error ~= node then bone.notify("window area: " .. tostring(node), "error") end
     M.area_error = node
@@ -627,17 +494,14 @@ function M.body(ctx)
   nodes.append(root, M.menu_nodes)
   nodes.append(root, overlays.nodes(ctx))
   nodes.append(root, slot("window.overlay", ctx))
-  -- Windows of bone.ui.popup / win, over everything.
   nodes.append(root, require("bone.nodes.popups").nodes())
   return root
 end
 
---- opts: `bare`, the window without its decoration.
 function M.setup(opts)
   M.bare = opts and opts.bare or false
   require("bone.nodes.style").plain = M.bare
   tray.setup()
-  -- Esc closes the chat's action menu before it dismisses anything else.
   local dismissed = bone.ui.actions.dismiss
   bone.ui.actions.dismiss = function()
     if M.chat_menu then
@@ -650,7 +514,6 @@ function M.setup(opts)
   statusbar.setup()
   overlays.setup()
   package.loaded["bone.config"] = require("bone.desktop.settings")
-  -- The windows the runtime opens itself, drawn as nodes.
   local windows, pick = bone.ui.windows, require("bone.desktop.pick")
   windows.setup = require("bone.desktop.setup").view
   windows.catalog = require("bone.desktop.catalog").view
@@ -668,13 +531,10 @@ function M.setup(opts)
     bone.prompt.attach(path)
   end, { desc = "add files (a dialog), or attach an image by path" })
   bone.on("submit", function() bone.gui.scroll("chat", "end") end)
-  -- What other chats need from you shows on the header and in the composer.
   require("bone.chats").watch(function(kind)
     if kind == "attention" then bone.gui.invalidate() end
   end)
-  -- Files dropped on the window: images attach, other paths go in the message.
   bone.on("drop", function(ev) require("bone.desktop.attach").add(ev.paths or {}) end)
-  -- An answer that finishes while the window is away: a notification.
   bone.on("turn/finished", function(ev)
     local s = bone.chat.session()
     if bone.gui.window_info().focused or not s or ev.session_id ~= s.session_id then return end
@@ -683,8 +543,6 @@ function M.setup(opts)
     local title = status == "failed" and "bone: the turn failed" or "bone finished"
     bone.gui.notify(title, status == "failed" and ev.outcome.message or (s.title or ""))
   end)
-  -- A question that comes while the window is away: a notification too.
-  -- Whatever asked (an approval, ask_user, a plugin), it waits for you.
   bone.on("ask/requested", function(ev)
     if bone.gui.window_info().focused then return end
     local chat = ev.session_id and require("bone.agents").top(ev.session_id)

@@ -1,7 +1,3 @@
--- Adding files to the message: the composer's "+" button and a bare
--- /attach open the system's file dialog. Images are uploaded as
--- attachments; any other file's path goes into the message, for the agent
--- to read.
 local M = {}
 
 M.images = { png = true, jpg = true, jpeg = true, webp = true }
@@ -11,7 +7,6 @@ local function is_image(path)
   return ext ~= nil and M.images[ext:lower()] == true
 end
 
---- Add `paths` to the message.
 function M.add(paths)
   local named = {}
   for _, path in ipairs(paths) do
@@ -31,7 +26,6 @@ function M.add(paths)
   end
 end
 
---- The file dialog; what is picked is added.
 function M.pick()
   bone.gui.open_file({ title = "Attach files", multiple = true }, function(paths)
     if type(paths) == "string" then paths = { paths } end

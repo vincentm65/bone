@@ -1,27 +1,11 @@
--- The title bar the window draws itself on macOS and Windows, where the
--- system's is hidden (bone.gui.window_info().titlebar is "mac" or
--- "windows"; nil elsewhere, in full screen, or with `titlebar = false`).
--- It is the chat's title, quiet and centered, on the window's own color.
--- On macOS the traffic lights stay, at its left; on Windows it draws the
--- app's mark, and minimize, maximize and close. Its colors are the
--- TitleBar group's (fg: the title, bg: the bar), else Dim on the window.
---
--- `window_control` marks what the system acts on: "drag" moves the window
--- (Windows' snap and double click too), "min", "max" and "close" are the
--- caption buttons. Anything clickable put in the bar must stand outside
--- the "drag" part, which the system takes the pointer from on Windows.
 local M = {}
 
 local style = require("bone.nodes.style")
 
---- Its height in pixels. The traffic lights are placed for 34.
 M.height = 34
---- What the traffic lights take at the left on macOS.
 M.mac_inset = 78
---- A caption button's width on Windows (the system's own).
 M.button_width = 46
 
--- Which caption button the pointer is over, so its glyph can follow.
 local hovered = nil
 
 local function group(field)
@@ -32,15 +16,12 @@ local function text_hl()
   return group("fg") and "TitleBar" or "Dim"
 end
 
--- The glyph color of a caption button.
 local function glyph_color(name)
   if hovered == name and name == "close" then return "#ffffff" end
   if hovered == name then return group("fg") and "TitleBar" or "Normal" end
   return text_hl()
 end
 
--- Minimize, maximize (restore when maximized) and close, as the system
--- draws them: 10px glyphs, 1px lines.
 local function glyph(name, maximized)
   local draw = bone.gui.draw
   return function(ctx)
@@ -79,8 +60,6 @@ local function caption_button(name, maximized)
   }
 end
 
--- The app's mark at 16px: a prompt's chevron and cursor (Accent) on a
--- faint tile.
 local function mark()
   local draw = bone.gui.draw
   return {
@@ -98,20 +77,15 @@ end
 local function title_text()
   local s = bone.chat.session()
   local t = s and s.title
-  -- None yet: a placeholder ("[new session]", "[untitled]") stays out.
   if type(t) ~= "string" or not t:match("%S") or t:match("^%[.*%]$") then return "" end
   return t
 end
 
---- The pixels the bar takes at the window's top: M.height, or 0 when the
---- system draws its own.
 function M.offset()
   local kind = bone.gui.window_info().titlebar
   return (kind == "mac" or kind == "windows") and M.height or 0
 end
 
---- The bar, or nil when the system draws its own. `bg`: the window's
---- color under it, when TitleBar sets none.
 function M.node(bg)
   local info = bone.gui.window_info()
   local kind = info.titlebar
@@ -121,13 +95,10 @@ function M.node(bg)
   local bar = {
     id = "titlebar", height = M.height, shrink = 0, direction = "row", align = "center",
     bg = group("bg") and "TitleBar" or bg, window_control = "drag",
-    -- macOS: a double click does what the system's settings say (zoom
-    -- or minimize). Windows does it itself, on the "drag" part.
     on_double_click = not windows and function()
       bone.gui.window({ titlebar_double_click = true })
     end or nil,
   }
-  -- The title, centered on the window, clear of what stands at the sides.
   bar[#bar + 1] = {
     position = "absolute", left = side, right = side, top = 0, bottom = 0,
     direction = "row", align = "center", justify = "center",

@@ -1,13 +1,8 @@
--- Default core settings. ~/.bone/core.lua runs after this.
-
 local BASE = [[
 You are bone, a coding assistant working in the user's terminal. Use the tools
 to inspect files, make changes and run commands. Read files before editing
 them. Keep changes minimal and focused, and keep answers concise.]]
 
--- The desktop and phone apps draw images the model points to in its reply.
--- Reading the file here (core Lua) means it also works over SSH and on phones
--- without adding path-based uploads to the core protocol.
 local MAX_IMAGE_BYTES = 20 * 1024 * 1024
 local B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 local b64_enc = {}
@@ -125,16 +120,11 @@ bone.config.system_prompt = function(ctx)
   return BASE .. "\n" .. REST
 end
 
--- A background shell job the agent started has stopped: tell that session,
--- so the agent need not poll. Jobs cancelled on purpose stay quiet.
--- Set bone.config.notify_job_exit = false in core.lua to turn this off.
 bone.config.notify_job_exit = true
 bone.hook("process_exit", function(ev)
   if not bone.config.notify_job_exit or ev.state == "cancelled" then
     return
   end
-  -- How it ended first, so a long command never hides it. The chat draws
-  -- no row for this message: the call that started the job shows it.
   local how = ev.state == "exited" and ("exited " .. tostring(ev.code))
     or ev.state == "timed_out" and "timed out"
     or ("failed (" .. tostring(ev.error or ev.signal) .. ")")

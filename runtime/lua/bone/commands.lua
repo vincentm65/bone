@@ -1,7 +1,3 @@
--- The built-in slash commands, as Lua. Each is an ordinary bone.cmd command:
--- replace one with bone.cmd.create, remove it with bone.cmd.del, or give a
--- library of yours lua/bone/commands.lua, starting from bone.builtin.
-
 local keylabel = require("bone.keylabel")
 bone.cmd.details = bone.cmd.details or {}
 
@@ -57,26 +53,15 @@ cmd("where", function()
   end
 end, { desc = "show the current session and directory" })
 
--- ---- /cd: the directory this session works in ------------------------------
--- /cd moves the session on screen: its tools run in the new directory from
--- its next turn on (the core tells the model where the change was), and new
--- sessions start there too. With none started yet it only names where the
--- next one starts.
-
 local home_dir = bone.util.home_dir
 local short_dir = bone.util.short_dir
 
---- Where /cd starts from: the session's directory, or where the next one
---- starts.
 local function here()
   local s = bone.api.session()
   return (((s and s.cwd) or bone.api.cwd()):gsub("\\", "/"):gsub("^//%?/", ""))
 end
 
---- What was typed as an absolute path with no `.` or `..` left in it:
---- ~ is home, anything else relative starts from here().
 local function full_dir(path)
-  -- (Windows' \\?\C:\... long form, which sessions' directories come in, is C:/...)
   path = path:gsub("\\", "/"):gsub("^//%?/", "")
   if path == "~" or path:sub(1, 2) == "~/" then
     path = home_dir() .. path:sub(2)
@@ -95,8 +80,6 @@ local function full_dir(path)
   return drive .. "/" .. table.concat(parts, "/")
 end
 
--- The directory each session was in before its last /cd ("" for none
--- started), for /cd -.
 local before = {}
 
 local function cd(path)
@@ -120,7 +103,6 @@ local function cd(path)
   end
   bone.request("session/cd", { session_id = s.session_id, cwd = dir }, function(info, err)
     if not info then return bone.notify("/cd: " .. tostring(err), "error") end
-    -- The same place by another name (a link to it).
     if info.cwd == s.cwd then return bone.notify("already in " .. short_dir(info.cwd)) end
     before[key] = s.cwd
     bone.api.cd(info.cwd)
@@ -128,7 +110,6 @@ local function cd(path)
   end)
 end
 
---- Walk the directories: each one opens, the first row takes it.
 local function browse(dir)
   local items = { { use = dir, text = (bone.api.session() and "Move to " or "Start sessions in ") .. short_dir(dir) } }
   local up = dir:match("^(.*)/[^/]+$")
@@ -151,8 +132,6 @@ end
 cmd("cd", function(c)
   local arg = (c.args or ""):match("^%s*(.-)%s*$")
   if arg ~= "" then return cd(arg) end
-  -- The directories sessions are in, the latest first, then a way to any
-  -- other. Not the one this is in already.
   local at, home = full_dir("."), home_dir()
   local function choose(it)
     if not it then return end
@@ -178,7 +157,6 @@ end, {
   desc = "move this chat to another folder",
   detail = "/cd ~/projects/x, /cd .., /cd -, or alone to pick",
   complete = function(ctx)
-    -- The directories under what is typed so far.
     local token = ctx.token or ""
     local typed, leaf = token:match("^(.*/)([^/]*)$")
     if not typed then typed, leaf = "", token end
@@ -195,7 +173,6 @@ end, {
 cmd("quit", function()
   bone.action("quit")
 end, { desc = "quit bone", aliases = { "exit", "q" } })
--- /theme, /jobs and /agents are the terminal's: its colorschemes and its tray.
 if not keylabel.is_gui() then
   local theme = require("bone.theme_picker")
   theme.define()
@@ -214,7 +191,6 @@ if not keylabel.is_gui() then
 
   local function tray_command(name, page, desc, none)
     cmd(name, function()
-      -- Deferred: the prompt changing (the command line clearing) leaves the tray.
       bone.defer(0, function()
         local tray = require("bone.ui.tray")
         if #tray.rows(page) == 0 then return bone.notify(none) end
@@ -262,9 +238,6 @@ end, {
   end,
 })
 
--- /tui: which UI library the TUI loads. Standard and bare are built in and
--- cannot be edited; a library of yours (libraries/NAME/ in the config dir)
--- starts from one of them and holds only your changes.
 local function use_library(name)
   local ok, e = pcall(bone.library.use, name)
   if not ok then
@@ -341,9 +314,6 @@ end, {
   aliases = { "settings" },
 })
 
--- /model: switch models (bone.models). Alone it opens the picker; with a
--- name it moves this chat to that model of its provider and adds it to the
--- provider's list (alt+m goes round the list); `rm NAME` takes one off.
 cmd("model", function(c)
   local models = require("bone.models")
   local args = c.args:gsub("^%s+", ""):gsub("%s+$", "")
@@ -405,9 +375,6 @@ cmd("detach", function(c)
   bone.prompt.remove_image(index)
 end, { desc = "remove the last image, a numbered image, or all images" })
 
--- Commands for sessions and plugins. They are plain Lua:
--- replace them, or remove them with bone.cmd.del.
-
 local function current_session()
   local s = bone.chat.session()
   if not s or not s.session_id then
@@ -433,10 +400,6 @@ cmd("rename", function(c)
   end)
 end, { desc = "give this session a title" })
 
--- Compaction (the core's; see crates/bone-core/src/compact.rs): the model
--- gets a summary in place of the older part of a long session, while the
--- chat and the session file keep everything. Each compaction, by /compact
--- or automatic, leaves one line in the chat.
 local function tokens(n)
   n = tonumber(n) or 0
   if n >= 1000 then
@@ -456,7 +419,6 @@ bone.on("session/compacted", function(ev)
       ev.messages == 1 and "" or "s", tokens(math.max(ev.tokens_before - ev.tokens_after, 0)),
       tokens(ev.tokens_before), tokens(ev.tokens_after), WHY[ev.reason] or "")
   end
-  -- Only into a chat this TUI has open.
   pcall(bone.chat.add, "compacted", { text = text, reason = ev.reason }, { session = ev.session_id })
 end)
 
@@ -505,10 +467,6 @@ bone.settings.page({
   },
 })
 
--- /plugins opens the plugin settings; /plugins list lists both halves of
--- every plugin; /plugins load|unload|reload name acts on its TUI half here
--- and its core half in the core; /plugins reload reloads the core's whole
--- configuration.
 cmd("plugins", function(c)
   local op, name = c.args:match("^(%S+)%s*(%S*)$")
   if not op then
@@ -583,7 +541,6 @@ cmd("plugins", function(c)
     tui_ok, tui_err = pcall(bone.plugin[op], name)
   end
   local done = op .. "ed"
-  -- The core decides whether it has a core half.
   bone.request("plugin/" .. op, { name = name }, function(_, err)
     if not tui_ok then
       return bone.notify(error_text(tui_err), "error")

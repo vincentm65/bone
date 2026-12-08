@@ -1,31 +1,17 @@
--- Session queue, sub-agents and shell jobs below the prompt.
--- ↓ on an empty prompt enters; ↑ from the top or esc returns. Tab/←/→
--- changes pages; ctrl+b opens and closes it. Enter/click opens an agent chat or live
--- shell; c cancels. Finished rows stay until the next message; ‹ main
--- returns from an agent. Queue: enter edits (enter saves, esc cancels),
--- s toggles steer/next or sends now when idle, shift+↑↓ reorders,
--- d drops and r resumes a paused queue. The rows and what they do are
--- bone.background, shared with other frontends' trays; this draws them for
--- the TUI and keeps the selection.
 local M = {}
 
 local CONTEXT, QUEUE_CONTEXT = "tray", "tray_queue"
-local TERM_ROWS = 12 -- output rows of an open shell job
+local TERM_ROWS = 12
 
 local bg = require("bone.background")
 local ui = { page = "agents", sel = 1, open = nil, scroll = 0, folded = false }
 local PAGES = bg.PAGES
--- What a click on each tray line does, from the last draw.
 local hits = { tabs = {} }
 
 local GLYPH, duration = bg.GLYPH, bg.duration
 
---- The rows of a page ("queue", "agents" or "shells") for the session on screen.
 M.rows = bg.rows
 local running = bg.running
-
----------------------------------------------------------------------------
--- Focus and actions
 
 local function focused()
   return bone.keymap.current() == CONTEXT or bone.keymap.current() == QUEUE_CONTEXT
@@ -60,9 +46,6 @@ end
 
 local filled = bg.filled
 
---- Give the tray the keyboard, on its first row (of `page` when given and
---- it has rows, else the queue when it has any). Returns whether there was
---- anything in it.
 function M.enter(page)
   local pages = filled()
   if #pages == 0 then
@@ -78,7 +61,6 @@ function M.enter(page)
   return true
 end
 
--- To `page`, or `by` tabs along (wrapping round the pages with rows).
 local function switch(page, by)
   if not page then
     local pages = filled()
@@ -106,17 +88,13 @@ end
 M.back = bg.back
 local queue = bg.queue
 
---- Put a queued message ({ id, text }) in the prompt to edit; enter saves
---- it in place, esc gives up.
 function M.edit(r)
   leave()
   bg.edit(r)
 end
 
---- esc while editing: leave the queued message as it was.
 M.cancel_edit = bg.cancel_edit
 
--- s: steer ⇄ next while a turn runs; when idle, send it now.
 local function steer()
   bg.steer(selected())
 end
@@ -153,8 +131,6 @@ local function scroll(by)
   ui.scroll = math.max(ui.scroll + by, 0)
 end
 
---- ctrl+b: open the tray (it takes the keyboard), or close it: one line
---- while something still runs or waits, nothing once all of it is done.
 function M.toggle()
   if focused() then
     leave()
@@ -163,9 +139,6 @@ function M.toggle()
     bone.notify("nothing queued or running")
   end
 end
-
----------------------------------------------------------------------------
--- Drawing
 
 local function pad(text, w)
   text = bone.text.truncate(text, w)
@@ -203,7 +176,6 @@ local function header(width, active, rows_of)
       end)
     end
   end
-  -- Hints, most useful first; the last one is the way out and stays.
   local hints = { "↓ or ctrl+b" }
   if ui.open then
     local r = selected()
@@ -230,8 +202,6 @@ local function header(width, active, rows_of)
   return items
 end
 
--- Column widths for a page's rows: as wide as the widest needs, capped so
--- the details line up.
 local function columns(rows, width)
   local name_w, title_w = 0, 0
   for _, r in ipairs(rows) do
@@ -279,7 +249,6 @@ local function render(ctx)
     if active then
       leave()
     end
-    -- What was closed is gone: the next work shows again.
     ui.folded = false
     return nil
   end
@@ -287,7 +256,6 @@ local function render(ctx)
     bone.ui.refresh_in(1000)
   end
   if ui.folded and not active then
-    -- What is still running or waiting; queued messages never hide.
     local counts = {}
     local function count(n, one, many)
       if n > 0 then counts[#counts + 1] = n .. " " .. (n == 1 and one or many) end
@@ -320,7 +288,6 @@ local function render(ctx)
   local cols = { columns(rows, ctx.width) }
   local out = { header(ctx.width, active or ui.open, rows_of) }
 
-  -- An open shell job: its row, then its terminal.
   if ui.open and not (r and r.id == ui.open) then
     ui.open = nil
   end
@@ -348,7 +315,6 @@ local function render(ctx)
     out[#out + 1] = { { "   nothing here", "Dim" } }
     return out
   end
-  -- Keep the selection in view when there are more rows than room.
   local room = math.max(ctx.height - 1, 1)
   local first = math.max(1, math.min(ui.sel - room + 1, #rows - room + 1))
   for i = first, math.min(#rows, first + room - 1) do
@@ -367,8 +333,6 @@ end
 M.region = { size = "auto", max = TERM_ROWS + 3, render = render }
 bone.ui.regions.tray = M.region
 
----------------------------------------------------------------------------
--- Unmapped text returns to the prompt; queue controls have their own context.
 local keys = {
   up = { function() move(-1) end, function() scroll(1) end },
   down = { function() move(1) end, function() scroll(-1) end },
@@ -404,15 +368,11 @@ for key, actions in pairs(keys) do
 end
 bone.keymap.set("ctrl+b", M.toggle)
 
--- Typing goes to the prompt, and so does the keyboard.
 bone.on("prompt/changed", function()
   if focused() then
     leave()
   end
 end)
-
----------------------------------------------------------------------------
--- Clicks on the tray (a sub-agent call in the chat: bone.background).
 
 bone.on("mouse", function(ev)
   if ev.button ~= "left" or ev.action ~= "down" then

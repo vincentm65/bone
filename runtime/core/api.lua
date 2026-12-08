@@ -1,6 +1,3 @@
--- The core Lua API. Loaded before runtime/core/defaults.lua, plugins and
--- ~/.bone/core.lua. The core reads `bone.config` once the files have run.
-
 bone.config = {
   --- name -> { base_url, model, models?, api?, api_key?, reasoning_effort?, stream_usage?, replay_reasoning? }
   --- Any OpenAI-compatible /chat/completions endpoint, /responses or
@@ -116,9 +113,6 @@ function bone.run_hooks(name, ev)
   return ev, nil
 end
 
--- Coroutines the core runs jobs in (hooks, tools, system_prompt). Only
--- these may wait; other code (core.lua while it loads, your own coroutines)
--- runs the blocking versions.
 bone._jobs = setmetatable({}, { __mode = "k" })
 
 local function in_job()
@@ -361,7 +355,6 @@ function bone.model.stream(req)
     tools = req.tools,
     options = req.options,
     depth = (bone._depth[coroutine.running()] or 0) + 1,
-    -- Made by a provider: its usage is counted in the provider's result.
     in_provider = bone._depth[coroutine.running()] ~= nil,
   } })
   return setmetatable({ id = r.stream }, ModelStream)
@@ -546,7 +539,7 @@ local function arm(t, delay)
   if bone._timer_start(t.id, math.max(0, math.floor(delay)), t.every) then
     bone._timers[t.id] = t
   else
-    bone._timers[t.id] = nil -- the core is closing
+    bone._timers[t.id] = nil
   end
   return t
 end
@@ -561,8 +554,6 @@ local function local_time(d)
   return os.time(d)
 end
 
--- Milliseconds from now to the next local h:m:s after `after` (default now),
--- plus its epoch second.
 local function next_daily(h, m, s, after)
   local now = os.time()
   local floor = math.max(now, after or now)
@@ -614,7 +605,6 @@ function bone.timer.at(when, fn)
   return arm(t, delay)
 end
 
--- Called by the core each time a timer is due.
 function bone._timer_entry(id)
   local t = bone._timers[id]
   if not t or t.running then
@@ -736,8 +726,6 @@ function bone._run_health()
   return out
 end
 
--- Entry points the core calls (each in its own coroutine) --------------------
-
 function bone._run_tool(name, args, ctx)
   local spec = bone._tools[name]
   if not spec then
@@ -756,7 +744,6 @@ function bone._provider_entry(name, req, emit)
   if not p then
     error("no Lua provider named " .. name)
   end
-  -- Model calls this provider makes are nested one deeper.
   bone._depth[coroutine.running()] = req.depth or 0
   if p.prepare then
     return { prepare = p.prepare(req) }
@@ -775,8 +762,6 @@ function bone._system_prompt(ctx)
   end
   return p or ""
 end
-
--- print() writes to <config dir>/core.log.
 
 --- Plugins. bone.plugin.current() is { name, dir } while a plugin's
 --- core.lua runs, else nil. bone.state.load(name) / bone.state.save(name,
@@ -797,8 +782,6 @@ function bone.on_shutdown(fn)
   bone._hook_added("_shutdown")
 end
 
--- Called by the core before it switches to a new configuration. Returns
--- the errors.
 function bone._shutdown_entry()
   local errors = {}
   for _, fn in ipairs(bone._shutdown) do

@@ -1,11 +1,3 @@
--- The desktop library's chat, every kind of item drawn for the GUI: your
--- messages in rounded bubbles on the right, answers as full-width
--- proportional text (Markdown laid out by the window), reasoning, notices
--- and queued messages as smaller text, tool calls as cards
--- (desktop/tools.lua), and each turn's footer. Turns before the last fold
--- into one row each (below). Each view returns a node;
--- `lines` are a plain fallback for a frontend without nodes. Replace any
--- of them as bone.ui.views.<kind>.
 local M = {}
 
 local md = require("bone.desktop.markdown")
@@ -19,7 +11,6 @@ local function trim(s)
   return ((s or ""):gsub("^%s+", ""):gsub("%s+$", ""))
 end
 
--- Plain lines of `text`, for the fallback.
 local function plain(text, group)
   local out = {}
   for line in ((text or "") .. "\n"):gmatch("(.-)\n") do
@@ -28,10 +19,6 @@ local function plain(text, group)
   return out
 end
 
--- An item's box. Plain text spans the width; a bubble (`bg` or `border`)
--- is as wide as its text, on the left or (`right`) the right. o: size,
--- pad ({ v, h }), margin ({ top, bottom }), bg, border (a color), radius,
--- max_width, right.
 local function box(children, o)
   local margin = o.margin and { o.margin[1], 0, o.margin[2], 0 } or nil
   local node = {
@@ -49,20 +36,12 @@ local function box(children, o)
   })
 end
 
--- Draws `item` again (a copy button's check comes and goes this way).
 local function redraw_of(item)
   return function() bone.chat.redraw(item.index) end
 end
 
--- How a turn that did not finish says so in its footer.
 local ENDED = { failed = "Failed after ", stopped = "Stopped after " }
 
--- The turn's footer under its last item: on a reply, a quiet copy button,
--- then how long the turn worked ("Failed after 2s · 1:46 PM" for one that
--- failed, "Stopped after" for one you stopped). o: copy (the text a copy
--- button copies), copy_label, ended ("failed", "stopped"), actions (nodes
--- before the copy button; the row shows with them even when the turn's
--- time is not known).
 local function footer(item, ctx, out, o)
   o = o or {}
   local t = timing.finished(item, ctx)
@@ -80,8 +59,6 @@ local function footer(item, ctx, out, o)
     out[#out + 1] = line
     return out
   end
-  -- A bare icon leads a little left, so its glyph (not its box) is on the
-  -- text's edge; a filled button starts on that edge itself.
   local row = { direction = "row", align = "center", gap = 8, margin = { 8, 0, 0, #actions > 0 and 0 or -4 } }
   for _, a in ipairs(actions) do row[#row + 1] = a end
   if o.copy then
@@ -94,9 +71,6 @@ local function footer(item, ctx, out, o)
   return out
 end
 
--- Each image as a thumbnail (no larger than THUMB_W×THUMB_H, its shape
--- kept); a click opens it large. One without a size or a source is a line
--- of text instead.
 local THUMB_W, THUMB_H = 320, 220
 local function images(item, out)
   for _, image in ipairs(item.images or {}) do
@@ -105,7 +79,6 @@ local function images(item, out)
     local open = function() bone.gui.preview(image) end
     if w > 0 and h > 0 and (image.id or image.path) then
       local k = math.min(1, THUMB_W / w, THUMB_H / h)
-      -- No wider than the bubble (a phone's is narrow); the height follows.
       out[#out + 1] = style.finish({
         width = math.max(1, math.floor(w * k)), max_width = "100%", aspect_ratio = w / h, shrink = 1,
         radius = style.radius.md, margin = { #out > 0 and 6 or 0, 0, 0, 0 },
@@ -122,26 +95,18 @@ local function images(item, out)
   end
 end
 
--- The message's text, unless it has none (only images).
 local function message(item, group)
   if not (item.text or ""):match("%S") then return {} end
   return { md.text({ { item.text, group } }, { line_height = md.line_height }) }
 end
 
--- A message from someone other than the user (item.source). One that
--- reports on work the chat started (source "result" from agents, "job"
--- from a background shell job) is not drawn: the call's own line shows how
--- it went. Others (an agent's "From …:"): folded ("summary"), one line, the
--- first line then the start of the rest; else the first line, then the
--- first lines of the rest. A click or ctrl+t shows all of it, as on a tool
--- card.
 local PREVIEW = 3
 local HIDDEN = { result = true, job = true }
 local function report(item, ctx)
   if HIDDEN[item.source] then return nil end
   local head, rest = trim(item.text):match("^([^\n]*)\n?(.*)$")
   local first = (trim(head):gsub(":$", ""))
-  local spans = md.spans((bone.markdown.parse(first)[1] or {}).spans or { { text = first } }, "Dim") -- `code` as code
+  local spans = md.spans((bone.markdown.parse(first)[1] or {}).spans or { { text = first } }, "Dim")
   local all, kept, n = tools.expanded(item), {}, 0
   if bone.o.tool_detail ~= "rows" and bone.o.tool_detail ~= "full" and not all then
     local line = { { "◆ ", "Accent" }, unpack(spans) }
@@ -165,7 +130,7 @@ local function report(item, ctx)
   end
   local out = { md.text({ { "◆ ", "Accent" }, unpack(spans) }, { size = md.small_size }) }
   for line in (trim(rest) .. "\n"):gmatch("(.-)\n") do
-    if not line:match("^%s*([`~])%1%1") then n = n + 1 end -- a code fence is no line of its own
+    if not line:match("^%s*([`~])%1%1") then n = n + 1 end
     if all or n <= PREVIEW then kept[#kept + 1] = line end
   end
   nodes.append(out, md.nodes(table.concat(kept, "\n"), "ToolOutput",
@@ -181,8 +146,6 @@ local function report(item, ctx)
     click = function() tools.toggle(item) end,
   }
 end
-
--- ---- views -----------------------------------------------------------------
 
 function M.user(item, ctx)
   if item.source then return report(item, ctx) end
@@ -211,7 +174,6 @@ function M.assistant(item, ctx)
     })
   end
   if item.streaming and #out > 0 then
-    -- A table has no text of its own to end on: the dots go under it.
     local last = md.spans_of(out[#out])
     if last then
       last[#last + 1] = { text = " …", hl = "Dim" }
@@ -238,19 +200,12 @@ function M.reasoning(item, ctx)
   }
 end
 
--- ---- a failed turn -----------------------------------------------------------
-
--- What a failed turn's error means, in a line (shared with the TUI).
 local explain = require("bone.errors").explain
 
--- The longest error shown in full; a copy takes all of it.
 local DETAIL_MAX = 400
 
--- The error of the chat on screen that offers Retry: { session, index }.
 local offered = nil
 
--- Retry: the failed turn's message, sent again (the core keeps the failed
--- one in the history, as there is no going back on a turn).
 local function retry(item)
   local s = bone.chat.session()
   local data = bone.chat.item(item.index)
@@ -264,8 +219,6 @@ local function retry(item)
   end)
 end
 
--- Whether `item` (an error) can send its turn again: it is the last thing
--- in the chat, nothing runs, and you sent the message it failed on.
 local function can_retry(item)
   local s = bone.chat.session()
   if not s or s.running then return false end
@@ -276,9 +229,6 @@ local function can_retry(item)
   return user ~= nil and not user.source
 end
 
--- A turn that failed: what went wrong in a line, the error itself under it
--- in grey (cut short; the copy button takes all of it), then Retry and
--- when it failed.
 local function failed(item, ctx)
   local message = trim((item.text or ""):gsub("^error:%s*", ""))
   local s = bone.chat.session()
@@ -286,8 +236,6 @@ local function failed(item, ctx)
   local head = explain(message, provider)
   local first, rest = message:match("^([^\n]*)\n?(.*)$")
   local out = { md.text({ { head or first, "ErrorMsg" } }) }
-  -- Under a line of ours, the provider's own words when its answer carries
-  -- them ({"error":{"message":"…"}}), else the error as it came.
   local said = message:match('"message"%s*:%s*"([^"]+)"')
   local detail = head and (said or message) or trim(rest)
   if detail ~= "" then
@@ -310,7 +258,6 @@ local function failed(item, ctx)
   }
 end
 
--- A turn starting puts away the Retry of the error before it.
 bone.on("turn/started", function(ev)
   local s = bone.chat.session()
   if offered and offered.session == ev.session_id and s and s.session_id == ev.session_id then
@@ -324,8 +271,6 @@ function M.notice(item, ctx)
   local hl = "Notice"
   local out = {}
   if item.text == "cancelled" then
-    -- You stopped it: its footer says so ("Stopped after 4s · 2:52 PM"),
-    -- or a quiet "Stopped" where the turn's time is not known.
     footer(item, ctx, out, { ended = "stopped" })
     if #out == 0 then out[1] = md.text({ { "Stopped", "Dim" } }) end
     out[1].margin = nil
@@ -339,7 +284,6 @@ function M.notice(item, ctx)
   }
 end
 
--- A compaction (/compact): the chat above it stays.
 function M.compacted(item)
   return {
     node = box({ md.text({ { "— ", "Dim" }, { item.text or "", "Dim" } }) },
@@ -348,7 +292,6 @@ function M.compacted(item)
   }
 end
 
--- A message waiting its turn: a faint bubble, and when it goes.
 function M.queued(item)
   local s = bone.chat.session()
   local note = s and s.queue_paused and "paused · /queue resume"
@@ -365,7 +308,6 @@ function M.queued(item)
   }
 end
 
--- Tool strips and folded turns are the toolstrip plugin's: it wraps these.
 function M.setup()
   local views = bone.ui.views
   for _, kind in ipairs({ "user", "assistant", "reasoning", "notice", "compacted", "queued" }) do

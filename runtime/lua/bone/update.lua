@@ -1,15 +1,5 @@
--- On start, in the background: is a newer bone out, or a catalog plugin
--- update? An npm install (BONE_INSTALL_KIND=npm) can update in place; a
--- build from a git checkout is told how far behind origin/main it is.
--- Plugins that need a newer bone wait until bone is updated.
--- The desktop app asks at once; the terminal only says so (a popup would
--- take what is being typed), and /update opens the choices.
--- `update.check = false` in settings turns the check on start off.
-
 local keylabel = require("bone.keylabel")
 
--- Loaded when needed: the terminal loads this module with its layout, only
--- for /update.
 local function catalog()
   return require("bone.catalog")
 end
@@ -18,19 +8,16 @@ local M = {}
 
 local PACKAGE = "bone-agent"
 
--- cb(the newer version on npm, or nil)
 local function npm_latest(cb)
   local url = "https://registry.npmjs.org/" .. PACKAGE .. "/latest"
   bone.http({ url = url, timeout = 10000 }, function(res)
     local ok, v = pcall(bone.json.decode, res and res.status == 200 and res.body or "")
-    -- It goes into a shell command: nothing but a version.
     local latest = ok and type(v) == "table" and type(v.version) == "string"
       and v.version:match("^%d+%.%d+%.%d+[%w%.%-+]*$") or nil
     cb(latest and not catalog().at_least(bone.version, latest) and latest or nil)
   end)
 end
 
--- cb(how many commits this build is behind origin/main, or nil)
 local function behind(cb)
   local commit = (bone.build.commit or ""):gsub("%-dirty$", "")
   if not commit:match("^%x+$") or bone.build.source == "" then
@@ -42,7 +29,6 @@ local function behind(cb)
   end)
 end
 
--- Install the updates: bone first, then plugins; then ask for a restart.
 local function apply(latest, plugins)
   local function plugin(i)
     local e = plugins[i]
@@ -74,7 +60,6 @@ local function apply(latest, plugins)
   end)
 end
 
--- What is on offer, in full. "Skip this version" remembers this string.
 local function describe(latest, plugins)
   local names = {}
   for _, e in ipairs(plugins) do
@@ -97,7 +82,6 @@ end
 
 local CHOICES = { "Update now", "Not now", "Skip this version" }
 
--- The desktop app's question.
 local function ask(latest, plugins)
   local what = describe(latest, plugins)
   if bone.settings.get("update.skip") == what then
@@ -113,7 +97,6 @@ local function ask(latest, plugins)
   })
 end
 
--- cb({ latest, plugins, note (a git build behind), err (no catalog) })
 local function find(cb)
   catalog().index(function(entries, err)
     local plugins = {}
@@ -144,13 +127,8 @@ local function find(cb)
   end)
 end
 
--- ---- the terminal -----------------------------------------------------------
-
--- What the last check found to install, for /update.
 local offer
 
--- The offer in a few words: the notice is one line, and a long list of
--- plugins would push "/update" off its end.
 local function brief(latest, plugins, what)
   if bone.text.width(what) <= 48 then return what end
   local parts = {}
@@ -165,7 +143,6 @@ local function notice(o)
   return "Update available: " .. brief(o.latest, o.plugins, o.what) .. " · /update"
 end
 
--- A plain choice list: no filter and no text cursor, unlike bone.ui.select.
 local function pick(o)
   local sel, id = 1, nil
   local function lines(ctx)
@@ -206,7 +183,6 @@ local function pick(o)
   id = bone.ui.popup({ lines = lines, on_key = on_key })
 end
 
--- Keep what `found` offers for /update; returns it, or nil with nothing.
 local function keep(found)
   if found.latest or #found.plugins > 0 then
     offer = { latest = found.latest, plugins = found.plugins,
@@ -217,16 +193,12 @@ local function keep(found)
   return offer
 end
 
---- /update: the choices for what the check found, checking first if it has
---- found nothing (yet, or since a Lua reload). A skipped version is offered
---- too: this was asked for.
 function M.open()
   if offer then return pick(offer) end
   bone.notify("checking for updates…")
   find(function(found)
     local o = keep(found)
     if o then
-      -- The answer took a while: don't take the keys from someone typing.
       if bone.prompt.empty() then
         bone.notify("")
         pick(o)
@@ -240,8 +212,6 @@ function M.open()
     end
   end)
 end
-
--- ---- on start ----------------------------------------------------------------
 
 function M.check()
   if bone.settings.get("update.check") == false then
@@ -257,7 +227,6 @@ function M.check()
       end
       return
     end
-    -- One message: a second notify would replace the first.
     local said = { found.note }
     local o = keep(found)
     if o and bone.settings.get("update.skip") ~= o.what then

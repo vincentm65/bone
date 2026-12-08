@@ -1,13 +1,6 @@
--- The background work of the chat on screen, as data and actions for a
--- tray to draw: its queued messages, sub-agents and shell jobs. Every
--- frontend's tray uses this and draws it its own way
--- (runtime/lua/bone/ui/tray.lua for the TUI). It also edits a queued
--- message in the prompt (enter saves it in place), clears finished rows
--- when a message is sent, and opens a sub-agent from its call in the chat.
 local M = {}
 
 local agents = require("bone.agents")
--- Finished rows the user has moved past (sent a message since).
 local cleared = {}
 local carried = bone.plugin and bone.plugin.carried and bone.plugin.carried("bone.background.cleared")
 if type(carried) == "table" then
@@ -18,13 +11,10 @@ end
 if bone.plugin and bone.plugin.carry then
   bone.plugin.carry("bone.background.cleared", function() return cleared end)
 end
--- The queued message being edited in the prompt: { session_id, id }.
 local editing
 
---- The pages, in tab order: { name, label }.
 M.PAGES = { { "queue", "Queue" }, { "agents", "Agents" }, { "shells", "Shells" } }
 
---- A row's look by status: { glyph, group }.
 M.GLYPH = {
   done = { "✓", "ShellProgram" },
   failed = { "✗", "ToolError" },
@@ -34,7 +24,6 @@ M.GLYPH = {
   next = { "◦", "Dim" },
 }
 
---- 75000 ms as "1m15s".
 function M.duration(ms)
   local s = math.max(0, math.floor((ms or 0) / 1000))
   if s < 60 then
@@ -55,8 +44,6 @@ local function last_line(text)
   return last and (last:gsub("^%s+", ""):gsub("%s+", " ")) or nil
 end
 
---- The top-level session of the one on screen: the tray stays the same
---- while you look inside its sub-agents.
 function M.root()
   local s = bone.chat.session()
   if not s then
@@ -85,7 +72,6 @@ local PROCESS_STATUS = { cancelled = "cancelled", timed_out = "timeout", failed 
 local function shell_rows()
   local out = {}
   for _, p in ipairs(bone.processes.list()) do
-    -- Foreground commands show in the chat as tool calls already.
     if p.terminal and not cleared["shell:" .. p.id] then
       local status = "running"
       if not p.running then
@@ -115,7 +101,6 @@ end
 local function queue_rows()
   local s = bone.chat.session()
   local rows = bone.chat.items({ kind = "queued" })
-  -- (The desktop tray keeps its own wording.)
   local gui = require("bone.keylabel").is_gui()
   local steer = gui and "joins this turn" or "steers this turn"
   local after = gui and "next turn" or "runs next"
@@ -127,9 +112,6 @@ local function queue_rows()
   return rows
 end
 
---- The rows of a page ("queue", "agents" or "shells") for the session on
---- screen: { key, id, title, detail, status, started_at, finished_at,
---- name?, tokens?, time? }.
 function M.rows(page)
   if page == "queue" then
     return queue_rows()
@@ -140,7 +122,6 @@ function M.rows(page)
   return top and agent_rows(top) or {}
 end
 
---- How many of `rows` are running.
 function M.running(rows)
   local n = 0
   for _, r in ipairs(rows) do
@@ -151,7 +132,6 @@ function M.running(rows)
   return n
 end
 
---- The pages with rows, in tab order.
 function M.filled()
   local out = {}
   for _, pg in ipairs(M.PAGES) do
@@ -162,8 +142,6 @@ function M.filled()
   return out
 end
 
---- Back to the session that started the one on screen. Returns whether
---- there was one.
 function M.back()
   local s = bone.chat.session()
   if s and s.owner and s.owner.session_id then
@@ -173,7 +151,6 @@ function M.back()
   return false
 end
 
---- "‹ main", or "‹ <agent>" inside a sub-agent's sub-agent; nil at the top.
 function M.back_label()
   local s = bone.chat.session()
   local parent = s and s.owner and s.owner.session_id
@@ -183,7 +160,6 @@ function M.back_label()
   return "‹ " .. (agents.get(parent) and agents.get(parent).name or "main")
 end
 
---- queue/<method> for the session on screen; errors are shown.
 function M.queue(method, params, after)
   local s = bone.chat.session()
   params.session_id = params.session_id or (s and s.session_id)
@@ -199,10 +175,7 @@ function M.queue(method, params, after)
   end)
 end
 
---- Put a queued message ({ id, text }) in the prompt to edit; enter saves
---- it in place, esc gives up.
 function M.edit(r)
-  -- (Not over a draft, which esc would then throw away.)
   if bone.prompt.get() ~= "" then return bone.notify("send or clear the prompt first", "warn") end
   local s = bone.chat.session()
   bone.prompt.set(r.text)
@@ -211,7 +184,6 @@ function M.edit(r)
   bone.notify("editing a queued message · enter saves · esc cancels")
 end
 
---- esc while editing: leave the queued message as it was.
 function M.cancel_edit()
   if not editing then
     return false
@@ -222,7 +194,6 @@ function M.cancel_edit()
   return true
 end
 
---- A queued message: steer ⇄ next while a turn runs; when idle, send it now.
 function M.steer(r)
   local s = bone.chat.session()
   if not (r and s) then
@@ -233,8 +204,6 @@ function M.steer(r)
   M.queue("move", { id = r.id, to = 0 }, function(id) M.queue("resume", { session_id = id }) end)
 end
 
---- Cancel row `r` of `page`: drop a queued message, stop a running shell
---- or sub-agent.
 function M.cancel(page, r)
   if r and page == "queue" then
     return M.queue("remove", { id = r.id })
@@ -248,14 +217,12 @@ function M.cancel(page, r)
   end
 end
 
--- Emptying the prompt gives up an edit.
 bone.on("prompt/changed", function()
   if editing and bone.prompt.empty() then
     editing = nil
   end
 end)
 
--- Enter while editing a queued message saves it in place instead of sending.
 bone.on("submit", function(ev)
   local e, s = editing, bone.chat.session()
   editing = nil
@@ -277,7 +244,6 @@ bone.on("submit", function(ev)
   return false
 end)
 
--- Sending a message clears the finished rows.
 bone.on("submit", function()
   for _, pg in ipairs({ "agents", "shells" }) do
     for _, r in ipairs(M.rows(pg)) do
@@ -288,7 +254,6 @@ bone.on("submit", function()
   end
 end)
 
--- Sub-agents (bone.agents keeps them): a rerun shows again.
 bone.on("turn/started", function(ev)
   local a = agents.get(ev.session_id)
   if a then
@@ -296,8 +261,6 @@ bone.on("turn/started", function(ev)
   end
 end)
 
--- A click on a sub-agent call in the chat opens its chat (its report's
--- lines stay for expanding and collapsing).
 bone.on("mouse", function(ev)
   if ev.button ~= "left" or ev.action ~= "down" or not ev.index or (ev.line or 1) > 2 then
     return

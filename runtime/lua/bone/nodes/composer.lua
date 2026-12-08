@@ -1,9 +1,3 @@
--- The composer under the chat: a raised card with the prompt's text field
--- and a toolbar under it (attach, the model, what a running turn is doing,
--- how full the context is, and send or stop); the images attached to the
--- message above it, and the / menu over it. Slots: `composer.above`,
--- `composer.below`, and `composer.tools` (in the toolbar, before the
--- context).
 local M = {}
 
 bone.hl.set("PromptBorderFocus", { link = "Accent", default = true })
@@ -16,7 +10,7 @@ local icons = require("bone.nodes.icons")
 local statusbar = require("bone.nodes.statusbar")
 local keylabel = require("bone.keylabel")
 
-local SUGGESTIONS = 8 -- rows of the / menu
+local SUGGESTIONS = 8
 
 local function slot(name, ctx) return bone.gui.slots.nodes(name, ctx) end
 
@@ -41,11 +35,8 @@ local function no_matches_open(text)
   return true
 end
 
--- The / menu, above the composer: the closest match nearest the text.
 local function suggestions()
   local text = bone.prompt.get()
-  -- `argument`: these complete a command's argument (a file, a name), not
-  -- the command's own name.
   local items, argument = menu.all(text)
   if #items == 0 then
     if not no_matches_open(text) then return nil end
@@ -80,21 +71,16 @@ local function suggestions()
           bone.gui.invalidate()
         end
       end,
-      -- A command's name is "/name" in a column; an argument is itself, as
-      -- wide as it is (a path is longer than a name).
       { text = argument and it.name or "/" .. it.name, size = style.size.body, width = not argument and 130 or nil,
         wrap = false, text_overflow = "ellipsis", shrink = argument and 1 or 0 },
       { text = it.desc or "", hl = on and "Muted" or "Dim", size = style.size.body, grow = 1, width = 0,
         wrap = false, text_overflow = "ellipsis" },
     }, function() menu.selected = i; menu.complete() end, nil, false))
   end
-  -- The keys, under a hairline.
   local keys = widgets.hints("↑↓ move · enter run · tab complete · esc close")
   keys.height, keys.padding, keys.margin = 36, { 0, 14 }, { 6, -6, 0, -6 }
   keys.border, keys.border_color = { 1, 0, 0, 0 }, "WinSeparator"
   list[#list + 1] = style.finish(keys)
-  -- Over the composer with a gap, not touching it (an absolute node's
-  -- margin is not laid out, so the gap is a transparent pad under it).
   return { position = "absolute", left = 0, right = 0, bottom = "100%", z = 5, padding = { 0, 0, 6, 0 }, list }
 end
 
@@ -104,7 +90,6 @@ end
 
 local usage = require("bone.usage")
 
--- How full the context is, as a ring: a faint track and the used part.
 local function ring(fraction)
   local draw = bone.gui.draw
   local f = math.max(0, math.min(1, fraction))
@@ -125,8 +110,6 @@ local function ring(fraction)
   }
 end
 
--- Wheel travel over the model button not yet turned into a switch: one
--- notch of a mouse wheel is one model, down the next and up the one before.
 local wheel = 0
 local function model_wheel(dy)
   local notch = 50 * ((bone.o and bone.o.wheel_speed) or 1)
@@ -137,23 +120,17 @@ local function model_wheel(dy)
   require("bone.models").cycle(step)
 end
 
--- The toolbar under the field.
 local function toolbar(opts, running, empty, has_ghost)
   local session = opts.session
   local id = session and session.session_id
   local u = usage.of(id)
   local muted = (bone.hl.get("Muted") or {}).fg and "Muted" or "Dim"
-  -- Narrow, the model's name is cut short and the context is its ring alone;
-  -- they go only where there is no room at all.
   local narrow, compact = opts.width and opts.width < 420, opts.width and opts.width < 240
   local bar = { direction = "row", align = "center", gap = 6, height = 30 }
   bar[#bar + 1] = widgets.icon_button("plus", "Attach files", function()
     if opts.on_focus then opts.on_focus() end
     require("bone.desktop.attach").pick()
   end, { box = 28, size = 16, hl = muted, radius = style.radius.md, id = not opts.chat and "composer-attach" or nil })
-  -- The model: a plain control that opens the model picker (no outline:
-  -- the toolbar is a row of bare controls, not a row of bubbles); the wheel
-  -- over it goes round the provider's models.
   if u.model and u.model ~= "" and not compact then
     local full_name = require("bone.models").label(u.provider, u.model)
     local provider_prefix = (u.provider and u.provider ~= "") and (full_name .. " · ") or ""
@@ -169,8 +146,6 @@ local function toolbar(opts, running, empty, has_ghost)
     bar[#bar + 1] = widgets.press(button, function() if opts.on_focus then opts.on_focus() end require("bone.models").pick() end)
   end
   local elapsed = statusbar.elapsed(session)
-  -- A question open in this chat (any bone.ask: an approval, ask_user, a
-  -- plugin's) holds the turn: it waits for you, not for the model.
   local waiting = id and require("bone.chats").waiting(id)
   if waiting then
     bar[#bar + 1] = {
@@ -196,9 +171,7 @@ local function toolbar(opts, running, empty, has_ghost)
       margin = { 0, 6, 0, 0 },
     }
   end
-  -- The context: how full, by the compaction limit when there is one.
   if (u.curr or 0) > 0 and not compact then
-    -- "100k", not "100.0k".
     local function k(n) return (bone.util.tokens(n):gsub("%.0([km])$", "%1")) end
     local label = k(u.curr) .. (u.limit and u.limit > 0 and (" / " .. k(u.limit)) or "")
     local used = (u.input or 0) + (u.output or 0)
@@ -212,7 +185,6 @@ local function toolbar(opts, running, empty, has_ghost)
         { text = label, size = style.size.micro, font = "mono", hl = "Dim", wrap = false } or nil,
     }
   end
-  -- Send, or stop while a turn runs: a round button in the text's color.
   local fg = (bone.hl.get("Normal") or {}).fg and "Normal" or "InputText"
   local fill = style.alpha(fg, "ff", "fg", "#ededed")
   local ink = style.alpha("Normal", "ff", "bg", "#000000")
@@ -236,8 +208,6 @@ local function toolbar(opts, running, empty, has_ghost)
   return bar
 end
 
--- `bone.ui.prompt`'s field `name`, shared with the TUI: a line, or a
--- function of `ctx` returning one; as node spans.
 local function prompt_line(name, ctx)
   local v = type(bone.ui.prompt) == "table" and bone.ui.prompt[name] or nil
   if type(v) == "function" then
@@ -250,8 +220,6 @@ local function prompt_line(name, ctx)
   for _, s in ipairs(v) do
     if type(s) == "string" or (type(s) == "table" and s.fill == nil) then spans[#spans + 1] = s end
   end
-  -- Nothing to show is no line of its own: the composer's default stays
-  -- (a wrapper such as Prompt Suggestions returns {} when it has nothing).
   return #spans > 0 and spans or nil
 end
 
@@ -261,8 +229,6 @@ local function spans_text(spans)
   return table.concat(out)
 end
 
--- How many rows the field grows to: `bone.ui.prompt.max`, else
--- `bone.o.prompt_max_height` when it is set, else the composer's own 8.
 local function max_rows()
   local p = type(bone.ui.prompt) == "table" and bone.ui.prompt or {}
   if tonumber(p.max) then return tonumber(p.max) end
@@ -271,16 +237,11 @@ local function max_rows()
   return 8
 end
 
--- The ghost suggestion that tab accepts (menu.ghost): the hint shows only
--- when there is one.
 local function active_ghost(opts, text, running)
   if opts.chat then return false end
   return menu.ghost(text, opts.session, running) ~= nil
 end
 
---- The composer for `opts.session`, with what goes above and under it.
---- `bone.ui.prompt`'s `placeholder`, `prefix`, `min` and `max` apply, as in
---- the TUI; its box (border, background, padding, edges) is this card.
 function M.node(opts)
   local running = opts.session and opts.session.running
   local text = bone.prompt.get()
@@ -288,8 +249,6 @@ function M.node(opts)
     session = opts.session }
   local custom_placeholder = prompt_line("placeholder", ctx)
   local has_ghost = active_ghost(opts, text, running)
-  -- During a turn, what enter does with a message (bone.o.queue_mode), in
-  -- few enough words to stay one line in a narrow window.
   local ok, mode = pcall(function() return bone.o.queue_mode end)
   local steer = not ok or mode ~= "next"
   local placeholder = custom_placeholder and spans_text(custom_placeholder)
@@ -298,16 +257,11 @@ function M.node(opts)
   local prefix = not opts.chat and prompt_line("prefix", ctx) or nil
   local p = type(bone.ui.prompt) == "table" and bone.ui.prompt or {}
   local rows = max_rows()
-  -- Stack the attach control above the field when there is not enough room
-  -- for both it and a useful input. The field then gets the full width.
   local compact = opts.width and opts.width < 240
   local field_placeholder = placeholder
   if compact then
     field_placeholder = opts.width < 96 and "…" or (running and (steer and "Steer…" or "Queue…") or "Ask bone…")
   end
-  -- The field, with the prompt's prefix before it.
-  -- Room around the text on a normal composer; a narrow one keeps it tight
-  -- so the field still has width on a phone-sized window.
   local field = { direction = "row", gap = 8, align = "start", padding = compact and { 0, 4, 0, 4 } or { 4, 8, 4, 8 },
     { input = not opts.chat, placeholder = field_placeholder,
       text_input = opts.chat and { value = bone.gui.draft(opts.chat), placeholder = field_placeholder, multiline = true, max_rows = rows, read_only = true } or nil,
@@ -319,8 +273,6 @@ function M.node(opts)
   end
   local card = {
     id = opts.chat and ("prompt:" .. opts.chat) or "prompt", bg = "InputBackground", border = 1,
-    -- A step lighter while the prompt has the keys: no panel, window,
-    -- text field or button (ctrl+p) has them.
     border_color = (not opts.chat and not bone.ui.panel.focused() and bone.keymap.current() == "main"
       and (bone.gui.focused() or "composer-input") == "composer-input") and "PromptBorderFocus" or "PromptBorder",
     radius = style.radius.round, padding = compact and { 8, 8, 8, 8 } or { 14, 16, 14, 16 },
@@ -329,7 +281,6 @@ function M.node(opts)
     field,
     toolbar(opts, running, text == "", has_ghost),
   }
-  -- id is prompt or prompt:N, so the outline stays when plain.
   style.finish(card)
   local col = { direction = "column" }
   nodes.append(col, slot("composer.above", opts))

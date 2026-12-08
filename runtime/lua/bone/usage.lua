@@ -1,13 +1,7 @@
--- Each session's token usage and model, for status lines to show:
--- M.of(session_id) loads them the first time, and they stay current with
--- turn, message, compaction and settings events. Shared by every
--- frontend's status line (runtime/lua/bone/ui/statusline.lua for the TUI).
 local M = {}
 
 local state = bone._standard_status or {}
 bone._standard_status = state
--- Each session's usage and model, by id ("" for a new chat), loaded when its
--- statusline first shows.
 state.info = state.info or {}
 
 local function load_total(key, legacy)
@@ -17,7 +11,6 @@ local function load_total(key, legacy)
     params = { key },
   }, function(res)
     local row = res and res.rows and res.rows[1]
-    -- Retry older servers without the optional context column.
     if not row and not legacy then return load_total(key, true) end
     if row then
       local info = state.info[key]
@@ -27,8 +20,6 @@ local function load_total(key, legacy)
   end)
 end
 
--- The saved provider, for a new chat (no session yet) so the model and
--- effort controls can draw before model/list comes back.
 local function configured()
   local provider = bone.settings.get("provider")
   if type(provider) ~= "string" or provider == "" then return nil end
@@ -37,7 +28,6 @@ local function configured()
   return provider, model
 end
 
--- Sessions keep their own model: ask the core for each one's.
 local function load_model(key)
   bone.request("model/list", { session_id = key ~= "" and key or nil }, function(list)
     local info = state.info[key]
@@ -46,20 +36,14 @@ local function load_model(key)
     for _, model in ipairs(list) do
       if model.current then cur = model end
     end
-    -- What the core actually compacts at: the provider's own limit, or
-    -- compact.limit when it sets none (0 still means "never").
     local limit = tonumber(cur.compact_limit) or tonumber(bone.settings.get("compact.limit"))
     local new = { model = cur.model or cur.name, provider = cur.name, limit = limit, effort = cur.reasoning_effort, loaded = true }
     local changed = new.model ~= info.model or new.provider ~= info.provider or limit ~= info.limit or new.effort ~= info.effort
     for _, k in ipairs({ "model", "provider", "limit", "effort", "loaded" }) do info[k] = new[k] end
-    -- A new chat paints before this returns; redraw once the model is known.
     if changed and bone.gui and bone.gui.invalidate then bone.gui.invalidate() end
   end)
 end
 
---- Session `session_id`'s usage (`nil`: a new chat): { model, provider,
---- input, output, cached, curr, limit } (curr: the last call's context;
---- limit: where it compacts, when the provider sets one).
 function M.of(session_id)
   local key = session_id or ""
   if not state.info[key] then
@@ -81,8 +65,6 @@ if state.events then
   for _, id in ipairs(state.events) do bone.off(id) end
 end
 state.events = {}
--- Usage is indexed before these events, including the summary call's.
--- A turn pins its session's model; a subagent's /model changes its session.
 for _, event in ipairs({ "turn/started", "turn/finished", "message/completed", "session/compacted", "session/changed" }) do
   state.events[#state.events + 1] = bone.on(event, function(ev)
     if not state.info[ev.session_id] then return end

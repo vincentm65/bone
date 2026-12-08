@@ -1,6 +1,3 @@
--- OS-aware shortcut bindings and display labels.
--- On macOS, desktop app shortcuts use Cmd (super) and display with ⌘ ⌥ ⌃ ⇧.
--- On Windows, Super displays as Win; on Linux, Super displays as Super.
 local M = {}
 
 function M.os()
@@ -24,7 +21,6 @@ function M.is_gui()
   return false
 end
 
--- Named desktop actions: { macos, other }.
 local ACTIONS = {
   sessions     = { "super+o",       "ctrl+o" },
   new_chat     = { "super+n",       "ctrl+n" },
@@ -51,7 +47,6 @@ local ACTIONS = {
   help         = { "f1",            "f1" },
 }
 
---- Return the key spec to bind for a named action on `os_name` (defaults to current OS).
 function M.binding(action, os_name)
   local pair = ACTIONS[action]
   if not pair then return action end
@@ -106,11 +101,9 @@ local function format_one(spec, os_name, app_shortcut)
       parts[#parts + 1] = spec:sub(i)
       break
     elseif plus == n then
-      -- Trailing literal '+' (e.g. "ctrl++").
       parts[#parts + 1] = "+"
       break
     elseif plus == i then
-      -- Leading literal '+'.
       parts[#parts + 1] = "+"
       i = plus + 1
     else
@@ -167,8 +160,6 @@ local function format_one(spec, os_name, app_shortcut)
   return table.concat(out, " ")
 end
 
---- Format a key spec (or ` / `-separated alternatives) for display on the current OS.
---- `opts`: `{ os = "macos"|"windows"|"linux", app = boolean }`.
 function M.format(spec, opts)
   if type(spec) ~= "string" or spec == "" then return "" end
   local os_name = (opts and opts.os) or M.os()
@@ -183,7 +174,6 @@ function M.format(spec, opts)
   return format_one(spec, os_name, app_shortcut)
 end
 
---- Format a named action (or raw key spec if unknown) for display on the current OS.
 function M.for_action(action, opts)
   local os_name = (opts and opts.os) or M.os()
   local spec = M.binding(action, os_name)

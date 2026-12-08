@@ -1,17 +1,11 @@
--- Docked panels resize by dragging the border between them and the chat,
--- like the sessions sidebar's edge: press on it, drag, release. The size
--- (columns, or rows above and below the chat) is kept between runs as
--- "dock-cells.<id>" and wins over the size the panel's owner asks for.
 local M = { cells = {} }
 
--- The least a dragged panel keeps.
 M.min = 10
 
 local function key(id)
   return "dock-cells." .. tostring(id):gsub("[^%w_%-%.]", "_")
 end
 
---- The size the user dragged panel `id` to, or nil.
 function M.size(id)
   if M.cells[id] == nil then
     M.cells[id] = tonumber(bone.state.load(key(id))) or false
@@ -21,7 +15,6 @@ end
 
 bone.ui.panel.user_size = M.size
 
--- The border column (or row) between a docked panel and the chat.
 local function border(p)
   if p.dock == "right" then return "x", p.col - 1 end
   if p.dock == "left" then return "x", p.col + p.width end
@@ -29,7 +22,6 @@ local function border(p)
   if p.dock == "top" then return "y", p.row + p.height end
 end
 
--- The panel's size with its border at `at`.
 local function size_at(p, at)
   if p.dock == "right" then return p.col + p.width - at - 1 end
   if p.dock == "left" then return at - p.col end
@@ -37,7 +29,7 @@ local function size_at(p, at)
   return at - p.row
 end
 
-local drag -- { id } while a border is held
+local drag
 
 bone.on("mouse", function(ev)
   if drag then
@@ -58,7 +50,6 @@ bone.on("mouse", function(ev)
   end
   if ev.popup or ev.action ~= "down" or ev.button ~= "left" then return end
   for _, info in ipairs(bone.ui.panel.list()) do
-    -- The sessions sidebar drags its own edge (bone.ui.sessions).
     if info.visible and info.size ~= "auto" and info.id ~= "sessions" then
       local axis, at = border(info)
       local along = axis == "x" and ev.y >= info.row and ev.y < info.row + info.height

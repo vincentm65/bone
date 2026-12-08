@@ -1,17 +1,11 @@
--- What floats over the window: the message toast, the questions the core
--- asks (a modal card with its options, or a line to type) and an image
--- shown large. `M.nodes(ctx)` is their nodes, `M.setup()` listens for what
--- opens them.
 local M = {}
 
 local style = require("bone.nodes.style")
 local widgets = require("bone.nodes.widgets")
 
--- ---- the core's questions -----------------------------------------------------
-
-local asks = {}   -- ask_id -> { question, sel, text }
-local order = {}  -- ask ids, oldest first: the one on screen is the first
-local reported   -- the bone.ui.ask error already notified
+local asks = {}
+local order = {}
+local reported
 
 local function add_ask(id, question)
   if asks[id] then return end
@@ -49,8 +43,6 @@ local function respond(ask_id, answer)
   bone.gui.invalidate()
 end
 
--- Its keys, while the card has the focus (it takes it as it comes, and a
--- modal keeps it): arrows, tab and 1-9 pick, enter answers, esc denies.
 local function ask_key(k)
   local cur = order[1]
   local a = cur and asks[cur]
@@ -75,8 +67,6 @@ local function ask_key(k)
   return true
 end
 
--- Plain: the built-in card and the large image, and what is in them, lose
--- their radius and shadow (style.finish). Fills stay (the scrim, a panel).
 local function finish(node)
   if type(node) ~= "table" then return node end
   style.finish(node)
@@ -91,8 +81,6 @@ local function ask_dialog()
   local a = id and asks[id]
   if not a then return nil end
   local options = question_options(a.question)
-  -- A library may draw the question itself. Nil, or anything but a node,
-  -- keeps the card below. One notice per distinct failure, then the card.
   if type(bone.ui.ask) == "function" then
     local ok, node = pcall(bone.ui.ask, a.question, {
       id = id,
@@ -110,7 +98,7 @@ local function ask_dialog()
   end
   local card = widgets.surface({
     id = "ask:" .. tostring(id), autofocus = true, key_guard = 300, on_key = ask_key,
-    focus = {}, -- the selected option shows where the keys go, not a ring
+    focus = {},
     width = 460, max_width = "90%", radius = 14,
     padding = { 18, 20, 18, 20 }, gap = 14,
     { text = question_text(a.question), size = style.size.text, selectable = true },
@@ -139,18 +127,11 @@ local function ask_dialog()
   }
 end
 
--- ---- an image, large (bone.gui.preview) -----------------------------------------
-
--- It opens fitted to the window. Double-click (a double tap) goes between
--- that and 100% at that spot; ctrl+wheel, + and - zoom, 0 fits it again;
--- a drag or the wheel (a finger's swipe) moves it. Copy and Save take the
--- original file, not the picture on screen. A click beside it closes it.
-
-local preview -- the image open: an item's images[i]
-local view    -- { k, x, y }: its zoom and top left once zoomed; nil: fitted
-local grab    -- the pointer at the last step of a drag
-local area    -- { w, h }: the room it had when last drawn
-local pointer -- { x, y }: the pointer in the window, for the wheel's zoom
+local preview
+local view
+local grab
+local area
+local pointer
 local BAR, MAX_ZOOM = 56, 8
 
 local function close_preview()
@@ -158,8 +139,6 @@ local function close_preview()
   bone.gui.invalidate()
 end
 
--- Its zoom and top left, kept on screen (a side smaller than the room is
--- centered), and the zoom that fits it.
 local function placed()
   local w, h = preview.width, preview.height
   local fit = math.min(1, area.w * 0.92 / w, area.h * 0.92 / h)
@@ -171,7 +150,6 @@ local function placed()
   return k, axis(view and view.x or 0, w * k, area.w), axis(view and view.y or 0, h * k, area.h), fit
 end
 
--- Zoom to `to`, the point (px, py) of the room (default its middle) staying put.
 local function zoom(to, px, py)
   local k, x, y, fit = placed()
   px, py = px or area.w / 2, py or area.h / 2
@@ -187,14 +165,8 @@ local function pan(dx, dy)
   bone.gui.invalidate()
 end
 
--- ---- copy and save --------------------------------------------------------------
--- Both run a shell command in the app, which has the clipboard and the files
--- (the core may be another machine): the original's bytes come from the
--- core as base64 (attachment/read) and `base64 -d` writes them out.
-
 local function quote(s) return "'" .. s:gsub("'", "'\\''") .. "'" end
 
--- done(command, stdin, ext): a command that prints the image's bytes.
 local function original(image, done)
   if not image.id then
     return done("cat " .. quote(image.path), nil, (image.path:match("%.(%w+)$") or "png"):lower())
@@ -215,7 +187,6 @@ local function run(cmd, stdin, ok, fail)
   end)
 end
 
--- The command that puts an image of type `mime` on the clipboard, if there is one.
 local function clipboard(mime)
   if os.getenv("WAYLAND_DISPLAY") then return "wl-copy --type " .. mime end
   if os.getenv("DISPLAY") then return "xclip -selection clipboard -t " .. mime .. " -i" end
@@ -224,7 +195,6 @@ end
 local function copy_image(image)
   if not clipboard("") then return bone.notify("no clipboard to copy an image to here", "error") end
   original(image, function(cmd, stdin, ext)
-    -- The clipboard tool stays behind to serve it: away from bone's pipes.
     local to = clipboard("image/" .. (ext == "jpg" and "jpeg" or ext))
     run(cmd .. " | " .. to .. " >/dev/null 2>&1", stdin, "image copied", "cannot copy the image")
   end)
@@ -259,7 +229,6 @@ local function preview_overlay(ctx)
   local k, x, y = placed()
   local name = preview.name or "image"
   local phone = bone.api_info().os == "android"
-  -- What Copy or Save said: the toast is under this, so the bar says it.
   local said = bone.gui.status()
   if said and said.text ~= "" and said.age_ms < 4000 then
     bone.gui.invalidate(4000 - said.age_ms + 20)
@@ -282,7 +251,6 @@ local function preview_overlay(ctx)
         local now, _, _, fit = placed()
         zoom(now > fit * 1.001 and fit or (fit < 1 and 1 or 2), p.x, p.y)
       end,
-      -- A press is where it is in the room; a drag's step, where it is in the window.
       on_press = function(p)
         local r = bone.gui.rect("image-viewer") or { x = 0, y = 0 }
         grab = { x = r.x + p.x, y = r.y + p.y }
@@ -292,8 +260,6 @@ local function preview_overlay(ctx)
         if grab then pan(p.x - grab.x, p.y - grab.y) end
         grab = p
       end,
-      -- A notch of the wheel is about 240: ctrl and a notch zoom by about 1.2,
-      -- the spot under the pointer staying put.
       on_scroll = function(dy, m)
         if not m.ctrl then return pan(m.dx or 0, dy) end
         local r, p = bone.gui.rect("image-viewer"), pointer
@@ -306,7 +272,6 @@ local function preview_overlay(ctx)
     {
       position = "absolute", left = 0, right = 0, bottom = 0, height = BAR, padding = { 0, 16 },
       direction = "row", align = "center", gap = 8,
-      -- The text takes the room left, so the buttons stay put as it changes.
       { text = said and said.text or ("%s · %d×%d · %d%%"):format(name, w, h, math.floor(k * 100 + 0.5)),
         hl = said and said.error and "ErrorMsg" or "Dim",
         size = style.size.caption, text_overflow = "ellipsis", grow = 1, shrink = 1, margin = { 0, 8, 0, 0 } },
@@ -317,13 +282,9 @@ local function preview_overlay(ctx)
   }
 end
 
--- ---- the message toast ------------------------------------------------------------
-
 local function toast()
   local s = bone.gui.status()
   if not s or s.text == "" then return nil end
-  -- A message stays a few seconds; it fades in, and fades out over its
-  -- last moments rather than vanishing.
   local life = s.error and 8000 or 4000
   if s.age_ms >= life then return nil end
   local fade = style.motion.slow
@@ -339,7 +300,6 @@ local function toast()
   }
 end
 
---- The nodes over the window, bottom first.
 function M.nodes(ctx)
   local out = {}
   for _, make in ipairs({ toast, ask_dialog, preview_overlay }) do
@@ -349,7 +309,6 @@ function M.nodes(ctx)
 end
 
 function M.setup()
-  --- Open an image attachment (an item's images[i]) large over the window.
   function bone.gui.preview(image)
     preview, view, grab = image, nil, nil
     bone.gui.invalidate()

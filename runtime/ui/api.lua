@@ -1,9 +1,3 @@
--- The Lua UI API, for every frontend. Thin wrappers over `bone._api`, which
--- runs each operation directly against the UI: the shared ops are one
--- implementation (bone-ui), the rest each frontend's own. Loaded first, then
--- runtime/<frontend>/api.lua, the defaults, and the user's ui.lua and
--- <frontend>.lua. An op a frontend does not have yet raises an error saying so.
-
 local api = bone._api
 
 bone.keymap = {}
@@ -209,8 +203,6 @@ bone.settings = {
 ---     on_done(result, err): result = { content, reasoning, tool_calls, usage }
 ---   handle:cancel()
 ---   bone.model.list(function(list, err) ... end): { name, model, type, current }
--- Events can arrive before the reply that says which call they belong to;
--- they wait here until it does.
 local model_calls, model_done_early, model_deltas_early = {}, {}, {}
 
 local function model_finish(call, ev)
@@ -297,8 +289,6 @@ bone.on("model/completed", function(ev)
     model_finish(call, ev)
   else
     model_done_early[ev.request_id] = ev
-    -- Another client's model calls never get a reply here; forget their
-    -- events after a while.
     bone.defer(60000, function()
       model_done_early[ev.request_id] = nil
       model_deltas_early[ev.request_id] = nil
@@ -576,7 +566,6 @@ end
 --- Changing views or tool_views redraws the chat. Call bone.ui.refresh()
 --- after changing something they depend on (e.g. your own settings).
 
--- A table that redraws when a key is assigned.
 local function watched()
   local store = {}
   return setmetatable({}, {
@@ -746,9 +735,6 @@ local function panel_handle(id)
   return setmetatable({ id = id }, Panel)
 end
 
--- A size the user set by dragging a dock's edge wins over the size the
--- panel's owner asks for (a frontend that supports dragging sets
--- `bone.ui.panel.user_size = function(id) -> size or nil`).
 local function user_sized(id, spec)
   local f = bone.ui and bone.ui.panel and bone.ui.panel.user_size
   if id == nil or type(spec) ~= "table" or spec.size == nil or spec.size == "auto" or type(f) ~= "function" then
@@ -856,8 +842,6 @@ bone.ui.panel = setmetatable({
   end,
 })
 
--- A click on a terminal panel or window drawn from a view presses what is
--- under it.
 bone.on("mouse", function(ev)
   if (ev.panel or ev.popup) and package.loaded["bone.elements"] then
     return require("bone.elements").mouse(ev)
@@ -1155,7 +1139,6 @@ print = function(...)
   bone.notify(table.concat(parts, " "))
 end
 
--- One UTF-8 character.
 local CHAR = "^[%z\1-\127\194-\244][\128-\191]*$"
 
 --- Apply `key` to a one-line input `s`: the new text, or nil when the key
@@ -1246,7 +1229,6 @@ function bone.ui.select(items, opts)
     elseif #list == 0 then
       body[#body + 1] = { { #st.items == 0 and (opts.empty or "nothing to pick") or "no matches", "Dim" } }
     end
-    -- The rows: each match, and a heading where its section starts.
     local lines, at = {}, 1
     for i, m in ipairs(list) do
       if m.section and m.section ~= (list[i - 1] or {}).section then
@@ -1377,8 +1359,6 @@ bone.plugin = {
   end,
 }
 
--- Save open state tables: those of `owner` (forgetting them, it is
--- unloading), or all of them (quitting). Called from Rust.
 function bone._save_states(owner)
   for name, s in pairs(open_states) do
     if owner == nil or s.owner == owner then
@@ -1430,14 +1410,13 @@ function bone.ui.pager(content, opts)
   opts = opts or {}
   local top, rows, total = 0, 1, 0
   local id
-  local memo -- { width, lines } of string content, so scrolling doesn't re-wrap it
+  local memo
 
   local function body_lines(width)
     if type(content) == "table" and content.kind then
       return (require("bone.elements").lines(content, width, {}, false))
     end
     if type(content) ~= "string" then
-      -- Wrapped here as box() will, so the height and scrolling count rows.
       local out = {}
       for _, l in ipairs(content) do
         local wrapped = bone.text.wrap(spans(l), width)
@@ -1528,10 +1507,6 @@ function bone.ui.pager(content, opts)
   return handle
 end
 
--- ---- markdown -------------------------------------------------------------
--- Part of the API (not a library's look), so plugins and every TUI library
--- can show Markdown.
-
 local function append(out, rows)
   for _, r in ipairs(rows) do
     out[#out + 1] = r
@@ -1544,7 +1519,7 @@ local function md_spans(spans, base)
   for _, s in ipairs(spans) do
     local hl = s.code and "MdCode" or s.link and "MdLink" or s.bold and "MdBold"
       or s.italic and "MdItalic" or base
-    out[#out + 1] = { s.text, hl .. (s.color or "") } -- Group#rrggbb: that group, colored
+    out[#out + 1] = { s.text, hl .. (s.color or "") }
     if s.link and s.link ~= s.text then
       out[#out + 1] = { " <" .. s.link .. ">", "Dim" }
     end
@@ -1552,7 +1527,6 @@ local function md_spans(spans, base)
   return out
 end
 
--- Wrap cells without losing content; stack columns when separators cannot fit.
 local function md_table(b, width, indent)
   local w, out = {}, {}
   for _, row in ipairs(b.rows) do
@@ -1635,7 +1609,7 @@ function bone.ui.markdown(text, width, indent)
       local bullet = b.ordered and (b.marker .. " ") or "• "
       local first = { { indent .. lead, "Normal" }, { bullet, "MdBullet" } }
       local rest = { { string.rep(" ", #indent + #lead + bone.text.width(bullet)), "Normal" } }
-      local copy = lead .. (b.ordered and bullet or "- ") -- as Markdown writes it
+      local copy = lead .. (b.ordered and bullet or "- ")
       append(out, bone.text.wrap(md_spans(b.spans, "Normal"), width, { first = first, rest = rest, copy = copy }))
     elseif b.kind == "code" then
       local p = { { indent, "Normal" }, { "▎ ", "ToolGutter" } }

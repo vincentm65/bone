@@ -1,23 +1,13 @@
--- Markdown as nodes: headings, paragraphs (their lines joined; the window
--- wraps them), list items, quotes, code blocks, tables and rules, from
--- bone.markdown.parse. `M.text` and `M.band` are the text nodes the desktop
--- library's chat is made of.
 local M = {}
 
 local style = require("bone.nodes.style")
 
 M.text_size = style.size.text
 M.small_size = style.size.caption
---- A line of reading text, in pixels: prose is set looser than the
---- interface, which keeps the font's own.
 M.line_height = 22
 
--- The bar of what scrolls sideways in the text (a table, a code block).
 local BAR = { width = 3, inset = 2 }
 
---- Selectable text of `spans` (`{ text, hl, ... }` or `{ "text", "Group" }`).
---- opts: size, font, hl (the group of the text around the spans), gap (px
---- above), indent (px on the left) and line_height (px).
 function M.text(spans, opts)
   opts = opts or {}
   return style.finish({
@@ -28,11 +18,6 @@ function M.text(spans, opts)
   })
 end
 
---- Text on a band across the width (a code block, a row of a diff): opts as
---- M.text's, and bg (default CodeBlock), pad (px around the text, default
---- 8), radius (default 6). The font is monospace unless opts.font says.
---- With `scroll` (an id, the window's own), a line too long is not wrapped:
---- the band scrolls sideways, its bar in the padding under the text.
 function M.band(spans, opts)
   opts = opts or {}
   local pad = opts.pad or 8
@@ -44,12 +29,11 @@ function M.band(spans, opts)
   return style.finish({
     bg = opts.bg or "CodeBlock", radius = opts.radius or style.radius.sm,
     padding = { pad, pad, opts.scroll and 0 or pad, pad },
-    margin = { opts.gap or 0, 0, 0, opts.indent or 0 }, -- indented, the band moves, not only its text
+    margin = { opts.gap or 0, 0, 0, opts.indent or 0 },
     text,
   })
 end
 
--- Markdown spans as node spans: their group, and their flags kept.
 function M.spans(list, group)
   local out = {}
   for _, s in ipairs(list or {}) do
@@ -69,15 +53,8 @@ function M.spans(list, group)
   return out
 end
 
--- A table's columns, sized from their cells as a browser sizes an auto
--- table: each column starts as wide as its longest word (so a path is not
--- broken mid-name), then takes the room left in proportion to how much
--- more its longest cell wants, up to that cell's width. Lua cannot measure
--- text, so widths are estimated from the font size: monospace for code.
--- Per column: { word, full } in pixels.
 local function table_widths(rows, size)
   local function px(text, code, bold)
-    -- A code span is drawn at 90% of the text's size (crates/bone-gui node.rs).
     return #text * size * (code and 0.6 * 0.9 or bold and 0.56 or 0.52)
   end
   local widths = {}
@@ -90,7 +67,6 @@ local function table_widths(rows, size)
         local text = s.text or ""
         local bold = s.bold or i == 1
         full = full + px(text, s.code, bold)
-        -- A code span's chip keeps its padding; its words still wrap at spaces.
         for word in text:gmatch("%S+") do
           w.word = math.max(w.word, px(word, s.code, bold) + (s.code and 8 or 0))
         end
@@ -105,13 +81,7 @@ local function table_widths(rows, size)
   return widths
 end
 
--- ---- images in the text: ![description](/path) or a path on its own line ---
--- The parser reads `![a](b)` as a "!" then a link. Only local files (an
--- absolute or ~/ path): core Lua (`image/attach` in runtime/core/defaults.lua:
--- it has the files, also over SSH and on phones) reads the file and uploads it
--- as an attachment; until then a line says it is coming. Kept by source, for
--- every reply that shows it; a failed one is tried again a little later.
-local pictures = {} -- src -> { ref } | { error, at } | { waiting = { redraw, ... } }
+local pictures = {}
 local PIC_W, PIC_H = 480, 360
 local RETRY_MS = 5000
 local IMAGE_EXT = { png = true, jpg = true, jpeg = true, webp = true }
@@ -120,7 +90,6 @@ local function is_local(src)
   return type(src) == "string" and (src:sub(1, 1) == "/" or src:sub(1, 2) == "~/")
 end
 
--- The image path a paragraph is made of alone, if it is one.
 local function bare_path(spans)
   local t = ""
   for _, s in ipairs(spans) do
@@ -133,7 +102,6 @@ local function bare_path(spans)
   return ext and IMAGE_EXT[ext:lower()] and t or nil
 end
 
--- Spans without their images, and the images: { src, alt }.
 local function take_images(spans)
   local rest, found, i = {}, {}, 1
   while i <= #spans do
@@ -182,7 +150,6 @@ local function picture(src, alt, redraw)
   local w, h = ref and tonumber(ref.width) or 0, ref and tonumber(ref.height) or 0
   if ref and w > 0 and h > 0 then
     local k = math.min(1, PIC_W / w, PIC_H / h)
-    -- No wider than the text (a phone's is narrow); the height follows.
     return style.finish({
       width = math.max(1, math.floor(w * k)), max_width = "100%", aspect_ratio = w / h, shrink = 1,
       radius = style.radius.md, cursor = "pointer",
@@ -194,12 +161,6 @@ local function picture(src, alt, redraw)
   return { text = say, hl = "Dim", size = M.small_size, selectable = true }
 end
 
--- `text` as paragraphs: { spans, size, font, gap, indent, band, scroll }.
--- `id` names what scrolls sideways in it (a code block, a table): with
--- none, code wraps and a table is cut at the pane's edge. `width` is the
--- text's, in pixels, where it is the chat's: a table wider fades at its edge.
--- `redraw` draws the text again (an image that came). `images`: draw the
--- images it points to.
 local function paragraphs(text, group, id, width, redraw, images)
   group = group or "Normal"
   local out, gap, scrolls = {}, 0, 0
@@ -223,26 +184,19 @@ local function paragraphs(text, group, id, width, redraw, images)
       if #b.spans == 0 and #found > 0 then k = "images" end
     end
     if k == "images" then
-      -- (drawn below)
     elseif k == "paragraph" and last == "paragraph" and #out > 0 then
       local prev = out[#out].spans
       prev[#prev + 1] = { text = " ", hl = group }
       for _, s in ipairs(M.spans(b.spans, group)) do prev[#prev + 1] = s end
     elseif k == "paragraph" then
-      -- A line all in bold heads what follows: it stands off what is above.
       local heads = #b.spans == 1 and b.spans[1].bold
       add({ spans = M.spans(b.spans, group), gap = #out > 0 and (heads and 12 or 4) or 0, prose = true })
     elseif k == "heading" then
-      -- Nearer what it heads than what is above it.
       local size = ({ 22, 19, 17 })[b.level] or M.text_size + 1
       add({ spans = M.spans(b.spans, "MdHeading"), size = size, gap = #out > 0 and 18 or 0 })
     elseif k == "item" then
-      -- The marker in a column of its own, so a wrapped line hangs under
-      -- the item's text rather than under the marker.
       local marker = b.ordered and b.marker or "•"
       local indent = 10 + 16 * math.floor((b.indent or 0) / 2)
-      -- A zero-width space at the text's size keeps the first line as tall
-      -- as the marker's when the item is only (smaller) code.
       local body = { { text = "\u{200B}", hl = group } }
       for _, s in ipairs(M.spans(b.spans, group)) do body[#body + 1] = s end
       add({ gap = 2, node = {
@@ -266,14 +220,9 @@ local function paragraphs(text, group, id, width, redraw, images)
       add({ spans = body, size = M.small_size, band = true, gap = 6, scroll = scroll_id(),
         code = { text = table.concat(b.lines or {}, "\n"), lang = lang } })
     elseif k == "table" then
-      -- One padded line wraps in the pane and piles the next cell onto it.
-      -- Each cell is its own text, so a long note wraps inside its column.
-      -- Framed: a hairline round it and between its rows, the header row
-      -- on the raised surface in quiet grey.
       local col = style.finish({ direction = "column", border = 1, border_color = "WinSeparator",
         radius = style.radius.md, overflow = "hidden" })
       local widths = table_widths(b.rows or {}, M.small_size)
-      -- A column of numbers is set flush right, so its digits line up.
       local numeric = {}
       for j in pairs(widths) do
         local any, all = false, true
@@ -301,13 +250,11 @@ local function paragraphs(text, group, id, width, redraw, images)
           if head then
             for _, s in ipairs(spans) do s.medium, s.hl = true, s.code and s.hl or "Dim" end
           end
-          -- At the text's size, so a cell of (smaller) code lines up with its row.
           table.insert(spans, 1, { text = "\u{200B}", hl = "MdTable" })
           local node = {
             spans = spans,
             size = M.small_size, selectable = true,
           }
-          -- Every row's cell j gets the same box, so the columns line up.
           local w = widths[j]
           node.width, node.grow, node.max_width, node.shrink = w.word, w.full - w.word, w.full, 1
           if numeric[j] then node.text_align = "right" end
@@ -315,9 +262,6 @@ local function paragraphs(text, group, id, width, redraw, images)
         end
         col[#col + 1] = line
       end
-      -- Wider than the chat (a narrow window), the table scrolls sideways
-      -- rather than breaking its words (its bar in the space under it); the
-      -- columns never go under their longest word.
       local least = 0
       for j, w in pairs(widths) do least = least + w.word + (j > 1 and 16 or 0) end
       least = least + 2 * 12 + 2
@@ -325,8 +269,6 @@ local function paragraphs(text, group, id, width, redraw, images)
       local node = { id = scroll_id(), direction = "row", overflow = "scroll", scrollbar = BAR, col }
       local clear, solid = style.alpha("Normal", "00", "bg"), style.alpha("Normal", "ff", "bg")
       if width and least > width and clear and solid then
-        -- More to the right than shows: that edge fades into the chat, over
-        -- room left for it after the last column.
         col.margin[2], node.grow, node.width = 24, 1, 0
         node = { direction = "row", node, { position = "absolute", top = 0, right = 0, bottom = 8, width = 24,
           gradient = { angle = 90, stops = { clear, solid } } } }
@@ -346,10 +288,6 @@ local function paragraphs(text, group, id, width, redraw, images)
   return out
 end
 
--- A code block's corner while the pointer is on the block: its language
--- and a copy button, on the block's own fill so the line under them is
--- hidden rather than crossed. It stays a moment after a copy, its check
--- showing, wherever the pointer goes.
 local function corner(code, key, redraw)
   local widgets = require("bone.nodes.widgets")
   local copied = widgets.copied(key)
@@ -368,14 +306,6 @@ local function corner(code, key, redraw)
   return style.finish(node)
 end
 
---- `text` as a list of nodes, a paragraph each; `group` is the body text's
---- (default Normal). opts: size (every paragraph's, headings and code too),
---- indent (px more on the left), id (a name of the window's own for this
---- text: its code blocks and tables then scroll sideways), width (the
---- text's in pixels, in the chat), redraw (draws the text again, for a
---- code block's copy button to show its check; default: the window),
---- images (draw the local images it points to: `![alt](/path)` or an image
---- path on a line of its own).
 function M.nodes(text, group, opts)
   opts = opts or {}
   local out = {}
@@ -389,7 +319,6 @@ function M.nodes(text, group, opts)
         line_height = p.prose and not opts.size and M.line_height or nil }
       local node = p.band and M.band(p.spans, o) or M.text(p.spans, o)
       if p.code and p.code.text:match("%S") then
-        -- The block follows the pointer, so its corner shows (group_hover).
         node.cursor = "text"
         node[#node + 1] = corner(p.code, p.scroll or ("code:" .. p.code.text), opts.redraw)
       end
@@ -399,7 +328,6 @@ function M.nodes(text, group, opts)
   return out
 end
 
---- The spans of node `n` (a text node, or a band's text), to add to.
 function M.spans_of(n)
   return n.spans or (n[1] and n[1].spans)
 end

@@ -1,16 +1,7 @@
--- /help: searchable commands, keyboard shortcuts and embedded documentation.
--- Commands come from the live registry, including user and plugin commands.
--- Enter prepares a command in the prompt, or opens documentation above this
--- browser; closing the document returns to the same search and selection.
--- The content (M.list, M.find) is every frontend's; M.open and M.topic
--- draw it for the TUI.
-
 local M = {}
 
 local keylabel = require("bone.keylabel")
 
--- Help browser and topic lookup. A library of yours can have its own
--- lua/bone/help.lua (starting from bone.builtin), or replace bone.ui.help.
 local function file(d) return d.plugin and d.name .. "/README.md" or d.name .. ".md" end
 
 local function doc_sections()
@@ -33,8 +24,6 @@ local function doc_sections()
   return out
 end
 
--- The first paragraph in a document's lines, as plain text: what the Docs
--- tab says an entry is about. nil when there is none.
 local function summary(lines)
   local out, code = {}, false
   for _, l in ipairs(lines) do
@@ -52,7 +41,6 @@ local function summary(lines)
   return text
 end
 
--- A whole guide: its title and first paragraph.
 local function about(d)
   local lines, title = {}, nil
   for line in (d.text .. "\n"):gmatch("(.-)\n") do
@@ -65,7 +53,6 @@ local function about(d)
   return title or text
 end
 
---- Section `best` of `secs` with its subsections: text, title.
 function M.section(secs, best)
   local s, lines = secs[best], {}
   for i = best, #secs do
@@ -75,8 +62,6 @@ function M.section(secs, best)
   return table.concat(lines, "\n"), file(s.doc) .. ": " .. s.title
 end
 
---- The documentation about `topic` (a guide's name, or the section that
---- best matches): text, title; nil when there is none.
 function M.find(topic)
   local t = topic:lower():match("^%s*(.-)%s*$")
   for _, d in ipairs(bone._docs) do
@@ -105,7 +90,6 @@ function M.find(topic)
   if not best then
     return nil
   end
-  -- The section with its subsections.
   return M.section(secs, best)
 end
 
@@ -117,8 +101,6 @@ function M.topic(topic)
   return bone.ui.pager(text, { title = title })
 end
 
--- The default shortcuts, grouped by what you are doing. Keep these in sync
--- with tui/defaults.lua and keys.lua; user mappings can replace the defaults.
 M.KEYS = {
   { "enter", "send a message; during a turn, queue it", "Messaging" },
   { "ctrl+v / super+v / alt+v", "paste clipboard screenshot or text (Command+V on macOS if forwarded; alt+v on Windows; /paste if intercepted)", "Messaging", tui_only = true },
@@ -191,11 +173,8 @@ M.KEYS = {
   { "esc", "return focus to the prompt", "Panels", context = "in a panel", gui_only = true },
 }
 
---- The tabs of the browser.
 M.TABS = { "Commands", "Keys", "Docs" }
 
---- The entries of tab `tab` (1 commands, 2 keys, 3 docs) that match every
---- word of `query`: { label, desc, meta, command | section | doc | topic }.
 function M.list(tab, query)
   local gui = keylabel.is_gui()
   local keys, guide = {}, {}
@@ -225,7 +204,6 @@ function M.list(tab, query)
       }
     end
   end
-  -- Mappings given a desc (plugins' and your own).
   for _, d in ipairs(bone._docs) do if d.plugin then guide[d.plugin] = d end end
   local mine = bone.keymap.list()
   table.sort(mine, function(a, b) return (a.plugin or "") .. "\0" .. a.keys < (b.plugin or "") .. "\0" .. b.keys end)
@@ -249,8 +227,6 @@ function M.list(tab, query)
   local all = {}
   do
     if tab == 1 then
-      -- The terminal's list is the / menu's: twins share a row, and aliases
-      -- show beside the name.
       local cmds = {}
       for _, c in ipairs(gui and bone.cmd.list() or require("bone.menu").commands()) do cmds[#cmds + 1] = c end
       table.sort(cmds, bone.util.command_less)
@@ -262,7 +238,6 @@ function M.list(tab, query)
     elseif tab == 2 then
       all = keys
     else
-      -- Only this tab parses the docs (the others ask on every keystroke).
       for _, d in ipairs(bone._docs) do
         local text = not gui and about(d)
         all[#all + 1] = d.plugin
@@ -291,8 +266,6 @@ function M.list(tab, query)
   return out
 end
 
---- Open entry `it` of M.list: a command goes in the prompt; documentation
---- goes to read(text, title). Returns whether the browser should close.
 function M.choose(it, read)
   if it and it.command then
     local line = "/" .. it.command .. " "
@@ -300,7 +273,6 @@ function M.choose(it, read)
       bone.prompt.set(line)
       return true
     end
-    -- An edit, not prompt.set, so ctrl+z brings back a draft this replaces.
     local draft = bone.prompt.get()
     bone.prompt.set_range(0, #draft, line)
     if draft:find("%S") and not draft:match("^%s*/") then
@@ -309,7 +281,6 @@ function M.choose(it, read)
     end
     return true
   elseif it and it.section then
-    -- Use this exact section, rather than searching a duplicate heading.
     read(M.section(doc_sections(), it.section))
   elseif it and it.doc then
     read(it.doc.text, file(it.doc))
@@ -327,8 +298,6 @@ function M.open()
     return M.list(st.tab, st.query)
   end
 
-  -- Clip spans before boxing so long descriptions and narrow terminals
-  -- never wrap the chrome and displace the footer or selected row.
   local function clip(spans, width)
     local out, left = {}, width
     for _, span in ipairs(spans) do
@@ -340,8 +309,6 @@ function M.open()
     return out
   end
 
-  -- The footer: the least useful hints go first when it is narrow, and
-  -- "esc close" always stays.
   local function hints(width)
     local parts = { "tab/←→ tabs", "↑↓ move", "enter choose", "ctrl+u clear", "esc close" }
     for _, drop in ipairs({ "ctrl+u clear", "↑↓ move", "tab/←→ tabs", "enter choose" }) do
@@ -357,8 +324,6 @@ function M.open()
   end
 
   local function render(ctx)
-    -- A small terminal gets the whole screen: a margin would show pieces of
-    -- the chat and the prompt around the box.
     local small = ctx.width < 90 or ctx.height < 26
     local w = math.max(4, small and ctx.width or math.min(100, ctx.width - 4))
     local h = math.max(1, small and ctx.height or math.min(28, ctx.height - 2))
@@ -379,8 +344,6 @@ function M.open()
       clip({ { "Search  ", "Accent" }, { st.query == "" and "type to filter…" or st.query, st.query == "" and "Dim" or "Normal" }, { "▏", "Accent" } }, inner),
       { { string.rep("─", inner), "PopupBorder" } },
     }
-    -- Under the list, the selected entry in full: its description wraps as
-    -- far as the height allows.
     local it = list[st.sel]
     local wrapped, shown = {}, 0
     if h >= 12 then
@@ -390,7 +353,6 @@ function M.open()
     end
     st.rows = h - 6 - (shown > 0 and shown + 2 or 0)
     local first = math.max(1, st.sel - st.rows + 1)
-    -- As wide as the longest name here, leaving most of the row to the text.
     local label_w = 8
     for _, entry in ipairs(list) do
       label_w = math.max(label_w, bone.text.width(entry.label) + (entry.aliases and bone.text.width(entry.aliases) + 2 or 0))

@@ -1,10 +1,3 @@
--- How a tool call reads on screen when no view of its own says so: its main
--- argument, the others as a short key=value preview, the text to show (the
--- result's `display` when the tool gave one, else its output), JSON output
--- as rows, and summary phrases. Tools declare hints when they register
--- (`display = { title, output, summary, running, secret }`, see docs/lua.md);
--- the core hands them out through the `tool/display` RPC. Shared by the TUI
--- (bone/ui/views.lua) and the desktop app (bone/desktop/tools.lua).
 local M = {}
 
 local state = bone._tool_display or { hints = {}, loading = false }
@@ -15,9 +8,6 @@ local function redraw()
   if bone.gui and bone.gui.invalidate then pcall(bone.gui.invalidate) end
 end
 
---- Ask the core for every tool's hints again (at start and after a reload).
---- An older core without the RPC leaves them empty: every tool then gets
---- the plain default.
 function M.load()
   if state.loading or not bone.request then return end
   state.loading = true
@@ -43,7 +33,6 @@ local function is_null(v)
   return v == nil or (bone.json and v == bone.json.null)
 end
 
---- What tool `name` registered: { display = {...}?, parameters = {...}? }.
 function M.info(name)
   local h = state.hints[name]
   return type(h) == "table" and h or {}
@@ -64,13 +53,8 @@ local function cut(s, max)
   return s:sub(1, max - 1) .. "…"
 end
 
--- Arguments that usually say what a call is about, when a tool declares
--- nothing and its schema requires no string.
 local COMMON = { "path", "file_path", "query", "command", "url", "task", "prompt", "question", "title", "name", "pattern", "text" }
 
---- The argument a call is about: (text, key) or nil. From the tool's
---- `display.title` (a key or a list of keys), else the first required string
---- in its schema, else a common key.
 function M.target(name, args)
   if type(args) ~= "table" then return nil end
   local function pick(key)
@@ -124,8 +108,6 @@ local function is_list(t)
   return n == #t
 end
 
--- One argument's value, short: strings quoted when they hold spaces, lists
--- of scalars as [a, b], anything nested as a count.
 local function value(v, max)
   if type(v) == "string" then
     local s = cut(oneline(v), max)
@@ -149,10 +131,6 @@ local function value(v, max)
   return nil
 end
 
---- The other arguments as "key=value key=value": required ones first, in
---- the schema's order, then the rest by name. Secrets show as •••.
---- opts = { skip = key, max = characters per value (nil: no limit),
----   width = columns for the whole preview: whole pairs only, then "…" }.
 function M.preview(name, args, opts)
   if type(args) ~= "table" then return "" end
   opts = opts or {}
@@ -187,7 +165,6 @@ function M.preview(name, args, opts)
   end
   local whole = table.concat(parts, " ")
   if not opts.width or bone.text.width(whole) <= opts.width then return whole end
-  -- The pairs that fit, with room for " …" after them.
   local kept, used = {}, 0
   for _, p in ipairs(parts) do
     local n = bone.text.width(p) + (#kept > 0 and 1 or 0)
@@ -199,15 +176,11 @@ function M.preview(name, args, opts)
   return table.concat(kept, " ") .. " …"
 end
 
---- The text to show for a finished call: the result's `display` when the
---- tool gave one ("" shows nothing), else the output.
 function M.text(item)
   if type(item.display) == "string" then return item.display end
   return item.output or ""
 end
 
---- How to show `text`: "markdown" or "text" when the tool says so, "json"
---- when it says so or the text is a JSON object or list, else "text".
 function M.kind(name, text)
   local want = M.hints(name).output
   if want == "markdown" or want == "text" then return want end
@@ -217,7 +190,6 @@ end
 
 local DECODE_MAX = 65536
 
---- The JSON value `text` holds, when it is an object or a list; else nil.
 function M.decode(text)
   if type(text) ~= "string" or #text > DECODE_MAX or not bone.json then return nil end
   local s = text:match("^%s*(.-)%s*$")
@@ -228,9 +200,6 @@ function M.decode(text)
   return nil
 end
 
---- A JSON value as rows { depth, key?, value? }: "key: value" for scalars,
---- a key alone above what it holds, "- " for list items. Nulls and empty
---- values are left out; strings with line breaks take a row per line.
 function M.json_rows(v)
   local rows = {}
   local function scalar(x)
@@ -252,7 +221,6 @@ function M.json_rows(v)
     end
     if type(x) ~= "table" then return end
     if is_list(x) then
-      -- A list of scalars fits on one row.
       local parts, flat = {}, true
       for _, e in ipairs(x) do
         local es = scalar(e)
@@ -268,7 +236,6 @@ function M.json_rows(v)
       for _, e in ipairs(x) do
         if not empty(e) then
           if type(e) == "table" and not is_list(e) then
-            -- An object item: its first field on the "- " row.
             local keys = {}
             for k, ev in pairs(e) do
               if not empty(ev) then keys[#keys + 1] = tostring(k) end
@@ -298,7 +265,6 @@ function M.json_rows(v)
   return rows
 end
 
---- json_rows as plain text lines ("  key: value", "- item").
 function M.json_lines(v)
   local out = {}
   for _, r in ipairs(M.json_rows(v)) do
@@ -310,10 +276,6 @@ function M.json_lines(v)
   return out
 end
 
---- A call's phrase for summary lines: the tool's `display.summary` (or
---- `display.running` while it runs), else "called <name>"; with its target
---- when it is the only call, e.g. `searched the web "lua padding"`. `bare`
---- leaves the target out (a summary that lists several kinds of calls).
 function M.phrase(name, args, n, running, bare)
   local h = M.hints(name)
   local phrase
@@ -331,14 +293,10 @@ function M.phrase(name, args, n, running, bare)
   return phrase
 end
 
---- "N noun", with the plural "s" unless N is 1.
 function M.plural(n, noun)
   return n .. " " .. noun .. (n == 1 and "" or "s")
 end
 
---- The shell tool's output as body and exit code. Its last row is
---- "[exit code: N]": without one the code is nil and the body is all of
---- the text. A body of just "(no output)" is empty.
 function M.split_exit_code(text)
   local t = (text or ""):gsub("%s+$", "")
   local body, last = t:match("^(.*)\n([^\n]*)$")
@@ -349,8 +307,6 @@ function M.split_exit_code(text)
   return body, tonumber(code)
 end
 
---- A read_file output's summary: "lines A-B", then how many rows were read,
---- joined by sep (each frontend passes its own separator).
 function M.read_summary(rows, sep)
   local first, last, n = nil, nil, 0
   for _, r in ipairs(rows) do
@@ -360,11 +316,6 @@ function M.read_summary(rows, sep)
   return "lines " .. first .. "-" .. last .. sep .. n .. " read"
 end
 
--- ---- tool views ----------------------------------------------------------
-
---- A tool's own view (`bone.ui.tool_views[name]`), called safely: what it
---- returned when that is a table, else nil. Second result: whether the tool
---- has a view at all.
 function M.view(item, ctx)
   local ui = bone.ui
   local view = ui and type(ui.tool_views) == "table" and ui.tool_views[item.name]
@@ -378,11 +329,6 @@ local function str(v)
   return type(v) == "string" and v ~= "" and v or nil
 end
 
---- How a call is drawn as a sub-agent, or nil: `{ task, name }`. From the
---- view's `agent` field (`true` takes them from the call's `task` and
---- `name` arguments); a tool without a view is drawn as one when its call
---- started an agent session (bone.agents). `content` and `has_view` are
---- M.view's results when the caller already has them.
 function M.agent(item, ctx, content, has_view)
   if content == nil and has_view == nil then content, has_view = M.view(item, ctx) end
   local spec = content and content.agent
@@ -396,8 +342,6 @@ function M.agent(item, ctx, content, has_view)
   return { task = str(args.task), name = str(args.name) }
 end
 
---- Whether a call folds into a summary line: all do but sub-agents and
---- calls whose view says `fold = false`.
 function M.folds(item, ctx)
   local c = { summary = true, region = "chat", width = ctx and ctx.width or 80 }
   local content, has_view = M.view(item, c)

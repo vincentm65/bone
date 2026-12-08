@@ -1,22 +1,10 @@
--- /setup: add a model provider (and, optionally, catalog packages). It
--- opens by itself when bone starts with no provider at all, unless that
--- was dismissed before (setup.skipped). It writes settings.json (the
--- provider, chosen for use) and secrets.json (a key typed here), never
--- core.lua.
-
 local M = {}
 local errors = require("bone.errors")
 
---- Whether bone has no model provider at all: true once the first-run
---- check finds none, false once one is set up. The new chat's hint says to
---- run /setup while it is true.
 M.none = nil
 
---- The provider setup saved but whose test request failed, until another
---- is chosen: the new chat's hint says so.
 M.failing = nil
 
--- `group` heads the presets that share it, in this order.
 M.PRESETS = {
   {
     title = "A server on this machine (llama.cpp, vLLM, tabbyAPI, Ollama, LM Studio)",
@@ -39,8 +27,6 @@ M.PRESETS = {
     group = "hosted" },
   { title = "OpenRouter", name = "openrouter", base_url = "https://openrouter.ai/api/v1", model = "",
     key_env = "OPENROUTER_API_KEY", group = "hosted" },
-  -- A plan you already pay for: a catalog plugin talks to it through the
-  -- vendor's CLI login. `plugin` is the package, `name` the provider it adds.
   { title = "Codex (your ChatGPT plan, through the Codex CLI's login)", name = "codex", plugin = "codex",
     login = "codex login", group = "a plan you already pay for" },
   { title = "Claude Code (your Claude plan, through the Claude Code CLI's login)", name = "claude_code",
@@ -50,16 +36,12 @@ M.PRESETS = {
   { title = "Another OpenAI-compatible service", name = "", base_url = "", model = "", group = "other" },
 }
 
---- A preset's name, and what goes beside it: the parenthesis of its title,
---- or the host of its address.
 function M.preset_parts(p)
   local name, aside = p.title:match("^(.-)%s*%((.*)%)$")
   if name then return name, aside end
   return p.title, p.base_url ~= "" and p.base_url:match("^%w+://([^/]+)") or "you enter the address yourself"
 end
 
---- A provider row's name and what goes beside it: a preset's, or for one
---- set up before, "Edit NAME" and its model and host.
 function M.row_parts(r)
   if r.preset then
     return M.preset_parts(M.PRESETS[r.preset])
@@ -67,20 +49,16 @@ function M.row_parts(r)
   return "Edit " .. r.label, r.aside or ""
 end
 
--- What was saved, said as settings say it; the desktop keeps its own words.
 local function said(tui_text, gui_text)
   if require("bone.keylabel").is_gui() then return gui_text end
   return tui_text
 end
 
--- Whether `url` is a server on this machine.
 local function is_local(url)
   url = url or ""
   return url:find("://localhost") or url:find("://127%.") or url:find("://%[::1%]") or url:find("://0%.0%.0%.0")
 end
 
--- The providers set up before in settings (by /setup or /config), with an
--- address: { name, base_url, model, key_env, api }, by name.
 local function saved_providers()
   local all = bone.settings.get("providers")
   local out = {}
@@ -113,14 +91,9 @@ local function pad(s, w)
   return s .. string.rep(" ", w - n)
 end
 
---- With no model provider at all, open by itself on `ready`, unless it was
---- dismissed before. An empty provider list can still mean one from
---- BONE_BASE_URL, so the core's health check decides.
 function M.first_run()
-  -- Loaded now so that it gets what a Lua reload hands over (its last tab).
   require("bone.settings_page")
   bone.on("ready", function()
-    -- A plugin whose core.lua failed was left out of the core: say which.
     bone.request("plugin/list", {}, function(list)
       for _, p in ipairs(list or {}) do
         if p.error then
@@ -130,7 +103,6 @@ function M.first_run()
     end)
     local skipped = bone.settings.get("setup.skipped")
     bone.model.list(function(list)
-      -- A provider since setup was dismissed: the new chat no longer says there is none.
       if list and #list > 0 and skipped then bone.settings.reset("setup.skipped") end
       if not list or #list > 0 then
         M.none = false
@@ -149,7 +121,6 @@ function M.first_run()
       end)
     end)
   end)
-  -- A provider chosen elsewhere (/config): the new chat stops saying there is none.
   bone.on("settings/changed", function(ev)
     local path = tostring(ev and ev.path or "")
     if M.none and path:match("^provider") then
@@ -161,18 +132,12 @@ function M.first_run()
   end)
 end
 
---- The window's state and what its keys do, drawn by whoever opens it.
---- An error as a person reads it: without the RPC and Lua wrapping
---- ("rpc error -32602: runtime error: …").
 function M.plain_error(err)
   local s = tostring(err or "unknown error")
   s = s:gsub("rpc error %-?%d+: ", ""):gsub("runtime error: ", "")
   return s
 end
 
---- opts: { first_run = true } when it opened by itself. `hooks.changed()`
---- asks for a redraw, `hooks.close(skipped)` closes the window.
---- Returns { st, opts, rows(), hint(), on_key, paste(text) }.
 function M.page(opts, hooks)
   local catalog = require("bone.catalog")
   local st = {
@@ -180,19 +145,19 @@ function M.page(opts, hooks)
     sel = 1,
     edit = nil,
     note = nil,
-    form = nil, -- name, base_url, model, key, key_env
-    packages = nil, -- catalog entries, nil while loading
+    form = nil,
+    packages = nil,
     packages_err = nil,
     picked = {},
     log = {},
-    models = nil, -- the server's model ids, for the Model field (↑↓ while editing)
+    models = nil,
     models_err = nil,
-    busy = false, -- installing a subscription's plugin, or checking the server
-    keyless_ok = false, -- Continue was pressed once with no key anywhere
-    probe = nil, -- the last GET /models: { err, status, key }
-    forced = nil, -- the details Continue was pressed on despite a problem found
-    checking = nil, -- the handle of the test request after saving
-    failed = nil, -- why the test request failed: the done step offers going back
+    busy = false,
+    keyless_ok = false,
+    probe = nil,
+    forced = nil,
+    checking = nil,
+    failed = nil,
     first_prompts = {
       "Explain this project",
       "Find the main entry point",
@@ -201,8 +166,6 @@ function M.page(opts, hooks)
     },
   }
   local redraw, close = hooks.changed, hooks.close
-  -- Plugins the core left out because their core.lua failed: the welcome
-  -- names them, as they may be why setup opened.
   st.broken = {}
   bone.request("plugin/list", {}, function(list)
     for _, p in ipairs(list or {}) do
@@ -215,7 +178,6 @@ function M.page(opts, hooks)
     end
   end)
 
-  -- The rows of the step on screen: { label, value, key | action }.
   local function rows()
     if st.step == "provider" then
       local out = {}
@@ -263,7 +225,6 @@ function M.page(opts, hooks)
           }
         end
       end
-      -- The button first, where it is seen without scrolling: the list is optional.
       table.insert(out, 1,
         { label = picked > 0 and ("Install %d and finish"):format(picked) or "Finish (no plugins)", action = "apply" })
       return out
@@ -274,8 +235,6 @@ function M.page(opts, hooks)
   local function apply()
     st.step = "applying"
     local f = st.form
-    -- The log: { text, state = "active", "done" or "error" }. One entry per
-    -- thing done, changed in place when it finishes.
     local function say(text, state)
       local e = { text = text, state = state or "done" }
       st.log[#st.log + 1] = e
@@ -320,7 +279,6 @@ function M.page(opts, hooks)
         end)
       end
     end
-    -- One tiny request through the provider, so "ready" means it answered.
     local function verify()
       local line = say("checking that " .. f.name .. " answers…", "active")
       local over = false
@@ -386,7 +344,6 @@ function M.page(opts, hooks)
     end)
   end
 
-  -- The catalog's plugins, for the packages step (fetched once).
   local function load_packages()
     if st.packages then
       return
@@ -402,7 +359,6 @@ function M.page(opts, hooks)
     end)
   end
 
-  -- The key the details give: typed here, else the key variable's value.
   local function key_of(f)
     if f.key ~= "" then
       return f.key
@@ -411,8 +367,6 @@ function M.page(opts, hooks)
     return v ~= "" and v or nil
   end
 
-  -- Ask the server which models it has (OpenAI-style GET /models), so the
-  -- Model field can offer them. Quietly nothing when it cannot say.
   local function fetch_models(cb)
     local f = st.form
     if not f or f.subscription or f.base_url == "" then
@@ -450,7 +404,6 @@ function M.page(opts, hooks)
           and (key and "the key was refused" or f.existing and "the saved key is not checked here" or "it needs an API key")
         or res and res.status == 200 and "no models listed"
         or res and ("HTTP " .. res.status) or "no answer") or nil
-      -- One model only: that is the one.
       if #names == 1 and f.model == "" then
         f.model = names[1]
       end
@@ -459,7 +412,6 @@ function M.page(opts, hooks)
     end)
   end
 
-  -- What the last GET /models says is wrong with the details, or nil.
   local function probe_problem()
     local f, p = st.form, st.probe
     if not p then
@@ -472,10 +424,10 @@ function M.page(opts, hooks)
     elseif p.status == 404 and not base:match("/v%d+$") then
       return "no OpenAI-compatible API at this URL; it usually ends in /v1 (" .. base .. "/v1)"
     elseif p.status == 404 then
-      return nil -- some servers list no models; the check after saving tries the model itself
+      return nil
     elseif p.status == 401 or p.status == 403 then
       if f.existing and f.key == "" then
-        return nil -- the saved key is not sent here; the check after saving tries it
+        return nil
       end
       return p.key and "the server refused this API key" or "the server wants an API key"
     elseif st.models and f.model ~= "" then
@@ -489,8 +441,6 @@ function M.page(opts, hooks)
     return nil
   end
 
-  -- A subscription preset: install its plugin (unless it is), then use the
-  -- provider it adds, which it does only when the vendor's CLI is logged in.
   local function subscribe(p)
     local label = p.title:match("^(.-)%s*%(") or p.title
     local function use()
@@ -545,7 +495,6 @@ function M.page(opts, hooks)
     elseif f.base_url == "" then
       return "the URL is needed"
     elseif f.model == "" then
-      -- A wrong URL first: no model can be picked until the server answers.
       return probe_problem() or (st.models
         and ("the model is needed: enter on Model, then ↑↓ to pick one of the server's %d"):format(#st.models)
         or "the model is needed: the name the server gives it")
@@ -571,7 +520,6 @@ function M.page(opts, hooks)
     end
     if st.step == "done" and st.failed then
       if k == "enter" then
-        -- Back to what to fix, with why above it.
         local why, f = st.failed, st.form
         local status = errors.status(why)
         st.log, st.failed, st.forced = {}, nil, nil
@@ -614,7 +562,6 @@ function M.page(opts, hooks)
     local row = list[st.sel]
     if st.edit then
       if row.key == "model" and st.models and (k == "up" or k == "down") then
-        -- ↑↓ step through the server's models that contain what was typed.
         local query, matches, at = (st.model_query or ""):lower(), {}, 0
         for _, m in ipairs(st.models) do
           if m:lower():find(query, 1, true) then
@@ -633,7 +580,6 @@ function M.page(opts, hooks)
           st.note = { "no model contains " .. query, true }
         end
       elseif k == "enter" then
-        -- No stray spaces (a pasted key has them); a name's spaces become -.
         local v = st.edit:gsub("^%s+", ""):gsub("%s+$", "")
         if row.key == "name" then
           v = v:gsub("%s+", "-")
@@ -673,7 +619,6 @@ function M.page(opts, hooks)
         subscribe(p)
         return true
       end
-      -- One set up before by this name: its values, to change what is wrong.
       local s = row.saved or saved_named(p.name)
       st.form = {
         name = p.name,
@@ -692,8 +637,6 @@ function M.page(opts, hooks)
         if bad then
           st.note = { bad, true }
         else
-          -- Ask the server now, so a wrong URL, key or model shows here
-          -- rather than on the first message.
           local f = st.form
           st.busy, st.note = true, { "checking " .. (f.base_url:match("^%w+://([^/]+)") or f.base_url) .. "…" }
           fetch_models(function()
@@ -724,7 +667,6 @@ function M.page(opts, hooks)
     return true
   end
 
-  --- The keys that do something now.
   local function hint()
     if st.step == "welcome" then
       return "enter start · esc " .. (opts.first_run and "not now (/setup later)" or "close")
@@ -762,12 +704,10 @@ function M.page(opts, hooks)
   return { st = st, opts = opts, rows = rows, hint = hint, on_key = on_key, paste = paste }
 end
 
--- The steps a step bar counts.
 local STEPS = { provider = 1, details = 2, packages = 3 }
 local STEP_NAMES = { "Provider", "Details", "Packages" }
 local SPIN = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" }
 
--- "↑↓ move · enter choose": each key in the accent, what it does dimmed.
 local function hint_line(text)
   local line = { { "   " } }
   local first = true
@@ -918,8 +858,6 @@ local function render(page, ctx)
         line[#line + 1] = { bone.text.truncate(aside, math.max(rest, 1)), quiet }
       elseif r.package then
         local picked = st.picked[r.package.name]
-        -- Every span of the selected row is on the selection, so its bar
-        -- runs unbroken from the marker to the edge.
         line[#line + 1] = { "[", quiet }
         line[#line + 1] = { picked and "✓" or " ", on and body or "Success" }
         line[#line + 1] = { "] ", quiet }
@@ -944,7 +882,6 @@ local function render(page, ctx)
     end
     out[#out + 1] = ""
     local cur = list[st.sel]
-    -- The selected package's whole description; the row shows its start.
     local about = cur and cur.package and cur.package.description
     local note = st.note and ((st.note[2] and "error: " or "") .. st.note[1]) or about or (cur and cur.hint) or ""
     local wrapped = bone.text.wrap({ { note, st.note and st.note[2] and "ErrorMsg" or "Dim" } }, w,
@@ -963,8 +900,6 @@ local function render(page, ctx)
   return out
 end
 
---- /setup: the page in a window. A library draws it differently by setting
---- `bone.ui.windows.setup(page)`, which returns the window's spec.
 function M.open(opts)
   opts = opts or {}
   local id, paste_event

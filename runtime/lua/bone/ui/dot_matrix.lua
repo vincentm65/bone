@@ -1,13 +1,7 @@
--- The new-chat canvas: a slowly curling field of Braille dots behind the
--- hint. Autonomous flow, with no mouse handlers.
 local M = {}
--- Smooth value noise: random at lattice points, continuous between them.
--- The lattice is a shuffled table rather than trig. Its generator has a
--- fixed seed and time is the wall clock, so a Lua reload (an edit, a plugin
--- install) picks up the field exactly where it was.
 local state = 12345
 local function rand(n)
-  state = state * 16807 % 2147483647 -- stays exact in a double
+  state = state * 16807 % 2147483647
   return state % n
 end
 local perm, vals = {}, {}
@@ -26,20 +20,16 @@ local function noise(x, y)
   local c, d = vals[(px + iy + 1) % 256], vals[(px1 + iy + 1) % 256]
   return (a + (b - a) * u) * (1 - v) + (c + (d - c) * u) * v
 end
--- Ten field greys, darkest first; the hint text has its own two.
 local colors = {
   "#070707", "#090909", "#0b0b0b", "#0d0d0d", "#0f0f0f",
   "#111111", "#131313", "#151515", "#171717", "#1a1a1a",
 }
--- Highlight names and runs of full cells, built once rather than per cell.
 local HL, RUN = {}, setmetatable({}, {
   __index = function(t, n) t[n] = ("⣿"):rep(n); return t[n] end,
 })
 for i = 1, #colors do HL[i] = "NewChatDot" .. i end
--- 20 frames a second; the field's cost is small next to the TUI's own.
 local FRAME_MS = 50
 
--- The hint in the middle, as { text, highlight } lines.
 local function hint()
   local setup = require("bone.setup")
   if setup.failing then
@@ -60,14 +50,11 @@ local function hint()
   }
 end
 
--- "↵ continue “title” · 5m ago" (bone.resume), or nil. The title is cut so
--- the line fits in `max` columns.
 local function resume_line(resume, max)
   if not resume or not resume.available() then return nil end
   local info = resume.info()
   local head, tail = "↵ continue “", "” · " .. info.ago
   local room = math.min(48, max - bone.text.width(head) - bone.text.width(tail))
-  -- Too narrow for a title: the action alone.
   if room < 4 then return "↵ continue last chat" end
   return head .. bone.text.truncate(info.title, room) .. tail
 end
@@ -78,9 +65,6 @@ local function line_width(line)
   return w
 end
 
--- What plugins add under the hint (bone.ui.new_chat), in name order, each
--- block after a blank row. A block wider than `max` is left out, as is one
--- whose function fails.
 local function sections(max)
   local names = {}
   for name in pairs(bone.ui.new_chat or {}) do names[#names + 1] = name end
@@ -100,8 +84,6 @@ local function sections(max)
   return out
 end
 
--- The hint's rows (lines of spans, each centered) on a blank patch that
--- keeps the field clear of the text.
 local PAD_X, PAD_Y = 3, 1
 local function box(lines)
   local width = 0
@@ -126,8 +108,6 @@ function M.setup()
   for i, color in ipairs(colors) do bone.hl.set("NewChatDot" .. i, { fg = color }) end
   bone.hl.set("NewChatTitle", { fg = "#c8c8c8" })
   bone.hl.set("NewChatHint", { fg = "#999999" })
-  -- TUI only: resuming the last chat, and /update (registered on load, so a
-  -- Lua reload brings it back). Neither may take the canvas down with it.
   local resume
   if not require("bone.keylabel").is_gui() then
     local ok, mod = pcall(require, "bone.resume")
@@ -135,13 +115,11 @@ function M.setup()
     pcall(require, "bone.update")
   end
   return function(ctx)
-    -- The chat this pane draws: Rust only calls this while it has no rows.
     if ctx.session and ctx.session.session_id then return {} end
     local cols, rows = ctx.width, ctx.height
     if cols < 1 or rows < 1 then return {} end
     local t = bone.now() / 1000
     local lines = {}
-    -- Only in the chat that has the keys: that is where enter would act.
     local again
     if not (ctx.session and ctx.session.current == false) then
       again = resume_line(resume, math.max(0, cols - PAD_X * 2))
@@ -151,12 +129,10 @@ function M.setup()
     local hint_lines = #lines
     for _, l in ipairs(sections(cols - PAD_X * 2)) do lines[#lines + 1] = l end
     local boxed, box_width = box(lines)
-    -- Too short for the plugins' sections: the hint alone.
     if #boxed > rows then
       for i = #lines, hint_lines + 1, -1 do lines[i] = nil end
       boxed, box_width = box(lines)
     end
-    -- Too small for the box (a side panel open): the plain hint.
     if box_width > cols or #boxed > rows then
       local out = {}
       local plain = hint()
@@ -167,21 +143,17 @@ function M.setup()
       return out
     end
     local box_x, box_y = math.floor((cols - box_width) / 2), math.floor((rows - #boxed) / 2)
-    -- The curl terms depend on only the row or the column.
     local curl_x, curl_y = {}, {}
     for col = 0, cols - 1 do curl_y[col] = math.sin(col / 2 * 0.07 - t * 0.11) * 1.6 - t * 0.09 end
     for y = 0, rows - 1 do curl_x[y] = math.sin(y * 0.08 + t * 0.13) * 1.6 + t * 0.12 end
-    -- Eight fine Braille dots per cell, with softly curling grey currents.
     local levels = #colors
     local function field(line, y, from, to)
       local run, run_level = 0, nil
       local cy, vy = curl_x[y], y * 0.09
       for col = from, to - 1 do
-        -- A cell is half as wide as tall, so columns count half.
         local u = col * 0.045 + cy
         local v = vy + curl_y[col]
         local wave = noise(u, v) * 0.75 + noise(u * 2.1 - t * 0.08, v * 2.1 + 31) * 0.25
-        -- The octaves rarely leave 0.15-0.85, so that span covers the shades.
         local level = floor((wave - 0.15) / 0.7 * levels) + 1
         if level < 1 then level = 1 elseif level > levels then level = levels end
         if level ~= run_level and run_level then

@@ -1,24 +1,10 @@
--- The desktop library's settings (/config, /settings, /model): a window in
--- the middle of the screen, as a card. Its heading is the title and the
--- sections (General, Providers, Plugins; click or tab to change), or, on a
--- page of its own, a back button and where you are. Each setting is a line:
--- its name on the left, and on the right its value as what changes it (a
--- switch, the choices, the text being typed), then a › where it opens a
--- page; the selected one raised with what it does under it.
--- At the bottom, what happened and the keys. The page's state and actions
--- are bone.settings_page; options are saved as gui.<name>. Opened in place
--- of bone.config, so every way in comes here.
 local M = {}
 
 local style = require("bone.nodes.style")
 local widgets = require("bone.nodes.widgets")
 local SIZE, CAPTION, SMALL = style.size.body, style.size.caption, style.size.small
--- The widest a value's text gets, in pixels; the name has the rest.
 local VALUE = 300
--- Choices up to this many are a segmented switch; more, the value as text.
 local SEGMENTS = 5
--- The options in groups, each under its name; one in none of them (a
--- plugin's) is under the last.
 local GROUPS = {
   { "Appearance", "zoom", "font", "font_sans", "font_sans_bold", "font_sans_italic", "font_size", "opacity", "titlebar",
     "widget_radius", "window_radius" },
@@ -56,7 +42,6 @@ local function label_of(r)
   return r.kind == "option" and (r.label:sub(1, 1):upper() .. r.label:sub(2)) or r.label
 end
 
--- A font row: its pill says what empty means (built in, system).
 local function font_row(r)
   return r.kind == "option" and (r.name == "font" or r.name:match("^font_sans") ~= nil)
 end
@@ -158,14 +143,11 @@ local function hints(st, t, r)
   if t.page or st.prov then return "↑↓ move · / search · enter change · r reset · esc back" end
   if t.name == "providers" then return "↑↓ move · / search · enter use · e edit · a add · d delete · esc close" end
   if t.name == "plugins" then
-    -- Enter opens a page only for the rows that have one; space is what
-    -- turns a plugin on or off.
     return "↑↓ move · / search · " .. (r and r.page and "enter settings · " or "") .. "space on/off · esc close"
   end
   return "↑↓ move · / search · enter change · r reset · tab section · esc close"
 end
 
--- A value as text, cut to fit.
 local function text(value, hl, size)
   return { text = value, hl = hl or "Dim", size = size or CAPTION, max_width = VALUE,
     wrap = false, text_overflow = "ellipsis" }
@@ -189,8 +171,6 @@ function M.open(want, keep)
   local st = page.st
   local function refresh() bone.ui.update(id, {}) end
 
-  -- A press acts: a provider row opens it, a field row edits it, a Use row
-  -- switches. What is pressed also becomes the selection.
   local function on_click(i)
     return function()
       st.sel = i
@@ -203,7 +183,6 @@ function M.open(want, keep)
       refresh()
     end
   end
-  -- A press on a row's control selects the row and acts at once.
   local function act(i, fn)
     return function()
       st.sel = i
@@ -212,7 +191,6 @@ function M.open(want, keep)
     end
   end
 
-  -- A value in an outlined box, as a select reads.
   local function boxed(value, hl)
     return style.finish({
       direction = "row", align = "center", height = 26, padding = { 0, 10 }, shrink = 1, max_width = VALUE,
@@ -221,7 +199,6 @@ function M.open(want, keep)
     })
   end
 
-  -- What a row holds on its right: the control that changes it, or its value.
   local function value_node(r, i, on)
     if on and st.edit then
       local typed = r.type == "secret" and string.rep("•", #st.edit) or st.edit
@@ -263,7 +240,6 @@ function M.open(want, keep)
     elseif r.value == nil or r.value == "" then
       return boxed(empty_text(r), r.key == "type" and "Normal" or "Dim")
     elseif (r.kind == "option" or r.kind == "field") and type(r.value) == "number" then
-      -- A number steps: − and + either side of it, in one outlined box.
       local v = r.value
       local spec = num_spec(r)
       local at_min = spec.min ~= nil and v <= spec.min + 1e-9
@@ -314,8 +290,6 @@ function M.open(want, keep)
     return boxed(tostring(r.value), "Normal")
   end
 
-  -- The heading: the title and the sections, or, on a page of its own, a
-  -- way back and where you are.
   local function heading(t, section)
     if t.page or st.prov then
       local row = { direction = "row", align = "center", gap = style.space.md, min_height = 30, margin = { 0, 0, 6, 0 } }
@@ -340,9 +314,6 @@ function M.open(want, keep)
     })
   end
 
-  -- The search: a box under the heading; a press (or /) types into it.
-  -- It keeps a roomy gap under it: the list cuts a row in half at its top
-  -- edge, and that edge should not read as the search field's own.
   local function search(legend)
     local box = widgets.search_box(st.query, {
       typing = st.search, key = "/",
@@ -359,7 +330,6 @@ function M.open(want, keep)
   local function node()
     local t = st.tabs[st.tab]
     local legend = t.name == "plugins"
-    -- The heading and the search stay put over the list, as help's do.
     local top = {
       direction = "column", shrink = 0,
       heading(t, t.section or st.tab),
@@ -381,20 +351,16 @@ function M.open(want, keep)
     for i, r in ipairs(list) do
       local on = i == st.sel
       if r.kind == "header" then
-        -- A section label among a page's fields; never selected.
         items[#items + 1] = widgets.heading(r.label)
       else
         if r.group and r.group ~= (list[i - 1] or {}).group then
           items[#items + 1] = widgets.heading(GROUPS[r.group][1])
         end
-        -- Pages (Compaction) after the options, set apart.
         if r.kind == "page" and i > 1 and list[i - 1].kind ~= "page" then
           items[#items + 1] = widgets.divider({ margin = { 4, 0, 4, 0 } })
         end
         local action = r.kind == "paction"
         local danger = action and (r.action == "delete" or r.action == "undo")
-        -- The name takes what the control leaves; the › has a column of its
-        -- own, so the controls line up whether a row opens a page or not.
         local desc = desc_of(r)
         local row = {
           {
@@ -403,11 +369,9 @@ function M.open(want, keep)
               direction = "column", grow = 1, width = 0,
               {
                 text = label_of(r),
-                -- A provider's name is what it is called in core.lua and /provider.
                 size = SIZE, medium = true, wrap = false, font = r.kind == "provider" and "mono" or nil,
                 text_overflow = "ellipsis", hl = danger and "ErrorMsg" or "Normal",
               },
-              -- What it does, under its name.
               (desc ~= "" and r.kind ~= "provider") and {
                 text = desc:sub(1, 1):upper() .. desc:sub(2), size = SMALL, hl = "Dim", wrap = false,
                 text_overflow = "ellipsis", margin = { 2, 0, 0, 0 },
@@ -432,8 +396,6 @@ function M.open(want, keep)
       end
     end
 
-    -- Under the rows, a space for a question or what happened (what a
-    -- setting does is under its name).
     local detail
     if st.ask then
       local small = { size = CAPTION, padding = { 3, 14 } }
@@ -446,7 +408,6 @@ function M.open(want, keep)
     elseif st.note then
       detail = widgets.detail(note_text(st.note), st.note[2] == "ErrorMsg" and "ErrorMsg" or "Dim")
     end
-    -- The one dialog size, whichever section or page it shows.
     return style.as_dialog({ direction = "column", grow = 1, top, widgets.list("settings:" .. id, items, selected, {
       estimate = 44,
       footer = { direction = "column", detail, widgets.hints(hints(st, t, list[st.sel]), { 0, 0 }) },

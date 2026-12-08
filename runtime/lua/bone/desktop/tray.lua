@@ -1,9 +1,3 @@
--- The desktop library's tray under the composer: the chat's queued
--- messages, sub-agents and background shells, one quiet row each with
--- what they do and for how long. The rows and actions are
--- bone.background; this draws them for the GUI. Down on an empty prompt
--- enters it (tab changes page, enter opens, c cancels, esc or up from the
--- top leaves); a click opens a row.
 local M = {}
 
 local bg = require("bone.background")
@@ -24,7 +18,6 @@ local function leave()
   if focused() then bone.keymap.focus(nil) end
 end
 
---- Give the tray the keyboard; returns whether it had anything.
 function M.enter()
   local pages = bg.filled()
   if #pages == 0 then return false end
@@ -47,7 +40,6 @@ local function open(r)
   if ui.page == "queue" then
     bg.edit(r)
   elseif ui.page == "shells" then
-    -- A shell's output opens in a terminal-style pager.
     local screen = bone.processes.screen(r.id, { width = 100, height = 40 })
     bone.ui.pager(screen.lines, { title = r.title })
   else
@@ -63,7 +55,6 @@ local function switch(by)
   ui.sel = 1
 end
 
---- The tray as a node (the node view): nil when nothing is running.
 function M.node()
   local all = rows_of()
   if #all.queue + #all.agents + #all.shells == 0 then
@@ -75,8 +66,6 @@ function M.node()
   end
   if #all[ui.page] == 0 then ui.page = bg.filled()[1] or ui.page end
   local active = focused()
-  -- Rows keep to one line: the layout shrinks every item of a row that is
-  -- too narrow (a phone), and text that may wrap would wrap at each letter.
   local head = { direction = "row", gap = 18, padding = { 2, 0, 4, 0 }, align = "center" }
   local back = bg.back_label()
   if back then
@@ -100,7 +89,6 @@ function M.node()
   local out = { direction = "column", head }
   local rows = all[ui.page]
   ui.sel = math.max(1, math.min(ui.sel, #rows))
-  -- Six rows, scrolled to keep the selection in them.
   local first = math.max(1, ui.sel - 5)
   for i = first, math.min(#rows, first + 5) do
     local r = rows[i]
@@ -145,8 +133,6 @@ function M.setup()
   for key, fn in pairs(keys) do
     bone.keymap.set(key, fn, { context = CONTEXT })
   end
-  -- From the prompt: down enters, esc gives up an edit or goes back from a
-  -- sub-agent, up on an empty prompt edits the last queued message.
   local actions = bone.ui.actions
   local menu_down, menu_dismiss, menu_up = actions.down, actions.dismiss, actions.up
   actions.down = function()

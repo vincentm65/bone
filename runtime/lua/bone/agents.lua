@@ -1,16 +1,7 @@
--- Sub-agents: sessions started by another session's tool call (an owner).
--- One record per agent, kept from the core's events for the tray, the
--- sidebar, the statusline and the chat:
---   { key, id, name, title, parent, cwd, status, detail, step, tokens,
---     started_at, finished_at (ms; nil for agents only seen in a list) }
--- `tokens` is worked out from `turns` (see count).
 local M = {}
 
--- session id -> agent; tool call id -> session id; session id -> live event version.
 local agents, by_call, versions = {}, {}, {}
 
--- "read_file src/main.rs", "shell cargo test", …; paths under `cwd` are
--- shown relative to it.
 function M.call_summary(call, cwd)
   local a = call.arguments
   if type(a) == "string" then
@@ -31,13 +22,7 @@ function M.call_summary(call, cwd)
   return call.name
 end
 
--- Agent `a`'s tokens, turn by turn, from two sources: what its
--- message/completed events added up, and the most the core reported for
--- the live turn (SessionInfo.active.tokens). A session list can count a
--- reply before that reply's event arrives, and a UI that started mid-turn
--- missed earlier events, so each turn takes the larger, never the sum.
 local function count(a, turn_id, seen, reported)
-  -- A record carried from before turns were kept: its count so far stays.
   if not a.turns then a.turns, a.base_tokens = {}, a.tokens or 0 end
   local key = tostring(turn_id or "?")
   local t = a.turns[key] or { seen = 0, reported = 0 }
@@ -68,8 +53,6 @@ local function apply_active(a, active)
   end
 end
 
--- Learn an agent from its session info; a no-op without an owner.
--- `stale`: a live event arrived after the request this info came from.
 function M.add(info, stale)
   local o = info.owner
   if not o then
@@ -81,8 +64,6 @@ function M.add(info, stale)
       key = "agent:" .. info.session_id,
       id = info.session_id,
       name = o.name or "agent",
-      -- A sub-agent's title is its whole task, often many lines; every view
-      -- draws it as one line.
       title = (info.title or "sub-agent"):gsub("%s+", " "):match("^ ?(.-) ?$"),
       parent = o.session_id,
       cwd = info.cwd,
@@ -106,12 +87,10 @@ function M.get(id)
   return agents[id or ""]
 end
 
---- The agent a tool call started, or nil.
 function M.for_call(call_id)
   return agents[by_call[call_id or ""] or ""]
 end
 
---- The top-level session `id` works for (itself when it is not an agent).
 function M.top(id)
   while agents[id] do
     id = agents[id].parent
@@ -119,8 +98,6 @@ function M.top(id)
   return id
 end
 
---- Agents started this run working for top-level session `top`; without
---- `top`, every agent known, including ones only seen in a session list.
 function M.list(top)
   local out = {}
   for id, a in pairs(agents) do
@@ -131,7 +108,6 @@ function M.list(top)
   return out
 end
 
---- Tokens (input + output) those agents spent this run.
 function M.spend(top)
   local n = 0
   for _, a in ipairs(M.list(top)) do
@@ -140,28 +116,20 @@ function M.spend(top)
   return n
 end
 
--- Known at creation, but listed as running only once a turn starts: a
--- child whose start failed would otherwise show as running forever.
 bone.on("session/created", function(info)
   local a = M.add(info)
   if a then a.first_turn = 0 end
 end)
 
--- An agent works on after the call that started it returns: its row in the
--- chat reads this record, so a turn starting or ending draws the chat again.
 local function redraw()
   if bone.chat and bone.chat.redraw then bone.chat.redraw() end
   if bone.gui and bone.gui.invalidate then bone.gui.invalidate() end
 end
 
-local listed -- the core's sessions were asked for once
--- The core reports a session's live turn (SessionInfo.active): seen in a
--- list or in turn/started's start time, which came with it.
+local listed
 local reports_active = false
 local syncing, sync_waiters = false, {}
 
---- Hydrate agents from a `session/list` response; `before` (if given) is a
---- snapshot of `versions` taken before the request was sent.
 function M.hydrate(list, before)
   local seen = {}
   for _, s in ipairs(list or {}) do
@@ -172,8 +140,6 @@ function M.hydrate(list, before)
       seen[s.session_id] = true
       local stale = before ~= nil and versions[s.session_id] ~= before[s.session_id]
       local a = M.add(s, stale)
-      -- A core that never reports `active` (built before it) says nothing
-      -- about whether an agent still works: only its turn/finished does.
       if a and reports_active and not stale and not s.active and a.status == "running" then
         a.status, a.finished_at, a.detail = "done", a.finished_at or bone.now(), "done"
       end
@@ -189,14 +155,10 @@ function M.hydrate(list, before)
   redraw()
 end
 
---- Whether the core reports a session's live turn (SessionInfo.active): a
---- session listed without it is idle only then.
 function M.reports_active()
   return reports_active
 end
 
---- Ask the core for its sessions and hydrate running sub-agents; concurrent
---- callers share one in-flight request.
 function M.sync(done)
   if done then sync_waiters[#sync_waiters + 1] = done end
   if syncing then return end
@@ -215,18 +177,12 @@ function M.sync(done)
   end)
 end
 
---- The agent a tool call started, like for_call; one from before a restart
---- or a reload is not known yet, so the first miss asks the core for its
---- sessions and draws the chat again when they arrive.
 function M.lookup(call_id)
   local a = M.for_call(call_id)
   if a or listed then return a end
   M.sync()
 end
 
---- How sub-agent call `item` stands: its agent's state once the agent is
---- known (it works on after the call returns), else the call's own.
---- Returns the agent (or nil) and "running", "failed" or "done".
 function M.call_state(item)
   local a = M.lookup(item.id)
   if not item.done or (a and a.status == "running") then return a, "running" end
@@ -247,8 +203,6 @@ bone.on("turn/started", function(ev)
   end
 end)
 
--- step: a word for what it does now (a tool's name, thinking, writing), for
--- one-line rows; the tray's detail says more.
 bone.on("tool/started", function(ev)
   if ev.session_id then
     versions[ev.session_id] = (versions[ev.session_id] or 0) + 1
@@ -262,14 +216,12 @@ end)
 
 bone.on("message/delta", function(ev)
   local a = agents[ev.session_id]
-  -- A step label, not the streamed text: the row changes per step, not per token.
   if a then
     a.detail = ev.kind == "reasoning" and "thinking" or "writing"
     a.step = a.detail
   end
 end)
 
--- What each model call cost, summed over the agent's turns.
 bone.on("message/completed", function(ev)
   local a, u = agents[ev.session_id], ev.usage
   if a and u then
@@ -298,14 +250,8 @@ bone.on("turn/finished", function(ev)
   redraw()
 end)
 
--- Each agent's last answer: { key, text } once fetched, keyed by when its
--- turn finished so a later turn fetches again.
 local reports = {}
 
---- Agent `a`'s report: the last answer it wrote, or nil while it works or
---- the answer loads (the chat is drawn again when it arrives). The same
---- fetch sets a.took_ms, how long its last turn ran, for agents from before
---- a restart (no clock of this run).
 function M.report(a)
   if not a or a.status == "running" then return nil end
   local key = tostring(a.finished_at or "")
@@ -336,8 +282,6 @@ function M.report(a)
   return r and r.text
 end
 
--- Non-turn calls inherit the active turn_id, even pre-response compaction.
--- Its first usage row bounds resumed history and later idle (turn_id=0) calls.
 for _, event in ipairs({ "session/compacted", "session/compact_failed", "turn/finished" }) do
   bone.on(event, function(ev)
     local a = agents[ev.session_id]
@@ -362,8 +306,6 @@ bone.on("session/deleted", function(ev)
   reports[ev.session_id] = nil
 end)
 
--- Keep finished and running agent records across Lua reloads without flicker,
--- then reconcile with the daemon's live state.
 local carried = bone.plugin and bone.plugin.carried and bone.plugin.carried("bone.agents")
 if type(carried) == "table" then
   for id, a in pairs(carried.agents or {}) do

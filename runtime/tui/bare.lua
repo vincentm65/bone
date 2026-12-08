@@ -1,8 +1,3 @@
--- The bare library (/tui use bare) loads this in place of defaults.lua: the
--- plain UI Rust draws by itself (chat as text, no status bar or prompt box,
--- terminal colors) with the basic keys and the standard slash commands.
--- Plugins still load; ~/.bone/tui.lua does not.
-
 for key, action in pairs({
   ["f1"] = "/help",
   ["enter"] = "submit",
@@ -28,13 +23,10 @@ for key, action in pairs({
   bone.keymap.set(key, action)
 end
 
--- While a popup or a panel has the keyboard.
 bone.keymap.set("ctrl+c", "interrupt", { context = "popup" })
 bone.keymap.set("esc", "dismiss", { context = "panel" })
 bone.keymap.set("ctrl+c", "interrupt", { context = "panel" })
 
--- The standard commands (/tui switches back), without the / menu:
--- enter on "/name args" runs the command instead of sending it.
 require("bone.commands")
 bone.ui.actions.submit = function()
   local line = bone.prompt.get():match("^%s*/(%S.*)$")
@@ -56,7 +48,6 @@ function bone.ui.sessions()
   return require("bone.ui.sessions").open()
 end
 
--- /health: the TUI's checks, then the core's, as plain lines.
 function bone.ui.health()
   local mark = { ok = "ok  ", warn = "!   ", error = "x   " }
   local function add(out, title, items)

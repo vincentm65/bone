@@ -1,34 +1,10 @@
--- The settings page (/config) as state and actions, for every frontend's
--- settings screen to draw: General (the frontend's options and declared
--- pages), Providers (with an editor) and Plugins, saved in settings.json
--- through the core and applied at once. runtime/lua/bone/config.lua draws
--- it for the TUI.
---
--- A plugin gets a detail page by declaring its settings, either in its
--- manifest.json ("settings": [ ... ]) or with bone.settings.page{ name,
--- title, fields = { ... } }. A field is { key, label, type = "boolean" |
--- "number" | "integer" | "string", choices, default, min, max, desc }; its
--- value is saved as "<name>.<key>" and read with bone.settings.get.
---
--- local page = require("bone.settings_page").new(tab, { scope = "gui",
---   changed = redraw, close = close }) gives page.st (the state: tabs, tab,
--- sel, edit, note, ask, prov, providers), page.rows(), page.on_key(key),
--- page.activate(row, space), page.set(row, value), page.switch_tab(by) and
--- page.paste(text). `/` searches the rows in view (st.query; st.search while
--- it is being typed): each word must be in a row's name, value or text.
 local M = {}
 
--- The terminal's last tab outlives a Lua reload (switching a plugin on or off
--- makes one), not a restart. setup.lua loads this at startup to take it back.
 M.last_tab = bone.plugin and bone.plugin.carried and bone.plugin.carried("bone.settings_tab") or nil
 if bone.plugin and bone.plugin.carry then
   bone.plugin.carry("bone.settings_tab", function() return M.last_tab end)
 end
 
--- ---- numbers -----------------------------------------------------------
-
--- { min, max, step } of bone's own numbers in the terminal (the desktop's
--- steppers have theirs in desktop/settings.lua).
 local RANGES = {
   tool_preview_lines = { 0, 100, 1 },
   diff_preview_lines = { 0, 200, 1 },
@@ -37,13 +13,11 @@ local RANGES = {
 }
 local NO_MAX = 1000000000
 
--- A number row's bounds: its own, else not negative and not absurd.
 local function range_of(row)
   local min = row.min or ((tonumber(row.default) or 0) < 0 and -NO_MAX) or 0
   return min, row.max or NO_MAX
 end
 
--- The one check of a number, and the one thing said when it fails.
 local function number_error(row, value)
   local min, max = range_of(row)
   local whole = value and (row.type ~= "integer" or value % 1 == 0)
@@ -53,7 +27,6 @@ local function number_error(row, value)
   end
 end
 
--- How far - and + move a number: declared, else a size that suits its default.
 local function step_of(row)
   if row.step then return row.step end
   local d = math.abs(tonumber(row.default) or 0)
@@ -63,12 +36,6 @@ local function step_of(row)
   return step
 end
 
--- ---- what the tabs hold ----------------------------------------------------
-
--- The frontend's options: built-in ones and those the runtime and plugins
--- define, saved as <scope>.<name> ("tui" or "gui"). `group(name)`, where a
--- frontend gives one, is the place of an option's group: the rows are then
--- a group at a time, by name in each, with `group` on every row.
 local function option_rows(scope, group, hide)
   local rows = {}
   local names = bone.o.names()
@@ -105,13 +72,10 @@ local function option_rows(scope, group, hide)
   return rows
 end
 
--- Fields of a declared settings page, with their saved values.
 local function field_rows(page)
   local rows = {}
   for _, f in ipairs(page.fields or {}) do
     if type(f.header) == "string" then
-      -- A section label among the fields: { header = "Voice" }. Not a row
-      -- the selection can land on.
       rows[#rows + 1] = { kind = "header", label = f.header, desc = f.desc or "" }
     elseif type(f.key) == "string" then
       local path = page.name .. "." .. f.key
@@ -137,12 +101,10 @@ local function field_rows(page)
   return rows
 end
 
--- Settings pages, display titles and descriptions from the plugins' manifest.json files.
 local function manifest_pages(titles, descs)
   local pages = {}
   local dir = bone.config_dir and (bone.config_dir .. "/plugins")
   for _, e in ipairs(dir and bone.fs.list(dir) or {}) do
-    -- Hidden ones are not plugins: a catalog install stages in .NAME.*.staging.
     if e.type == "dir" and e.name:sub(1, 1) ~= "." then
       local f = io.open(dir .. "/" .. e.name .. "/manifest.json")
       if f then
@@ -189,12 +151,8 @@ local function tabs(titles, descs)
   return out
 end
 
---- A page opened on `want` (a section or detail page, by name or title).
 function M.new(want, opts)
-  -- Enter uses a provider and `e` edits it; the desktop also lists a
-  -- "+ New provider" row and opens a provider on a click.
   local gui = opts.scope == "gui"
-  -- What was saved, said one way in the terminal; the desktop words its own.
   local function said(tui_text, gui_text)
     if gui then return gui_text end
     return tui_text
@@ -215,17 +173,16 @@ function M.new(want, opts)
     tabs = tabs(titles, descs),
     tab = 1,
     sel = 1,
-    edit = nil, -- the text being typed into a field
-    query = "", -- what the rows in view are filtered by
-    search = false, -- true while the query is being typed
-    note = nil, -- a line under the rows: what happened, or an error
-    providers = nil, -- from model/list, nil while loading
-    prov = nil, -- the provider being edited: { name, new, draft }
-    keys = {}, -- providers with a key in secrets.json
-    ask = nil, -- a yes/no question: { text, action }
-    core_plugins = nil, -- from plugin/list
+    edit = nil,
+    query = "",
+    search = false,
+    note = nil,
+    providers = nil,
+    prov = nil,
+    keys = {},
+    ask = nil,
+    core_plugins = nil,
   }
-  -- The terminal reopens on the tab it was left on (for this run).
   local open_at = want
   if not gui and (not want or want == "") then open_at = M.last_tab end
   if open_at and open_at ~= "" then
@@ -268,7 +225,6 @@ function M.new(want, opts)
   local EFFORTS = { "default", "low", "medium", "high", "xhigh", "max", "none" }
   local APIS = { "auto", "completions", "responses", "anthropic" }
 
-  -- The editor's rows for one provider (or a new one's draft).
   local function provider_rows()
     local pv = st.prov
     if pv.new then
@@ -381,8 +337,6 @@ function M.new(want, opts)
     return rows
   end
 
-  -- The nearest selectable row from `from`, moving `dir`-ward past headers
-  -- (and back the other way at the edge).
   local function seek(list, from, dir)
     local i = math.max(1, math.min(from, math.max(#list, 1)))
     while list[i] and list[i].kind == "header" do i = i + dir end
@@ -393,7 +347,6 @@ function M.new(want, opts)
     return list[i] and i or 1
   end
 
-  -- The selection never rests on a header.
   local function normalized(list)
     if (list[st.sel] or {}).kind == "header" then
       st.sel = seek(list, st.sel, 1)
@@ -433,7 +386,6 @@ function M.new(want, opts)
     return field_rows(t.page)
   end
 
-  -- What a search looks in: the row's name, its value and what it says.
   local function haystack(r)
     local parts = {}
     for _, k in ipairs({ "label", "name", "desc", "model", "url", "path" }) do
@@ -443,8 +395,6 @@ function M.new(want, opts)
     return table.concat(parts, " "):lower()
   end
 
-  -- The rows in view, those the query matches. A search belongs to the
-  -- section, page or provider it was typed in; elsewhere it starts empty.
   local function rows()
     local at = st.tabs[st.tab]
     M.last_tab = st.tabs[at.section or st.tab].name
@@ -478,7 +428,6 @@ function M.new(want, opts)
     redraw()
   end
 
-  -- Save a value: an option is set now too; settings.json keeps it.
   local function save(row, value)
     if row.kind == "option" then
       local ok, e = pcall(function()
@@ -522,7 +471,6 @@ function M.new(want, opts)
       if err then
         return saved_note(err)
       end
-      -- This side's half: only if it changes, and a failure is shown.
       local tui_err, loaded = nil, false
       for _, p in ipairs(row.tui and bone.plugin.list() or {}) do
         loaded = loaded or (p.name == row.name and p.loaded)
@@ -530,7 +478,6 @@ function M.new(want, opts)
       if row.tui and turning_on ~= loaded then
         local ok, e = pcall(turning_on and bone.plugin.load or bone.plugin.unload, row.name)
         tui_err = not ok and e or nil
-        -- A load that fails is kept in the plugin's info, not thrown.
         for _, p in ipairs(bone.plugin.list()) do
           if turning_on and p.name == row.name then tui_err = tui_err or p.error end
         end
@@ -553,9 +500,6 @@ function M.new(want, opts)
     end
   end
 
-  -- One field of the provider being edited (or of a new one's draft).
-  -- An empty text, or a choice's "default" or "auto", goes back to
-  -- core.lua's value.
   function save_provider_field(row, value)
     if row.key == "compact_limit" and value ~= "" then
       local s = tostring(value)
@@ -599,7 +543,6 @@ function M.new(want, opts)
     end
   end
 
-  -- The choice after a row's current one, wrapping to the first.
   local function next_choice(row)
     local i = 1
     for k, c in ipairs(row.choices) do
@@ -608,11 +551,8 @@ function M.new(want, opts)
     return row.choices[i % #row.choices + 1]
   end
 
-  -- Switch to a provider: enter on its row, or the editor's Use row. The Use row stays where it is; the
-  -- list row closes a page opened straight on providers.
   local function use_provider(name, stay, anyway)
     local p = provider_info(name)
-    -- The terminal asks before a switch the first message would fail on.
     if not gui and not anyway and p and not p.current and require("bone.models").missing_key(p) then
       st.ask = { text = name .. " has no API key", enter = "switch anyway", action = function()
         use_provider(name, stay, true)
@@ -628,7 +568,6 @@ function M.new(want, opts)
     end)
   end
 
-  -- Enter / space on a row.
   local function activate(row, space)
     if not row then
       return
@@ -735,9 +674,7 @@ function M.new(want, opts)
 
   local function allow_edit_key(row, cur, k)
     if not is_numeric(row) then return true end
-    -- Editing and moving the caret work in a number too.
     if k == "backspace" or k == "delete" or k == "left" or k == "right" or k == "home" or k == "end" or k == "ctrl+u" then return true end
-    -- A minus is shown and then refused with the range, not dropped unseen.
     if k == "-" then return true end
     if row.type == "integer" then return k:match("^%d$") ~= nil end
     if k:match("^%d$") then return true end
@@ -787,7 +724,6 @@ function M.new(want, opts)
       return true
     end
     if st.ask then
-      -- A y/n question, or (st.ask.enter) an enter/esc one.
       if k == (st.ask.enter and "enter" or "y") then
         local action = st.ask.action
         st.ask = nil
@@ -799,8 +735,6 @@ function M.new(want, opts)
     end
     st.note = nil
     if st.search then
-      -- Typing filters; the arrows move among the matches, enter acts on
-      -- one, esc drops the search.
       if k == "esc" then
         st.query, st.search, st.sel = "", false, 1
         return true
@@ -895,12 +829,9 @@ function M.new(want, opts)
     rows = rows,
     on_key = on_key,
     activate = activate,
-    --- Open provider `name`'s editor (the desktop does on a click).
     edit_provider = function(name)
       st.prov, st.sel = { name = name }, 1
     end,
-    --- Give a row (an option, a field or a provider's field) `value`, as
-    --- a choice picked with the pointer does.
     set = function(row, value)
       if row.kind == "pfield" then
         save_provider_field(row, value)
@@ -909,7 +840,6 @@ function M.new(want, opts)
       end
     end,
     switch_tab = switch_tab,
-    --- Text pasted while a field is being typed into.
     paste = function(text)
       if st.edit then
         local row = rows()[st.sel]
