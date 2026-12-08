@@ -516,7 +516,11 @@ async fn lua_reads_turns_items_and_sessions() {
         .await;
 
     let id = tui.eval("bone.chat.session().session_id");
-    let work = bone.work_dir().to_string_lossy().into_owned();
+    let work = std::fs::canonicalize(bone.work_dir()).unwrap();
+    let work = work
+        .to_string_lossy()
+        .trim_start_matches(r"\\?\")
+        .to_owned();
     check(
         &mut tui,
         &[

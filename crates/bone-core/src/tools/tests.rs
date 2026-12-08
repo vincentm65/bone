@@ -417,6 +417,7 @@ async fn status(ctx: &ToolContext, id: &str) -> Value {
     serde_json::from_str(&out).unwrap()
 }
 
+#[cfg(target_os = "linux")]
 fn alive(pid: u32) -> bool {
     std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
         stat.rsplit(')')
@@ -424,6 +425,19 @@ fn alive(pid: u32) -> bool {
             .and_then(|rest| rest.trim_start().chars().next())
             != Some('Z')
     })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn alive(pid: u32) -> bool {
+    std::process::Command::new("ps")
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .output()
+        .is_ok_and(|out| {
+            out.status.success()
+                && !String::from_utf8_lossy(&out.stdout)
+                    .trim_start()
+                    .starts_with('Z')
+        })
 }
 
 fn pids_in(text: &str) -> Option<(u32, u32)> {

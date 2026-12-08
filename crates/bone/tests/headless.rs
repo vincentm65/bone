@@ -1,4 +1,4 @@
-#![cfg_attr(not(unix), allow(unused_imports))]
+#![cfg_attr(not(target_os = "linux"), allow(unused_imports))]
 
 use std::path::Path;
 use std::process::Stdio;
