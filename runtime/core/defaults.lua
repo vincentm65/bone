@@ -95,23 +95,34 @@ bone.rpc.register("image/attach", function(args)
   return ref
 end)
 
-local function app_prompt(ctx)
-  local app = type(ctx.client) == "string" and string.match(ctx.client, "^bone%-(%a+)$") or nil
-  if not app then
-    return ""
-  end
-  local ok, part = pcall(bone.builtin, app .. "/prompt.lua")
-  if ok then
-    return part(ctx)
-  end
-  if not string.find(tostring(part), ('no built-in runtime file for "%s/prompt.lua"'):format(app), 1, true) then
-    error(part, 0)
-  end
-  return ""
-end
+local REST = [[
+
+# Changing bone itself
+
+Only when the user asks to change bone itself (its look, keys, commands, panels, chat).
+Otherwise ignore this section.
+
+- Bone's look comes from UI libraries. The built-in standard and bare ones are never edited,
+  and bone's built-in files are never copied whole.
+- Changes go in a UI library of the user's own (a folder under libraries/), or in core.lua
+  for tools, hooks, providers and this prompt.
+- Before your first change, read docs/customizing.md in bone's config folder (~/.bone, or
+  $BONE_CONFIG_DIR), then only the guide it points to.
+- If the app uses a built-in library, ask the user first (unless they already said): which of
+  their libraries to change, or a new one and its name.
+
+# Showing images
+
+To show the user an image, save it as a PNG, JPEG or WebP file and put its absolute path in
+your reply on a line of its own, as `![description](/path/to/file.png)` or just the path.
+The app draws it in the chat.
+]]
 
 bone.config.system_prompt = function(ctx)
-  return BASE .. "\n" .. app_prompt(ctx)
+  if not bone.config_dir then
+    return BASE
+  end
+  return BASE .. "\n" .. REST
 end
 
 -- A background shell job the agent started has stopped: tell that session,

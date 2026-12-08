@@ -22,32 +22,19 @@ fn prompt(lua: &Lua, client: &str) -> String {
 }
 
 #[test]
-fn prompt_follows_the_client() {
+fn one_prompt_for_every_client() {
     let dir = tempfile::tempdir().expect("dir");
     let lua = core(dir.path());
-    let tui = prompt(&lua, "'bone-tui'");
-    let gui = prompt(&lua, "'bone-gui'");
-    assert!(tui.starts_with(BASE));
-    assert!(tui.contains("The user is in bone's terminal app (TUI)."));
-    assert!(tui.contains("# Changing bone itself"));
-    assert!(!tui.contains("# Showing images"));
-    assert!(gui.starts_with(BASE));
-    assert!(gui.contains("The user is in bone's desktop app (GUI)."));
-    assert!(gui.contains("# Changing bone itself"));
-    assert!(gui.contains("\n# Showing images\n"));
-    assert_eq!(prompt(&lua, "'bone-headless'"), BASE);
-    assert_eq!(prompt(&lua, "nil"), BASE);
+    let full = prompt(&lua, "'bone-gui'");
+    assert!(full.starts_with(BASE));
+    assert!(full.contains("# Changing bone itself"));
+    assert!(full.contains("docs/customizing.md"));
+    assert!(full.contains("\n# Showing images\n"));
+    for client in ["'bone-tui'", "'bone-headless'", "nil"] {
+        assert_eq!(prompt(&lua, client), full, "client {client}");
+    }
     lua.load("local base = bone.config.system_prompt; bone.config.system_prompt = function(ctx) return '[' .. base(ctx) .. ']' end")
         .exec()
         .expect("wrap");
-    assert_eq!(prompt(&lua, "'bone-tui'"), format!("[{tui}]"));
-    assert_eq!(prompt(&lua, "'bone-headless'"), format!("[{BASE}]"));
-    lua.load(r#"local real = bone.builtin; bone.builtin = function(name) if name == "tui/prompt.lua" then error('no built-in runtime file for "bone.customizing_prompt"', 0) end return real(name) end"#)
-        .exec()
-        .expect("nested miss");
-    let err = lua
-        .load("return bone.config.system_prompt({ client = 'bone-tui' })")
-        .eval::<String>()
-        .expect_err("rethrown");
-    assert!(err.to_string().contains("bone.customizing_prompt"));
+    assert_eq!(prompt(&lua, "'bone-tui'"), format!("[{full}]"));
 }
