@@ -130,8 +130,15 @@ local listed
 local reports_active = false
 local syncing, sync_waiters = false, {}
 
+local function agent_key(a)
+  if not a then return nil end
+  return (a.title or "") .. "\0" .. (a.status or "") .. "\0" .. (a.detail or "") .. "\0"
+    .. (a.step or "") .. "\0" .. tostring(a.tokens) .. "\0" .. tostring(a.started_at) .. "\0"
+    .. tostring(a.finished_at)
+end
+
 function M.hydrate(list, before)
-  local seen = {}
+  local seen, dirty = {}, false
   for _, s in ipairs(list or {}) do
     if s.active then reports_active = true end
   end
@@ -139,20 +146,23 @@ function M.hydrate(list, before)
     if s.owner then
       seen[s.session_id] = true
       local stale = before ~= nil and versions[s.session_id] ~= before[s.session_id]
+      local was = agent_key(agents[s.session_id])
       local a = M.add(s, stale)
       if a and reports_active and not stale and not s.active and a.status == "running" then
         a.status, a.finished_at, a.detail = "done", a.finished_at or bone.now(), "done"
       end
+      if was ~= agent_key(a) then dirty = true end
     end
   end
   for id, a in pairs(agents) do
     if not seen[id] and (before == nil or versions[id] == before[id]) then
       if a.status == "running" then
         a.status, a.finished_at, a.detail = "done", a.finished_at or bone.now(), "done"
+        dirty = true
       end
     end
   end
-  redraw()
+  if dirty then redraw() end
 end
 
 function M.reports_active()

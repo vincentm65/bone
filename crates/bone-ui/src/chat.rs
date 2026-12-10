@@ -170,6 +170,7 @@ struct Cached<L> {
     expires: Option<Instant>,
     stream_until: Option<Instant>,
     checked: u64,
+    stale: bool,
 }
 
 impl<L> Default for ChatBuffer<L> {
@@ -862,7 +863,7 @@ impl<L> ChatBuffer<L> {
     pub fn unchecked_deps(&self, data: u64) -> Vec<(Item, Vec<Dep>)> {
         self.cache
             .iter()
-            .filter(|(_, c)| !c.deps.is_empty() && c.checked != data)
+            .filter(|(_, c)| !c.stale && !c.deps.is_empty() && c.checked != data)
             .map(|(item, c)| (*item, c.deps.clone()))
             .collect()
     }
@@ -874,7 +875,9 @@ impl<L> ChatBuffer<L> {
     }
 
     pub fn invalidate(&mut self, item: Item) {
-        self.cache.remove(&item);
+        if let Some(c) = self.cache.get_mut(&item) {
+            c.stale = true;
+        }
     }
 
     pub fn redraw(&mut self, index: Option<usize>) {
@@ -884,8 +887,12 @@ impl<L> ChatBuffer<L> {
                     self.invalidate(item);
                 }
             }
-            None => self.cache.clear(),
+            None => self.cache.values_mut().for_each(|c| c.stale = true),
         }
+    }
+
+    pub fn clear_cache(&mut self) {
+        self.cache.clear();
     }
 
     pub fn next_expiry(&self) -> Option<Instant> {
@@ -896,7 +903,7 @@ impl<L> ChatBuffer<L> {
         self.cache
             .iter()
             .filter_map(|(item, c)| {
-                (c.key.rev != self.item_rev(item))
+                (!c.stale && c.key.rev != self.item_rev(item))
                     .then_some(c.stream_until)
                     .flatten()
                     .filter(|at| *at > now)
@@ -915,7 +922,9 @@ impl<L> ChatBuffer<L> {
             return false;
         };
         self.cache.get(&item).is_some_and(|c| {
-            c.key.rev != self.item_rev(&item) && c.stream_until.is_some_and(|at| at > now)
+            !c.stale
+                && c.key.rev != self.item_rev(&item)
+                && c.stream_until.is_some_and(|at| at > now)
         })
     }
 
@@ -944,7 +953,9 @@ impl<L> ChatBuffer<L> {
             prev: index.checked_sub(1).map(|p| items[p].part),
         };
         let fresh = self.cache.get(item).is_some_and(|c| {
-            if c.key == key {
+            if c.stale {
+                false
+            } else if c.key == key {
                 c.expires.is_none_or(|e| e > now)
             } else {
                 defer_streaming
@@ -1026,6 +1037,7 @@ impl<L> ChatBuffer<L> {
                 expires,
                 stream_until,
                 checked,
+                stale: false,
             },
         );
     }
@@ -1279,5 +1291,32 @@ mod tests {
         });
         assert!(c.outcomes.contains_key(&1));
         assert_eq!(c.turn_times.get(&1).copied(), timing);
+    }
+
+    #[test]
+    fn redraw_marks_stale_without_dropping_cached_rows() {
+        let mut c = Chat::new(None);
+        c.turn_started(1, "first");
+        c.notice("second".into(), false);
+        let now = Instant::now();
+        for (item, _, key) in c.stale(40, (0, 0), now) {
+            c.store(item, key, vec![(), ()], Vec::new(), None, 0);
+        }
+        assert_eq!(c.row_count(), 4);
+        assert_eq!(c.item_at_row(2), Some((2, 1)));
+        assert!(c.stale(40, (0, 0), now).is_empty());
+
+        c.redraw(Some(1));
+        assert_eq!(c.row_count(), 4);
+        assert_eq!(c.item_at_row(2), Some((2, 1)));
+        assert_eq!(c.stale(40, (0, 0), now).len(), 1);
+
+        c.redraw(None);
+        assert_eq!(c.row_count(), 4);
+        assert_eq!(c.item_at_row(2), Some((2, 1)));
+        assert_eq!(c.stale(40, (0, 0), now).len(), 2);
+
+        c.clear_cache();
+        assert_eq!(c.row_count(), 0);
     }
 }

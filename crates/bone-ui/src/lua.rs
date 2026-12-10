@@ -1624,14 +1624,10 @@ pub fn render_chat<H: Host>(
     let anchor = (!view.follow)
         .then(|| c.chats[buf].item_at_row(view.top))
         .flatten();
-    let (stale, visible) = visible_first(&c.chats[buf], &items, stale, view, anchor);
     let start = Instant::now();
     let mut pending = false;
-    for (n, (item, index, key)) in stale.into_iter().enumerate() {
-        if n >= visible && start.elapsed() >= RENDER_BUDGET {
-            pending = true;
-            break;
-        }
+
+    let render_one = |h: &mut H, item: ChatItem, index: usize, key: RenderKey| -> usize {
         let c = h.chat_store();
         let prev = index
             .checked_sub(2)
@@ -1640,10 +1636,45 @@ pub fn render_chat<H: Host>(
         *c.render_deps = Some(Vec::new());
         *c.render_expires = None;
         let lines = render_item(h, buf, item, index, &key, prev, line, bare);
+        let len = lines.len();
         let c = h.chat_store();
         let deps = c.render_deps.take().unwrap_or_default();
         let expires = c.render_expires.take();
         c.chats[buf].store(item, key, lines, deps, expires, data);
+        len
+    };
+
+    if !stale.is_empty() {
+        let height = view.height.max(1);
+        let back = view.follow && anchor.is_none();
+        let (from, target) = match anchor {
+            Some((index, line)) => (index, height.saturating_add(line.saturating_sub(1))),
+            None if view.follow => (items.len(), height),
+            None => (1, view.top.saturating_add(height)),
+        };
+        let mut stale: HashMap<usize, (ChatItem, RenderKey)> = stale
+            .into_iter()
+            .map(|(item, index, key)| (index, (item, key)))
+            .collect();
+        let (mut i, mut covered) = (from, 0usize);
+        while (1..=items.len()).contains(&i) && covered < target && !stale.is_empty() {
+            covered += match stale.remove(&i) {
+                Some((item, key)) => render_one(h, item, i, key),
+                None => h.chat_store().chats[buf]
+                    .cached_rows(&items[i - 1])
+                    .unwrap_or(0),
+            };
+            i = if back { i - 1 } else { i + 1 };
+        }
+        let mut rest: Vec<_> = stale.into_iter().collect();
+        rest.sort_by_key(|&(index, _)| index.abs_diff(from));
+        for (index, (item, key)) in rest {
+            if start.elapsed() >= RENDER_BUDGET {
+                pending = true;
+                break;
+            }
+            render_one(h, item, index, key);
+        }
     }
     let expiry = {
         let chat = &h.chat_store().chats[buf];
@@ -1662,39 +1693,6 @@ pub fn render_chat<H: Host>(
             Some(start + (line - 1).min(len.saturating_sub(1)))
         })
         .unwrap_or(view.top)
-}
-
-fn visible_first<L>(
-    chat: &ChatBuffer<L>,
-    items: &[ChatItem],
-    stale: Vec<(ChatItem, usize, RenderKey)>,
-    view: ChatView,
-    anchor: Option<(usize, usize)>,
-) -> (Vec<(ChatItem, usize, RenderKey)>, usize) {
-    if stale.is_empty() {
-        return (stale, 0);
-    }
-    let from = match anchor {
-        Some((index, _)) => index,
-        None if view.follow => items.len(),
-        None => 1,
-    };
-    let mut on_screen = HashSet::new();
-    let mut rows = 0;
-    let mut i = from;
-    while (1..=items.len()).contains(&i) && rows < view.height.max(1) {
-        on_screen.insert(i);
-        rows += chat.cached_rows(&items[i - 1]).unwrap_or(1);
-        i = if view.follow && anchor.is_none() {
-            i - 1
-        } else {
-            i + 1
-        };
-    }
-    let mut stale = stale;
-    stale.sort_by_key(|&(_, index, _)| (!on_screen.contains(&index), index.abs_diff(from)));
-    let visible = stale.iter().filter(|s| on_screen.contains(&s.1)).count();
-    (stale, visible)
 }
 
 #[allow(clippy::too_many_arguments)]

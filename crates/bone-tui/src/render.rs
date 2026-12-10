@@ -116,7 +116,7 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
     }
     for (b, c) in app.chats.iter_mut().enumerate() {
         if !drawn.contains(&("chat", b)) {
-            c.redraw(None);
+            c.clear_cache();
         }
     }
     crate::stats::mark("leaves");
@@ -642,12 +642,19 @@ fn draw_popups(frame: &mut Frame<'_>, app: &mut App, anchors: &bone_ui::popup::A
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn panel_refresh_timer_preserves_chat_cache_and_rearms() {
-        let (conn, _server) = bone_proto::transport::in_process();
+    fn test_app() -> (App, bone_proto::Connection) {
+        let (conn, server) = bone_proto::transport::in_process();
         let (client, _events) = bone_proto::client::Client::new(conn);
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-        let mut app = App::new(std::sync::Arc::new(client), tx, "/work".into(), None);
+        (
+            App::new(std::sync::Arc::new(client), tx, "/work".into(), None),
+            server,
+        )
+    }
+
+    #[tokio::test]
+    async fn panel_refresh_timer_preserves_chat_cache_and_rearms() {
+        let (mut app, _server) = test_app();
         app.with_api(|lua| {
             lua.load(
                 r#"
@@ -712,5 +719,118 @@ mod tests {
         assert_eq!(prompt_rows(&t, 4).1, (1, 2));
         t.set_text("abcd");
         assert_eq!(prompt_rows(&t, 4), (vec!["abcd".into(), "".into()], (1, 0)));
+    }
+
+    #[tokio::test]
+    async fn uncached_zero_row_tail_and_redraw_do_not_jump_chat_upward() {
+        let (mut app, _server) = test_app();
+        app.with_api(|lua| {
+            lua.load(
+                r#"
+                bone.ui.layout = { "chat" }
+                slow_once = true
+                local function stall()
+                  if not slow_once then return end
+                  slow_once = false
+                  local until_ms = bone.now() + 30
+                  while bone.now() < until_ms do end
+                end
+                bone.ui.views.row = function(item)
+                  stall()
+                  return { item.text }
+                end
+                bone.ui.views.hidden = function()
+                  stall()
+                  return nil
+                end
+                for i = 1, 20 do
+                  bone.chat.add("row", { text = "line " .. i })
+                end
+                for i = 1, 15 do
+                  bone.chat.add("hidden", { n = i })
+                end
+                bone.chat.add("row", { text = "tail 1" })
+                bone.chat.add("row", { text = "tail 2" })
+                "#,
+            )
+            .exec()
+        })
+        .unwrap();
+
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(40, 10)).unwrap();
+        let line_at = |term: &ratatui::Terminal<ratatui::backend::TestBackend>, y: u16| -> String {
+            let buf = term.backend().buffer();
+            (0..buf.area.width)
+                .map(|x| buf[(x, y)].symbol())
+                .collect::<String>()
+                .trim_end()
+                .to_owned()
+        };
+
+        terminal.draw(|f| draw(f, &mut app)).unwrap();
+        assert_eq!(line_at(&terminal, 0), "line 13");
+        assert_eq!(line_at(&terminal, 8), "tail 1");
+        assert_eq!(line_at(&terminal, 9), "tail 2");
+        assert!(app.chat_expiry.is_some());
+
+        terminal.draw(|f| draw(f, &mut app)).unwrap();
+        assert_eq!(line_at(&terminal, 0), "line 13");
+        assert_eq!(line_at(&terminal, 9), "tail 2");
+
+        app.chat_scroll(Some(-8), None);
+        terminal.draw(|f| draw(f, &mut app)).unwrap();
+        assert_eq!(line_at(&terminal, 0), "line 5");
+        assert!(!app.windows[&CHAT_WIN].follow);
+
+        app.with_api(|lua| lua.load("slow_once = true; bone.chat.redraw()").exec())
+            .unwrap();
+        terminal.draw(|f| draw(f, &mut app)).unwrap();
+        assert_eq!(line_at(&terminal, 0), "line 5");
+        assert!(!app.windows[&CHAT_WIN].follow);
+    }
+
+    #[tokio::test]
+    async fn agents_hydrate_skips_redraw_when_unchanged() {
+        let (mut app, _server) = test_app();
+        let counts: (usize, usize, usize, usize) = app
+            .with_api(|lua| {
+                lua.load(
+                    r#"
+                    local agents = require("bone.agents")
+                    local redraws = 0
+                    local orig = bone.chat.redraw
+                    bone.chat.redraw = function(...)
+                      redraws = redraws + 1
+                      return orig(...)
+                    end
+                    agents.hydrate({})
+                    local a = redraws
+                    local entry = {
+                      session_id = "sub-1",
+                      cwd = "/work",
+                      title = "task",
+                      owner = { session_id = "main", call_id = "c1", name = "worker" },
+                      active = { turn_id = 1, started_at = 100, tokens = 10 },
+                    }
+                    agents.hydrate({ entry })
+                    local b = redraws
+                    agents.hydrate({ entry })
+                    local c = redraws
+                    agents.hydrate({ {
+                      session_id = "sub-1",
+                      cwd = "/work",
+                      title = "task",
+                      owner = { session_id = "main", call_id = "c1", name = "worker" },
+                    } })
+                    local d = redraws
+                    bone.chat.redraw = orig
+                    return a, b, c, d
+                    "#,
+                )
+                .eval()
+            })
+            .unwrap();
+        assert_eq!(counts, (0, 1, 1, 2));
     }
 }
