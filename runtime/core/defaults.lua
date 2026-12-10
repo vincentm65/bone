@@ -159,14 +159,77 @@ bone.hook("process_exit", function(ev)
   pcall(bone.queue.add, ev.session_id, text, "steer", nil, "job")
 end)
 
+bone.config.stop_thinking_loops = true
 bone.config.cut_retries = 2
 
+local LOOP = "the thinking kept repeating itself"
+local ACT = "Take the next concrete step now (a tool call, or a short answer), and settle open "
+  .. "questions by running a quick check instead of reasoning at length."
+local LOOP_NOTE = "[Your last reply's thinking went in a loop, repeating the same lines, so it was "
+  .. "stopped and discarded. Do not restart that line of thought. " .. ACT .. "]"
 local CUT_NOTE = "[Your last reply hit the output token limit before you acted, so it was cut off. "
-  .. "Do not redo that deliberation. Take the next concrete step now (a tool call, or a short answer), "
-  .. "and settle open questions by running a quick check instead of reasoning at length.]"
+  .. "Do not redo that deliberation. " .. ACT .. "]"
+local WINDOW, REPEATS, MIN_SENTENCE = 200, 15, 40
 local TAIL, MAX_CODE = 4000, 12000
 
-local cuts = {}
+local loops, cuts = {}, {}
+
+local function repeated(t, sentence)
+  sentence = sentence:match("^%s*(.-)%s*$")
+  if #sentence < MIN_SENTENCE then
+    return false
+  end
+  t.window[#t.window + 1] = sentence
+  t.counts[sentence] = (t.counts[sentence] or 0) + 1
+  if #t.window > WINDOW then
+    local old = table.remove(t.window, 1)
+    t.counts[old] = t.counts[old] - 1
+  end
+  return t.counts[sentence] >= REPEATS
+end
+
+local function sentences(text, each)
+  local from = 1
+  for after in text:gmatch("[.!?]%s+()") do
+    each(text:sub(from, after - 1))
+    from = after
+  end
+  return text:sub(from)
+end
+
+bone.hook("stream", function(ev)
+  if not bone.config.stop_thinking_loops or ev.reasoning == "" then
+    return
+  end
+  local t = loops[ev.session_id]
+  if not t or t.reply ~= ev.reply then
+    t = { reply = ev.reply, rest = "", mid = false, fenced = false, window = {}, counts = {} }
+    loops[ev.session_id] = t
+  end
+  local looped = false
+  local function check(s)
+    looped = repeated(t, s) or looped
+  end
+  local text, from = t.rest .. ev.reasoning, 1
+  for line, after in text:gmatch("([^\n]*)\n()") do
+    if not t.mid and line:match("^%s*```") then
+      t.fenced = not t.fenced
+    elseif not t.fenced then
+      check(sentences(line, check))
+    end
+    t.mid, from = false, after
+  end
+  t.rest = text:sub(from)
+  if not t.fenced and (t.mid or not t.rest:match("^%s*`")) then
+    local rest = sentences(t.rest, check)
+    t.mid = t.mid or #rest < #t.rest
+    t.rest = rest
+  end
+  if looped then
+    t.stopped = true
+    return { stop = LOOP }
+  end
+end)
 
 local function last_code(text)
   local found, lang, lines
@@ -211,10 +274,17 @@ bone.hook("message", function(ev)
   local c = cuts[ev.session_id] or { count = 0 }
   cuts[ev.session_id] = c
   c.note = nil
-  if ev.ended ~= "length" or c.count >= (tonumber(bone.config.cut_retries) or 0) then
+  if not ev.ended or c.count >= (tonumber(bone.config.cut_retries) or 0) then
     return
   end
-  c.note = cut_note(ev.reasoning)
+  local loop = loops[ev.session_id]
+  if ev.ended == "length" then
+    c.note = cut_note(ev.reasoning)
+  elseif ev.ended == "stopped" and loop and loop.stopped then
+    c.note = LOOP_NOTE
+  else
+    return
+  end
   return { reasoning = "" }
 end)
 
@@ -229,5 +299,5 @@ bone.hook("settle", function(ev)
 end)
 
 bone.hook("turn_end", function(ev)
-  cuts[ev.session_id] = nil
+  loops[ev.session_id], cuts[ev.session_id] = nil, nil
 end)

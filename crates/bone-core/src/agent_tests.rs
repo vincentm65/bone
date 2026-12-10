@@ -19,6 +19,7 @@ enum Step {
     Reply(Completion),
     Gate(Arc<tokio::sync::Notify>, Completion),
     Hang(String),
+    Think(String),
     Partial(String, ProviderError),
     Fail(String),
     Error(ProviderError),
@@ -69,6 +70,10 @@ impl Provider for Scripted {
                 }
                 Step::Hang(text) => {
                     on_delta(Delta::Text(text));
+                    std::future::pending().await
+                }
+                Step::Think(reasoning) => {
+                    on_delta(Delta::Reasoning(reasoning));
                     std::future::pending().await
                 }
                 Step::Partial(reasoning, e) => {
@@ -1000,6 +1005,41 @@ async fn cut_retries_caps_how_often_a_turn_goes_on_after_a_cut() {
         assert_eq!(h.until::<TurnFinished>().await.outcome, outcome);
         assert_eq!(h.provider.steps.lock().unwrap().len(), 0);
     }
+}
+
+#[tokio::test]
+async fn a_thinking_loop_is_stopped_and_the_turn_goes_on() {
+    let thinking = "But the Python code is the reference here, so it must be right. ".repeat(20);
+    let mut h = Harness::with_lua("", vec![Step::Think(thinking), text("done")]).await;
+    h.start("go").await;
+    assert_eq!(
+        h.until::<TurnFinished>().await.outcome,
+        TurnOutcome::Completed
+    );
+    let seen = h.provider.seen.lock().unwrap().clone();
+    let note = user_texts(&seen[1]).pop().unwrap();
+    assert!(note.contains("went in a loop"), "{note}");
+    assert!(!replayed_reasoning(&seen[1]));
+}
+
+#[tokio::test]
+async fn repeated_lines_of_drafted_code_are_not_a_thinking_loop() {
+    let line = "        self.assertEqual(result.total, expected.total)\n";
+    let thinking = format!("Draft:\n```python\n{}```\nNow run it.\n", line.repeat(20));
+    let mut h = Harness::with_lua(
+        r#"bone.hook("stream", function(ev)
+          if not ev.stop then return { stop = "checked" } end
+        end, { priority = -10 })"#,
+        vec![Step::Think(thinking)],
+    )
+    .await;
+    h.start("go").await;
+    assert_eq!(
+        h.until::<TurnFinished>().await.outcome,
+        TurnOutcome::Failed {
+            message: "response incomplete: checked".into()
+        }
+    );
 }
 
 #[tokio::test]

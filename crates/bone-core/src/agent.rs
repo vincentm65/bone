@@ -17,7 +17,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::Inner;
 use crate::config::CoreConfig;
-use crate::provider::{Completion, CompletionRequest, Delta};
+use crate::provider::{Completion, CompletionRequest, Delta, ProviderError};
 use crate::runtime::Runtime;
 use crate::session::{SessionHandle, UsageRecord};
 use crate::tools::{ProcessView, ToolContext, ToolSpec, parse_args};
@@ -67,7 +67,14 @@ struct Turn<'a> {
     turn_id: TurnId,
     cwd: PathBuf,
     cancel: &'a CancellationToken,
-    stream: Option<tokio::sync::mpsc::UnboundedSender<(DeltaKind, String)>>,
+    stream: Option<StreamHooks>,
+}
+
+type StopReply = Option<(u64, String)>;
+
+struct StreamHooks {
+    tx: tokio::sync::mpsc::UnboundedSender<(u64, DeltaKind, String)>,
+    stop: tokio::sync::watch::Receiver<StopReply>,
 }
 
 pub(crate) async fn run_turn(
@@ -374,6 +381,7 @@ impl Turn<'_> {
         let mut futile = false;
         let mut retried_empty = false;
         let mut continued = 0u32;
+        let mut reply_no = 0u64;
         'call: loop {
             self.take_steer()?;
             let system = ChatMessage::System {
@@ -450,6 +458,7 @@ impl Turn<'_> {
                     ));
                 }
                 attempt += 1;
+                reply_no += 1;
                 writing_from = std::time::Instant::now();
                 let mut text = String::new();
                 let mut reasoning = String::new();
@@ -476,8 +485,8 @@ impl Turn<'_> {
                                 a.call = None;
                             }
                         }
-                        if let Some(tx) = &self.stream {
-                            let _ = tx.send((kind, chunk.clone()));
+                        if let Some(s) = &self.stream {
+                            let _ = s.tx.send((reply_no, kind, chunk.clone()));
                         }
                         self.inner.emit::<MessageDelta>(MessageDeltaParams {
                             session_id: self.session_id.clone(),
@@ -492,9 +501,17 @@ impl Turn<'_> {
                         tools: &tools,
                         depth: 0,
                     };
-                    self.or_cancel(provider.complete(req, &mut on_delta))
-                        .await
-                        .ok()
+                    let stop = self.stream.as_ref().map(|s| s.stop.clone());
+                    self.or_cancel(async {
+                        tokio::select! {
+                            r = provider.complete(req, &mut on_delta) => r,
+                            why = stopped(stop, reply_no) => Err(ProviderError::new(
+                                format!("response incomplete: {why}"),
+                            ).ended("stopped")),
+                        }
+                    })
+                    .await
+                    .ok()
                 };
                 match result {
                     Some(Ok(c)) => break (c, None),
@@ -1061,25 +1078,45 @@ fn stream_hooks(
     scripting: Arc<crate::scripting::Scripting>,
     session_id: String,
     turn_id: TurnId,
-) -> tokio::sync::mpsc::UnboundedSender<(DeltaKind, String)> {
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(DeltaKind, String)>();
+) -> StreamHooks {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(u64, DeltaKind, String)>();
+    let (stop_tx, stop) = tokio::sync::watch::channel(None);
     tokio::spawn(async move {
         while let Some(first) = rx.recv().await {
-            let (mut text, mut reasoning) = (String::new(), String::new());
-            let mut add = |(kind, chunk): (DeltaKind, String)| match kind {
-                DeltaKind::Text => text.push_str(&chunk),
-                DeltaKind::Reasoning => reasoning.push_str(&chunk),
-            };
-            add(first);
+            let mut batch = vec![first];
             tokio::time::sleep(STREAM_BATCH).await;
             while let Ok(d) = rx.try_recv() {
-                add(d);
+                batch.push(d);
             }
-            let ev = json!({ "session_id": session_id, "turn_id": turn_id, "text": text, "reasoning": reasoning });
-            let _ = scripting.hooks("stream", ev).await;
+            for group in batch.chunk_by(|a, b| a.0 == b.0) {
+                let reply = group[0].0;
+                let (mut text, mut reasoning) = (String::new(), String::new());
+                for (_, kind, chunk) in group {
+                    match kind {
+                        DeltaKind::Text => text.push_str(chunk),
+                        DeltaKind::Reasoning => reasoning.push_str(chunk),
+                    }
+                }
+                let ev = json!({ "session_id": session_id, "turn_id": turn_id, "reply": reply, "text": text, "reasoning": reasoning });
+                let out = scripting.hooks("stream", ev).await;
+                if let Some(why) = out.event["stop"].as_str() {
+                    let _ = stop_tx.send(Some((reply, why.to_owned())));
+                }
+            }
         }
     });
-    tx
+    StreamHooks { tx, stop }
+}
+
+async fn stopped(stop: Option<tokio::sync::watch::Receiver<StopReply>>, reply: u64) -> String {
+    if let Some(mut stop) = stop
+        && let Ok(v) = stop
+            .wait_for(|v| v.as_ref().is_some_and(|(r, _)| *r == reply))
+            .await
+    {
+        return v.as_ref().map_or_else(String::new, |(_, why)| why.clone());
+    }
+    std::future::pending().await
 }
 
 struct OutputHook {
