@@ -19,6 +19,7 @@ enum Step {
     Reply(Completion),
     Gate(Arc<tokio::sync::Notify>, Completion),
     Hang(String),
+    Partial(String, ProviderError),
     Fail(String),
     Error(ProviderError),
 }
@@ -69,6 +70,10 @@ impl Provider for Scripted {
                 Step::Hang(text) => {
                     on_delta(Delta::Text(text));
                     std::future::pending().await
+                }
+                Step::Partial(reasoning, e) => {
+                    on_delta(Delta::Reasoning(reasoning));
+                    Err(e)
                 }
                 Step::Fail(msg) => Err(ProviderError::new(msg)),
                 Step::Error(e) => Err(e),
@@ -872,7 +877,7 @@ async fn a_request_error_hook_sees_the_http_response() {
         end)
         "#,
         vec![
-            Step::Error(ProviderError("HTTP 429: slow down".into(), Some(response))),
+            Step::Error(ProviderError("HTTP 429: slow down".into(), Some(response), None)),
             text("ok"),
         ],
     )
@@ -911,6 +916,90 @@ async fn stream_and_session_start_hooks_watch_without_blocking() {
     h.until::<TurnFinished>().await;
     let streamed = file_text(&h._data.path().join("state/core/streamed.json")).await;
     assert!(streamed.contains("Hello there"), "{streamed}");
+}
+
+fn cut(reasoning: &str) -> Step {
+    let e = ProviderError::new("response incomplete: the output token limit was reached".into());
+    Step::Partial(reasoning.into(), e.ended("length"))
+}
+
+fn user_texts(m: &[ChatMessage]) -> Vec<String> {
+    m.iter()
+        .filter_map(|m| match m {
+            ChatMessage::User { content, .. } => Some(content.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn replayed_reasoning(m: &[ChatMessage]) -> bool {
+    m.iter()
+        .any(|m| matches!(m, ChatMessage::Assistant { reasoning, .. } if !reasoning.is_empty()))
+}
+
+#[tokio::test]
+async fn a_cut_off_reply_goes_on_with_the_code_it_drafted_once() {
+    let code = "def f(x):\n".to_owned() + &"    x = x + 1\n".repeat(40);
+    let block = format!("```python\n{}\n```", code.trim_end());
+    let early = format!("Plan.\n```python\nshort = 1\n```\nSo:\n```python\n{code}```\n");
+    let musing: String = (0..300)
+        .map(|i| format!("Check {i} looks fine. "))
+        .collect();
+    let end = "Check again. ```python\nunclosed";
+    for (thinking, apart) in [
+        (format!("{early}{musing}{end}"), true),
+        (format!("{early}{end}"), false),
+    ] {
+        let mut h = Harness::with_lua("", vec![cut(&thinking), text("done")]).await;
+        h.start("go").await;
+        assert_eq!(
+            h.until::<TurnFinished>().await.outcome,
+            TurnOutcome::Completed
+        );
+        let seen = h.provider.seen.lock().unwrap().clone();
+        let note = user_texts(&seen[1]).pop().unwrap();
+        assert!(
+            note.starts_with("[Your last reply hit the output token limit"),
+            "{note}"
+        );
+        assert!(note.contains(&block), "{note}");
+        assert_eq!(note.contains("The last code you drafted"), apart, "{note}");
+        assert_eq!(note.matches(code.trim_end()).count(), 1, "{note}");
+        assert!(note.ends_with(end), "{note}");
+        assert!(!replayed_reasoning(&seen[1]));
+    }
+}
+
+#[tokio::test]
+async fn cut_retries_caps_how_often_a_turn_goes_on_after_a_cut() {
+    let read = || calls(&[("c", "read_file", json!({ "path": "missing.txt" }))]);
+    let filtered = || {
+        let e = ProviderError::new("the response was stopped by the content filter".into());
+        Step::Partial("thinking".into(), e)
+    };
+    let limit = TurnOutcome::Failed {
+        message: "response incomplete: the output token limit was reached".into(),
+    };
+    let cases = [
+        (vec![cut("a"), cut("b"), cut("c")], limit.clone()),
+        (
+            vec![cut("a"), read(), cut("b"), text("done")],
+            TurnOutcome::Completed,
+        ),
+        (vec![cut("a"), cut("b"), read(), cut("c")], limit),
+        (
+            vec![filtered()],
+            TurnOutcome::Failed {
+                message: "the response was stopped by the content filter".into(),
+            },
+        ),
+    ];
+    for (steps, outcome) in cases {
+        let mut h = Harness::with_lua("", steps).await;
+        h.start("go").await;
+        assert_eq!(h.until::<TurnFinished>().await.outcome, outcome);
+        assert_eq!(h.provider.steps.lock().unwrap().len(), 0);
+    }
 }
 
 #[tokio::test]

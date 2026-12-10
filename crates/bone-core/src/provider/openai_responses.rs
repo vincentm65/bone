@@ -240,7 +240,11 @@ impl Accumulator {
             "response.incomplete" => {
                 let reason = &ev["response"]["incomplete_details"]["reason"];
                 let reason = reason.as_str().unwrap_or("no reason given");
-                return Err(ProviderError::new(format!("response incomplete: {reason}")));
+                let e = ProviderError::new(format!("response incomplete: {reason}"));
+                return Err(match reason {
+                    "max_output_tokens" => e.ended("length"),
+                    _ => e,
+                });
             }
             "response.completed" => {
                 self.completed = true;

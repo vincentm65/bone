@@ -158,3 +158,76 @@ bone.hook("process_exit", function(ev)
   end
   pcall(bone.queue.add, ev.session_id, text, "steer", nil, "job")
 end)
+
+bone.config.cut_retries = 2
+
+local CUT_NOTE = "[Your last reply hit the output token limit before you acted, so it was cut off. "
+  .. "Do not redo that deliberation. Take the next concrete step now (a tool call, or a short answer), "
+  .. "and settle open questions by running a quick check instead of reasoning at length.]"
+local TAIL, MAX_CODE = 4000, 12000
+
+local cuts = {}
+
+local function last_code(text)
+  local found, lang, lines
+  for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+    if lines and line:match("^%s*```%s*$") then
+      found, lines = { lang = lang, body = table.concat(lines, "\n") }, nil
+    elseif lines then
+      lines[#lines + 1] = line
+    else
+      lang = line:match("^%s*```%s*([%w_+.-]*)%s*$")
+      lines = lang and {} or nil
+    end
+  end
+  return found
+end
+
+local function tail(text, keep)
+  if #text <= keep then
+    return text
+  end
+  local from = #text - keep + 1
+  while from <= #text and text:byte(from) >= 0x80 and text:byte(from) < 0xC0 do
+    from = from + 1
+  end
+  return "[…] " .. text:sub(from)
+end
+
+local function cut_note(reasoning)
+  local kept, note = tail(reasoning, TAIL), CUT_NOTE
+  local code = last_code(reasoning)
+  if code and #code.body <= MAX_CODE and not kept:find(code.body, 1, true) then
+    note = note .. "\n\nThe last code you drafted in that thinking. Write it into the file now and "
+      .. "test it, rather than drafting it again:\n```" .. code.lang .. "\n" .. code.body .. "\n```"
+  end
+  if kept ~= "" then
+    note = note .. "\n\nWhere that thinking had got to:\n" .. kept
+  end
+  return note
+end
+
+bone.hook("message", function(ev)
+  local c = cuts[ev.session_id] or { count = 0 }
+  cuts[ev.session_id] = c
+  c.note = nil
+  if ev.ended ~= "length" or c.count >= (tonumber(bone.config.cut_retries) or 0) then
+    return
+  end
+  c.note = cut_note(ev.reasoning)
+  return { reasoning = "" }
+end)
+
+bone.hook("settle", function(ev)
+  local c = cuts[ev.session_id]
+  if not ev.ended or not c or not c.note then
+    return
+  end
+  local note = c.note
+  c.note, c.count = nil, c.count + 1
+  return { continue = note, source = "bone" }
+end)
+
+bone.hook("turn_end", function(ev)
+  cuts[ev.session_id] = nil
+end)

@@ -17,7 +17,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::Inner;
 use crate::config::CoreConfig;
-use crate::provider::{CompletionRequest, Delta};
+use crate::provider::{Completion, CompletionRequest, Delta};
 use crate::runtime::Runtime;
 use crate::session::{SessionHandle, UsageRecord};
 use crate::tools::{ProcessView, ToolContext, ToolSpec, parse_args};
@@ -443,7 +443,7 @@ impl Turn<'_> {
                 .hydrate(messages)
                 .map_err(Stop::Failed)?;
             let mut writing_from;
-            let completion = loop {
+            let (completion, ended) = loop {
                 if !self.rt.supports_images(served.0.as_deref(), has_images) {
                     return Err(Stop::Failed(
                         "this model does not support images; select a vision model".into(),
@@ -497,7 +497,7 @@ impl Turn<'_> {
                         .ok()
                 };
                 match result {
-                    Some(Ok(c)) => break c,
+                    Some(Ok(c)) => break (c, None),
                     Some(Err(e))
                         if text.is_empty()
                             && reasoning.is_empty()
@@ -541,6 +541,14 @@ impl Turn<'_> {
                         }
                         self.or_cancel(tokio::time::sleep(Duration::from_millis(ms)))
                             .await?;
+                    }
+                    Some(Err(e)) if e.2.is_some() => {
+                        let partial = Completion {
+                            content: text,
+                            reasoning,
+                            ..Default::default()
+                        };
+                        break (partial, e.2.map(|kind| (kind, e.0)));
                     }
                     interrupted => {
                         if !text.is_empty() || !reasoning.is_empty() {
@@ -589,7 +597,8 @@ impl Turn<'_> {
                 completion.reasoning,
                 completion.tool_calls,
             );
-            let ev = json!({ "session_id": self.session_id, "content": content, "reasoning": reasoning, "tool_calls": calls, "usage": completion.usage, "response": completion.response });
+            let ended_as = ended.as_ref().map(|(kind, _)| *kind);
+            let ev = json!({ "session_id": self.session_id, "content": content, "reasoning": reasoning, "tool_calls": calls, "usage": completion.usage, "response": completion.response, "ended": ended_as });
             if let Some(ev) = self.turn_hooks("message", ev).await? {
                 content = ev["content"].as_str().unwrap_or_default().to_owned();
                 reasoning = ev["reasoning"].as_str().unwrap_or_default().to_owned();
@@ -598,7 +607,8 @@ impl Turn<'_> {
                 })?;
             }
             overflowed = false;
-            let retry = !retried_empty && calls.is_empty() && content.trim().is_empty();
+            let retry =
+                !retried_empty && ended.is_none() && calls.is_empty() && content.trim().is_empty();
             retried_empty = retry;
             let reply =
                 (!retry && calls.is_empty() && self.has_hook("settle")).then(|| content.clone());
@@ -627,7 +637,7 @@ impl Turn<'_> {
                 if let Some(reply) = reply
                     && continued < MAX_SETTLE
                     && !self.session.lock().unwrap().has_steer()
-                    && self.settle(reply, continued).await?
+                    && self.settle(reply, continued, ended_as).await?
                 {
                     continued += 1;
                     continue;
@@ -635,6 +645,9 @@ impl Turn<'_> {
                 let mut s = self.session.lock().unwrap();
                 if s.has_steer() {
                     continue;
+                }
+                if let Some((_, why)) = ended {
+                    return Err(Stop::Failed(why));
                 }
                 if let Some(a) = &mut s.active {
                     a.closing = true;
@@ -744,12 +757,18 @@ impl Turn<'_> {
         }
     }
 
-    async fn settle(&self, content: String, continued: u32) -> Result<bool, Stop> {
+    async fn settle(
+        &self,
+        content: String,
+        continued: u32,
+        ended: Option<&str>,
+    ) -> Result<bool, Stop> {
         let ev = json!({
             "session_id": self.session_id,
             "turn_id": self.turn_id,
             "content": content,
             "continued": continued,
+            "ended": ended,
         });
         let Some(ev) = self.safe_hooks("settle", ev).await? else {
             return Ok(false);

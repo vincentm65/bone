@@ -422,7 +422,11 @@ impl Accumulator {
             _ => "",
         };
         if !why.is_empty() {
-            return Err(ProviderError::new(why.into()));
+            let e = ProviderError::new(why.into());
+            return Err(match self.stop_reason.as_deref() {
+                Some("max_tokens") => e.ended("length"),
+                _ => e,
+            });
         }
         let mut items = Vec::new();
         let mut tool_calls = Vec::new();

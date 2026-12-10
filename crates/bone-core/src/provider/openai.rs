@@ -232,7 +232,11 @@ pub(super) async fn send(
                 let response = http_response(&resp);
                 let text = resp.text().await.unwrap_or_default();
                 capture.chunk(format!("HTTP {status}\n{text}\n").as_bytes());
-                let err = ProviderError(format!("HTTP {status}: {}", text.trim()), Some(response));
+                let err = ProviderError(
+                    format!("HTTP {status}: {}", text.trim()),
+                    Some(response),
+                    None,
+                );
                 if !(status.as_u16() == 429 || status.is_server_error()) {
                     return Err(err);
                 }
@@ -576,7 +580,11 @@ impl Accumulator {
             None if !done => "the stream ended before the response completed",
             _ => return Ok(()),
         };
-        Err(ProviderError::new(why.into()))
+        let e = ProviderError::new(why.into());
+        Err(match self.finish_reason.as_deref() {
+            Some("length") => e.ended("length"),
+            _ => e,
+        })
     }
 
     fn finish(self, model: &str) -> Completion {

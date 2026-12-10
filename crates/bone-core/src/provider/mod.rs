@@ -48,11 +48,19 @@ pub struct HttpResponse {
 
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
-pub struct ProviderError(pub String, pub Option<HttpResponse>);
+pub struct ProviderError(
+    pub String,
+    pub Option<HttpResponse>,
+    pub Option<&'static str>,
+);
 
 impl ProviderError {
     pub fn new(message: String) -> Self {
-        Self(message, None)
+        Self(message, None, None)
+    }
+
+    pub fn ended(self, kind: &'static str) -> Self {
+        Self(self.0, self.1, Some(kind))
     }
 }
 
