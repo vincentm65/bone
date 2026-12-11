@@ -744,10 +744,8 @@ local function file_label(name, path, summary)
 end
 
 local function shell_label(args)
-  local action = args.action or "run"
-  if action ~= "run" then
-    return { { { "shell", "ToolName" }, { " " .. action .. (args.id and " " .. args.id or ""), "ToolArgs" } } }
-  end
+  local job = td.shell_action(args)
+  if job then return { { { "shell", "ToolName" }, { " " .. job, "ToolArgs" } } } end
   local out = {}
   for _, l in ipairs(lines(args.command or "")) do
     if trim(l) ~= "" then

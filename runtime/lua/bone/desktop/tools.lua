@@ -43,6 +43,7 @@ end
 
 local function target(item, max)
   local a = args_of(item)
+  if item.name == "shell" and td.shell_action(a) then return td.shell_action(a) end
   if not td.hints(item.name).title then
     for _, k in ipairs(KEYS) do
       if type(a[k]) == "string" and a[k] ~= "" then

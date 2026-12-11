@@ -293,6 +293,11 @@ function M.phrase(name, args, n, running, bare)
   return phrase
 end
 
+function M.shell_action(args)
+  local action = type(args) == "table" and args.action
+  return type(action) == "string" and action ~= "run" and action .. (args.id and " " .. tostring(args.id) or "") or nil
+end
+
 function M.plural(n, noun)
   return n .. " " .. noun .. (n == 1 and "" or "s")
 end
