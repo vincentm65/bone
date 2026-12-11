@@ -474,7 +474,9 @@ local function agent_card(item, expanded, width, spec)
   end
   local more = not expanded and #under > 0 and icons.node("chevron_right", { size = 12, hl = "Dim" }) or nil
   local lead = lead_slot(state_icon(state == "running", state == "failed"))
-  return { frame(line(lead, title, meta, expanded, more), under) }
+  local head = line(lead, title, meta, expanded, more)
+  if a then head.on_click = function() bone.api.open_session(a.id) end end
+  return { frame(head, under) }
 end
 
 local function card(item, expanded, width)

@@ -455,3 +455,30 @@ async fn running_subagents_and_timers_survive_gui_reload_and_reopen() {
     )
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn clicking_an_agent_in_the_chat_opens_its_chat() {
+    let bone = base()
+        .core_lua(ASYNC_SUBAGENT_TOOL)
+        .reply(Reply::call(
+            "subagent",
+            json!({"task": "Audit auth", "name": "alpha"}),
+        ))
+        .reply(Reply::text("Done here."))
+        .reply(Reply::text("Done there."))
+        .start()
+        .await;
+
+    let mut gui = bone.gui().await;
+    gui.send("launch one");
+    gui.wait_lua(
+        "(function() for _, a in ipairs(require('bone.background').rows('agents')) do if a.status == 'done' then return true end end return false end)()",
+    )
+    .await;
+    let agent = gui.eval("require('bone.background').rows('agents')[1].id");
+    gui.click_text("Agent  Audit auth");
+    gui.wait_state("the agent's chat to open", |g| {
+        g.chats[g.current].session_id() == Some(agent.as_str())
+    })
+    .await;
+}
