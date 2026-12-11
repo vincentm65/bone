@@ -55,7 +55,7 @@ another.
 
 The current capability names include `core.config`, `core.tools`,
 `core.hooks`, `core.providers`, `core.jobs`, `core.http_stream`, `core.ask`,
-`core.health`, `core.ready`, `core.reload`, `core.hooks.system`, `core.hooks.context`, `core.hooks.errors`, `core.hooks.stream`, `core.hooks.session`, `core.hooks.settle`, `core.hooks.compact`, `core.hooks.tools` (`tool_output`, `tool_end`), `core.hooks.response`, `core.session_write`, `core.queue`, `core.model`, `core.mcp`, `core.rpc`, `plugins.state` (core and frontends), and, in the TUI, `plugins.lifecycle`, `tui.model`, `tui.rpc`, `tui.keymaps`, `tui.input`, `tui.events`,
+`core.health`, `core.ready`, `core.reload`, `core.hooks.system`, `core.hooks.context`, `core.hooks.errors`, `core.hooks.stream`, `core.hooks.session`, `core.hooks.settle`, `core.hooks.compact`, `core.hooks.tools` (`tool_output`, `tool_end`), `core.hooks.response`, `core.session_write`, `core.session_cancel`, `core.queue`, `core.model`, `core.mcp`, `core.rpc`, `plugins.state` (core and frontends), and, in the TUI, `plugins.lifecycle`, `tui.model`, `tui.rpc`, `tui.keymaps`, `tui.input`, `tui.events`,
 `tui.local_events`, `tui.commands`, `tui.command_specs`, `tui.options`,
 `tui.dynamic_options`, `tui.request`, `tui.prompt`, `tui.prompt_edit`, `tui.chat`, `tui.chat_data`, `tui.windows`,
 `tui.panels`, `tui.regions`, `tui.views`, `tui.pickers`, `tui.themes`, `tui.jobs`, `jobs.streaming` and
@@ -380,9 +380,10 @@ local info = bone.session.create({
 local r, err = bone.session.run(info.session_id, "Find every caller of panel_at")
 -- r = { session_id, turn_id, text (the final answer), outcome = { status, message? } }
 -- status "unknown": the turn ended but its outcome was lost (events fell behind)
+bone.session.cancel(info.session_id)            -- true, or false if no turn was running or it was already ending
 ```
 
-`create` emits `session/created`; with an `owner`, clients show the session as the owner's sub-agent (the TUI lists it above the prompt and opens it on a click). `run` starts a turn on an idle session and waits for it without blocking anything else, so several can run at once (a tool registered with `parallel = true`). Cancelling the calling turn cancels this one. The catalog's `subagent` plugin is built on these. A sub-agent's turns, however they start, run on the configuration of its nearest owner that is mid-turn, so a reload never moves an agent away from the Lua waiting on it; other sessions start on the current one.
+`create` emits `session/created`; with an `owner`, clients show the session as the owner's sub-agent (the TUI lists it above the prompt and opens it on a click). `run` starts a turn on an idle session and waits for it without blocking anything else, so several can run at once (a tool registered with `parallel = true`). Cancelling the calling turn cancels this one. `cancel` cancels the turn running on a session the way `turn/cancel` does (capability `core.session_cancel`): the transcript keeps what the turn did, and a `run` waiting on it returns with status `"cancelled"`. The catalog's `subagent` plugin is built on these. A sub-agent's turns, however they start, run on the configuration of its nearest owner that is mid-turn, so a reload never moves an agent away from the Lua waiting on it; other sessions start on the current one.
 
 `append` adds a message the model sees from the next call on. `compact` replaces the transcript: the session file keeps every earlier record behind a checkpoint, the session loads from the newest checkpoint, and turn ids keep counting. While a turn runs, the transcript can only change between model calls: in `turn_start`, `system`, `context`, `request` and `request_error` hooks, or after the turn (`turn_end`); elsewhere (a tool, a `tool_call` hook) the call fails, so a message never lands between tool calls and their results. Clients get a `session/updated` event and load the session again. To keep a long session within the model's context without rewriting it, use the core's compaction (`bone.config.compact`) instead; `compact` here replaces the transcript for good and drops a compaction summary.
 

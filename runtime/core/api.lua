@@ -214,7 +214,10 @@ end
 ---                                      outcome = { status, message? } }, text
 ---                                      being the final answer. Cancelling the
 ---                                      calling turn cancels this one.
---- During a turn the last two only work between model calls (system,
+---   bone.session.cancel(id)            cancel the turn running on it, as
+---                                      turn/cancel: true, or false if none was
+---                                      running or it was already ending.
+--- During a turn append and compact only work between model calls (system,
 --- context, request and request_error hooks, and turn_start) or after it
 --- (turn_end); clients get a session/updated event.
 bone.session = {}
@@ -266,6 +269,10 @@ function bone.session.run(id, text)
   end
   assert(type(id) == "string" and type(text) == "string", "bone.session.run(id, text)")
   return wait({ session_run = { id = id, text = text } })
+end
+function bone.session.cancel(id)
+  assert(type(id) == "string", "bone.session.cancel(id)")
+  return session_op("cancel", id)
 end
 
 --- A session's message queue (as queue/add and friends; clients see the

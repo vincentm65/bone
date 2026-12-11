@@ -73,6 +73,7 @@ static CORE_CAPABILITIES: &[&str] = &[
     "core.hooks.tools",
     "core.hooks.response",
     "core.session_write",
+    "core.session_cancel",
     "core.queue",
     "core.model",
     "core.mcp",

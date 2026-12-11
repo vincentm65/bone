@@ -1240,6 +1240,51 @@ async fn cancelling_a_turn_cancels_its_child_sessions() {
     assert!(ended.contains(&(h.session_id.clone(), TurnOutcome::Cancelled)));
 }
 
+#[tokio::test]
+async fn core_lua_can_cancel_a_child_turn_and_the_parent_goes_on() {
+    let lua = format!(
+        "{CHILD_TOOL}\nbone.rpc.register(\"stop\", function(args) return bone.session.cancel(args.id) end)"
+    );
+    let mut h = Harness::with_lua(
+        &lua,
+        vec![
+            calls(&[("c1", "child", json!({}))]),
+            Step::Hang("halfway".into()),
+            text("done"),
+        ],
+    )
+    .await;
+    h.start("go").await;
+    let child = h.child_created().await.session_id;
+    h.until::<MessageDelta>().await;
+    async fn stop(h: &Harness, id: &str) -> Value {
+        h.call::<LuaCall>(LuaCallParams {
+            name: "stop".into(),
+            args: json!({ "id": id }),
+            session_id: None,
+            cwd: None,
+        })
+        .await
+        .unwrap()
+    }
+    assert_eq!(stop(&h, &child).await, json!(true));
+    let mut ended = Vec::new();
+    while ended.len() < 2 {
+        let f = h.until::<TurnFinished>().await;
+        ended.push((f.session_id, f.outcome));
+    }
+    assert_eq!(
+        ended,
+        [
+            (child.clone(), TurnOutcome::Cancelled),
+            (h.session_id.clone(), TurnOutcome::Completed),
+        ]
+    );
+    assert_eq!(stop(&h, &child).await, json!(false));
+    let t = h.transcript().await;
+    assert_eq!(tool_result(&t[2]).0, "cancelled:halfway|c1", "{t:#?}");
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn mcp_tools_reach_the_model_and_survive_reloads() {

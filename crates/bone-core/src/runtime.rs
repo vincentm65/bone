@@ -620,6 +620,11 @@ impl Host {
                 return serde_json::to_value(&session.lock().unwrap().info)
                     .map_err(|e| e.to_string());
             }
+            "cancel" => {
+                let s = session.lock().unwrap();
+                let a = (s.active.as_ref()).filter(|a| !a.closing && !a.cancel.is_cancelled());
+                return Ok(json!(a.map(|a| a.cancel.cancel()).is_some()));
+            }
             "cd" => {
                 let dir = spec["cwd"].as_str().ok_or("a directory is needed")?;
                 let info = inner.session_cd(id, dir).map_err(|e| e.message)?;
