@@ -738,7 +738,7 @@ const TABLE_WIDTHS: &str = r#"(function()
       end
       assert(n <= width, n .. ' > ' .. width)
     end
-    text = text:gsub('%s', ''):gsub('@BAR@', '')
+    text = text:gsub('%s', ''):gsub('\226[\148\149].', '')
     for ch in ('abcdefghij@CJK@link<https://example.com>z'):gmatch('[%z\1-\127\194-\244][\128-\191]*') do
       local pos = assert(text:find(ch, 1, true), text)
       text = text:sub(1, pos - 1) .. text:sub(pos + #ch)
@@ -761,7 +761,7 @@ async fn markdown_tables_wrap_instead_of_clipping() {
         "| **abcdefghij** | {CJK} | [link](https://example.com) |\n|---|:---:|---:|\n| z |"
     );
     let bone = Bone::setup().reply(Reply::text(&table)).start().await;
-    let mut tui = bone.tui_sized(24, 20).await;
+    let mut tui = bone.tui_sized(24, 30).await;
     tui.send("go");
     let screen = tui.wait_text("Worked for").await;
     let table: Vec<&str> = screen
@@ -775,9 +775,7 @@ async fn markdown_tables_wrap_instead_of_clipping() {
     assert!(table.iter().any(|l| l.contains('\u{2502}')), "{screen}");
     assert!(table.iter().filter(|l| l.contains('\u{2502}')).count() > 3);
 
-    let lua = TABLE_WIDTHS
-        .replace("@CJK@", CJK)
-        .replace("@BAR@", "\u{2502}");
+    let lua = TABLE_WIDTHS.replace("@CJK@", CJK);
     assert_eq!(tui.eval(&lua), "ok");
 }
 

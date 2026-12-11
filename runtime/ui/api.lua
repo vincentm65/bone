@@ -1538,7 +1538,7 @@ local function md_table(b, width, indent)
       w[c] = math.max(w[c] or 2, n)
     end
   end
-  local budget = width - bone.text.width(indent) - math.max(0, #w - 1) * 3
+  local budget = width - bone.text.width(indent) - math.max(0, #w - 1) * 3 - 4
   local stacked = budget < #w * 2
   if not stacked then
     local total = 0
@@ -1551,6 +1551,13 @@ local function md_table(b, width, indent)
       w[widest], total = w[widest] - 1, total - 1
     end
   end
+  local skip = bone.text.width(indent)
+  local function rule(l, m, r)
+    local parts = {}
+    for c = 1, #w do parts[c] = string.rep("─", w[c] + 2) end
+    return { { indent, "Normal" }, { l .. table.concat(parts, m) .. r, "Dim" }, copy = { skip = skip } }
+  end
+  if not stacked then out[1] = rule("╭", "┬", "╮") end
   for i, row in ipairs(b.rows) do
     local hl = b.header and i == 1 and "MdTableHeader" or "MdTable"
     local cells, height = {}, 1
@@ -1567,7 +1574,7 @@ local function md_table(b, width, indent)
       if i < #b.rows then out[#out + 1] = {} end
     else
       for r = 1, height do
-        local line = { { indent, "Normal" }, copy = { skip = bone.text.width(indent) } }
+        local line = { { indent, "Normal" }, { "│ ", "Dim" }, copy = { skip = skip } }
         for c = 1, #w do
           local spans, n = cells[c][r] or {}, 0
           for _, s in ipairs(spans) do n = n + bone.text.width(s[1]) end
@@ -1577,10 +1584,11 @@ local function md_table(b, width, indent)
           line[#line + 1] = { string.rep(" ", left), hl }
           append(line, spans)
           line[#line + 1] = { string.rep(" ", pad - left), hl }
-          if c < #w then line[#line + 1] = { " │ ", "Dim" } end
+          line[#line + 1] = { c < #w and " │ " or " │", "Dim" }
         end
         out[#out + 1] = line
       end
+      out[#out + 1] = i < #b.rows and rule("├", "┼", "┤") or rule("╰", "┴", "╯")
     end
   end
   return out
