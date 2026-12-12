@@ -496,8 +496,8 @@ async fn the_hooks_page_lists_every_hook_and_where_it_was_added() {
     tui.send("/config");
     tui.wait_text("General").await;
     tui.press("shift+tab");
-    tui.wait_text("SYSTEM").await;
-    for _ in 0..12 {
+    tui.wait_text("MESSAGE").await;
+    for _ in 0..14 {
         tui.press("down");
     }
     let screen = tui.wait_text("plugins/guard/core.lua:1").await;

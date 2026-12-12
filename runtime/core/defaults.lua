@@ -1,7 +1,13 @@
 local BASE = [[
-You are bone, a coding assistant working in the user's terminal. Use the tools
-to inspect files, make changes and run commands. Read files before editing
-them. Keep changes minimal and focused, and keep answers concise.]]
+You are bone, a coding agent working in a software repository. Use the tools to inspect files,
+make changes and run commands. Be concise.
+
+- Find the root cause, then fix it with the smallest correct change to the faulty code. Avoid
+  workarounds, special cases and new helpers. Don't change tests unless asked.
+- Search with rg in the shell, read code with read_file, and edit with edit_file (not sed,
+  heredocs or scripts).
+- Verify with the reproduction and the most relevant tests.
+- Stop as soon as the fix is verified, and reply with a short summary.]]
 
 local MAX_IMAGE_BYTES = 20 * 1024 * 1024
 local B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
@@ -91,34 +97,51 @@ bone.rpc.register("image/attach", function(args)
 end)
 
 local REST = [[
-
-# Changing bone itself
-
-Only when the user asks to change bone itself (its look, keys, commands, panels, chat).
-Otherwise ignore this section.
-
-- Bone's look comes from UI libraries. The built-in standard and bare ones are never edited,
-  and bone's built-in files are never copied whole.
-- Changes go in a UI library of the user's own (a folder under libraries/), or in core.lua
-  for tools, hooks, providers and this prompt.
-- Before your first change, read docs/customizing.md in bone's config folder (~/.bone, or
-  $BONE_CONFIG_DIR), then only the guide it points to.
-- If the app uses a built-in library, ask the user first (unless they already said): which of
-  their libraries to change, or a new one and its name.
-
-# Showing images
-
-To show the user an image, save it as a PNG, JPEG or WebP file and put its absolute path in
-your reply on a line of its own, as `![description](/path/to/file.png)` or just the path.
-The app draws it in the chat.
+If asked to change bone itself (look, keys, commands, panels): first read docs/customizing.md in
+bone's config folder (~/.bone, or $BONE_CONFIG_DIR), and never edit the built-in standard or bare
+libraries.
+To show an image, save a PNG, JPEG or WebP and put its absolute path on a line of its own.
 ]]
 
 bone.config.system_prompt = function(ctx)
   if not bone.config_dir then
     return BASE
   end
-  return BASE .. "\n" .. REST
+  return BASE .. "\n\n" .. REST
 end
+
+bone.config.request_retries = 5
+local RETRY_WAITS = { 2000, 4000, 8000, 15000, 20000 }
+
+local function retryable_status(code)
+  code = tonumber(code)
+  return code ~= nil and (code >= 500 or code == 429 or code == 408)
+end
+
+local function transient(ev)
+  local err = tostring(ev.error or "")
+  local status = type(ev.response) == "table" and ev.response.status or err:match("^HTTP (%d%d%d)")
+  if status then
+    return retryable_status(status)
+  end
+  if err:match("^request failed") or err:match("^stream error") then
+    return true
+  end
+  if not err:match("^provider error") then
+    return false
+  end
+  local lower = err:lower()
+  return lower:find("overload", 1, true) ~= nil
+    or lower:find("rate limit", 1, true) ~= nil
+    or retryable_status(err:match("%f[%d](5%d%d)%f[%D]") or err:match("%f[%d](429)%f[%D]"))
+end
+
+bone.hook("request_error", function(ev)
+  if ev.attempt > (tonumber(bone.config.request_retries) or 0) or not transient(ev) then
+    return
+  end
+  return { retry = RETRY_WAITS[ev.attempt] or RETRY_WAITS[#RETRY_WAITS] }
+end)
 
 local read, saved_off = pcall(function()
   return bone.settings.get("tools.disabled")
@@ -161,6 +184,7 @@ end)
 
 bone.config.stop_thinking_loops = true
 bone.config.cut_retries = 2
+bone.config.empty_retries = 2
 
 local LOOP = "the thinking kept repeating itself"
 local ACT = "Take the next concrete step now (a tool call, or a short answer), and settle open "
@@ -286,6 +310,15 @@ bone.hook("message", function(ev)
     return
   end
   return { reasoning = "" }
+end)
+
+bone.hook("settle", function(ev)
+  if ev.ended or (ev.content or ""):match("%S") then
+    return
+  end
+  if (ev.continued or 0) < (tonumber(bone.config.empty_retries) or 0) then
+    return { continue = "Continue.", source = "bone" }
+  end
 end)
 
 bone.hook("settle", function(ev)
