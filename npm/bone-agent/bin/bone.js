@@ -2,6 +2,7 @@
 
 const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 
 const packages = {
@@ -74,22 +75,30 @@ if (args[0] === 'desktop') {
 }
 
 if (gui) {
+  const log = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'bone-gui-')), 'stderr.log');
+  const errors = fs.openSync(log, 'w');
   const child = spawn(guiBin, args, {
     detached: true,
-    stdio: 'ignore',
+    stdio: ['ignore', 'ignore', errors],
     env: { ...process.env, BONE_INSTALL_KIND: 'npm' }
   });
+  fs.closeSync(errors);
   child.on('error', (e) => {
     console.error(e.message);
     process.exit(1);
   });
-  child.on('spawn', () => {
+  child.on('exit', (code, signal) => {
+    if (code === 0) return;
+    console.error(fs.readFileSync(log, 'utf8').trim() || `bone-gui exited with ${code ?? signal}`);
+    process.exit(1);
+  });
+  setTimeout(() => {
     child.unref();
     if (!require('./desktop').installed()) {
       console.log(`Opening the desktop app. Run \`bone desktop\` to add it to ${require('./desktop').where()}.`);
     }
     process.exit(0);
-  });
+  }, 1500);
   return;
 }
 
