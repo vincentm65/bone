@@ -31,7 +31,9 @@ use std::time::{Duration, Instant};
 use bone_proto::Connection;
 use bone_proto::client::{Client, EventStream as ServerEvents};
 use bone_proto::methods::{Empty, SettingsGet};
-use crossterm::event::{Event, EventStream, KeyCode, KeyEventKind, MouseButton, MouseEventKind};
+use crossterm::event::{
+    Event, EventStream, KeyCode, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
+};
 use futures_util::StreamExt;
 use tokio::sync::mpsc;
 use tokio::time::sleep_until;
@@ -370,6 +372,12 @@ fn paste_text(events: &[Event]) -> Option<String> {
         };
         if k.kind == KeyEventKind::Release {
             continue;
+        }
+        if k.modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+            && k.modifiers != KeyModifiers::CONTROL | KeyModifiers::ALT
+        {
+            return None;
         }
         presses += 1;
         match k.code {

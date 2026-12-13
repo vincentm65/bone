@@ -98,6 +98,30 @@ fn paste_text_turns_a_burst_with_enter_into_pasted_lines() {
             Some("a\rb"),
         ),
         (vec![press(Enter), press(Char('x'))], Some("\rx")),
+        (
+            vec![
+                press(Enter),
+                Event::Key(KeyEvent::new(Char('c'), KeyModifiers::CONTROL)),
+            ],
+            None,
+        ),
+        (
+            vec![
+                press(Enter),
+                Event::Key(KeyEvent::new(Char('x'), KeyModifiers::ALT)),
+            ],
+            None,
+        ),
+        (
+            vec![
+                press(Enter),
+                Event::Key(KeyEvent::new(
+                    Char('@'),
+                    KeyModifiers::CONTROL | KeyModifiers::ALT,
+                )),
+            ],
+            Some("\r@"),
+        ),
     ];
     for (events, want) in cases {
         assert_eq!(paste_text(&events).as_deref(), want, "{events:?}");
