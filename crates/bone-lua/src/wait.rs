@@ -26,7 +26,7 @@ async fn system(cmd: &str, spec: &Json) -> Result<Json, String> {
             }
         }
     }
-    let mut c = tokio::process::Command::from(crate::sys::shell(cmd));
+    let mut c = tokio::process::Command::from(crate::sys::shell(cmd, spec["stdin"].is_string()));
     crate::sys::new_group(c.as_std_mut());
     c.stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())

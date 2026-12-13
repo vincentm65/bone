@@ -524,7 +524,10 @@ async fn run_job(
         Ok(fds) => fds,
         Err(error) => return fail(error.to_string()).await,
     };
-    let mut cmd = tokio::process::Command::from(bone_lua::sys::shell(&command));
+    let mut cmd = tokio::process::Command::from(bone_lua::sys::shell(
+        &command,
+        !matches!(stdin, Stdin::Null),
+    ));
     bone_lua::sys::new_group(cmd.as_std_mut());
     cmd.current_dir(cwd)
         .stdin(if matches!(stdin, Stdin::Null) {

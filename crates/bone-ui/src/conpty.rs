@@ -18,7 +18,7 @@ fn size(rows: u16, cols: u16) -> PtySize {
 fn builder(spec: &Spec) -> CommandBuilder {
     let mut b = match &spec.command {
         Command::Shell(s) => {
-            let std = bone_lua::sys::shell(s);
+            let std = bone_lua::sys::shell(s, true);
             let mut b = CommandBuilder::new(std.get_program());
             for a in std.get_args() {
                 b.arg(a);

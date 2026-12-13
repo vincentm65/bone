@@ -1493,7 +1493,7 @@ fn install_helpers(lua: &Lua, dir: &Path, streams: &Arc<Streams>) -> mlua::Resul
     bone.set(
         "_system_sync",
         lua.create_function(|lua, (cmd, opts): (String, Option<Table>)| {
-            let mut c = bone_lua::sys::shell(&cmd);
+            let mut c = bone_lua::sys::shell(&cmd, false);
             c.stdin(std::process::Stdio::null());
             if let Some(cwd) = opts
                 .map(|o| o.get::<Option<String>>("cwd"))

@@ -15,9 +15,10 @@ pub fn hide_window(cmd: &mut Command) {
     let _ = cmd;
 }
 
-pub fn shell(script: &str) -> Command {
+pub fn shell(script: &str, interactive: bool) -> Command {
     #[cfg(unix)]
     {
+        let _ = interactive;
         let mut c = Command::new("bash");
         c.arg("-c").arg(script);
         c
@@ -26,13 +27,9 @@ pub fn shell(script: &str) -> Command {
     {
         let mut c = Command::new(powershell());
         hide_window(&mut c);
-        c.args([
-            "-NoLogo",
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            script,
-        ]);
+        c.args(["-NoLogo", "-NoProfile"])
+            .args((!interactive).then_some("-NonInteractive"))
+            .args(["-Command", script]);
         c
     }
 }

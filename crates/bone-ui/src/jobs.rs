@@ -367,7 +367,10 @@ async fn run(id: u64, spec: Spec, mut ctl: mpsc::UnboundedReceiver<Ctl>, sink: S
         return crate::conpty::run(id, spec, ctl, sink).await;
     }
     let mut cmd = match &spec.command {
-        Command::Shell(s) => tokio::process::Command::from(bone_lua::sys::shell(s)),
+        Command::Shell(s) => tokio::process::Command::from(bone_lua::sys::shell(
+            s,
+            !matches!(spec.stdin, Stdin::Null),
+        )),
         Command::Argv(argv) => {
             let mut c = tokio::process::Command::new(bone_lua::sys::program(&argv[0]));
             bone_lua::sys::hide_window(c.as_std_mut());
