@@ -24,13 +24,22 @@ if (!packageName) {
 if (args[0] === 'update') {
   console.log('Updating bone through npm...');
   const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+  const shell = process.platform === 'win32';
   const update = spawnSync(npm, ['install', '-g', 'bone-agent@latest'], {
     stdio: 'inherit',
-    shell: process.platform === 'win32'
+    shell
   });
   if (update.error) {
     console.error(update.error.message);
     process.exit(1);
+  }
+  const root = spawnSync(npm, ['root', '-g'], { encoding: 'utf8', shell }).stdout.trim();
+  if (update.status !== 0) {
+    try {
+      fs.accessSync(root, fs.constants.W_OK);
+    } catch {
+      console.error(`npm can't write to ${root}; run \`sudo npm i -g bone-agent@latest\` or set an npm prefix you own: https://docs.npmjs.com/resolving-eacces-permissions-errors-when-installing-packages-globally`);
+    }
   }
   process.exit(update.status ?? 1);
 }
