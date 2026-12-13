@@ -101,5 +101,4 @@ cargo clippy --workspace --all-targets
 - After an intended wire change, refresh the protocol golden files with `UPDATE_GOLDEN=1 cargo test -p bone-proto --test golden`.
 - The end-to-end TUI tests: `cargo test -p bone --test tui`.
 - Image tests: `cargo test -p bone --test images`. On an isolated desktop, `cargo test -p bone --test images -- --ignored` adds native clipboard coverage; set `BONE_TEST_SCREENSHOT` to a captured PNG to use its pixels, or `BONE_TEST_BINARY` to a release executable to test that build. These ignored tests replace and clear the clipboard on the display they run on.
-- Windows shell checks: `cargo test -p bone-core native_windows_shell`. Run `cargo test -p bone-core native_windows_shell_pty -- --ignored` on native Windows to validate ConPTY; Wine cannot validate its child console output.
 - `scripts/dist.sh` builds `dist/bone-<version>-<target>.tar.gz`.

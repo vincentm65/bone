@@ -163,7 +163,7 @@ Configuration lives in `~/.bone/` (or `$BONE_CONFIG_DIR`); sessions are saved in
 
 **Updates.** When bone starts it checks, in the background, for a newer bone and for updated catalog plugins. Installed from npm, it asks to update (bone first, then plugins) and then to restart; on Windows, quit and run `bone update`. Built from a git checkout, it says how many commits it is behind `origin/main` (update with `git pull && scripts/install.sh`). A plugin that needs a newer bone is not offered, or installed by `/catalog`, until bone is updated. "Skip this version" stops asking about that update; `update.check = false` in settings turns the check off.
 
-On Windows, `--listen` and `--connect` use `\\.\pipe\bone3-<USERNAME>` by default (or the named-pipe path you provide). Only the current user can connect. Shell commands run in PowerShell (`pwsh` if installed, otherwise Windows PowerShell 5.1), and background jobs use ConPTY.
+On Windows, `--listen` and `--connect` use `\\.\pipe\bone3-<USERNAME>` by default (or the named-pipe path you provide). Only the current user can connect. Shell commands run in PowerShell (`pwsh` if installed, otherwise Windows PowerShell 5.1), and background jobs use pipes; only pty jobs (`bone.job{pty=true}`) and terminal panes use ConPTY.
 
 ## Desktop shortcut
 
@@ -180,6 +180,6 @@ scripts/install.sh --name bone  # install as `bone` instead
 
 Or `cargo build --release` and run `target/release/bone`. The desktop app is built in by default; add `--no-default-features` for a TUI-only binary.
 
-**Windows.** Build with `cargo build --release` in a Rust/C toolchain terminal and run `target/release/bone.exe`. Shell tools use PowerShell (`pwsh` if installed, otherwise Windows PowerShell 5.1); live shell jobs use ConPTY (Windows 10 version 1809 or newer). The default config directory is `%USERPROFILE%\.bone`.
+**Windows.** Build with `cargo build --release` in a Rust/C toolchain terminal and run `target/release/bone.exe`. Shell tools use PowerShell (`pwsh` if installed, otherwise Windows PowerShell 5.1); background jobs use pipes, and only pty jobs and terminal panes use ConPTY (Windows 10 version 1809 or newer). The default config directory is `%USERPROFILE%\.bone`.
 
 **Android/Termux.** Use Clang with its compiler runtime installed. The build finds and links Clang's builtins archive for LuaJIT's instruction-cache flush on its own; no extra `RUSTFLAGS` are needed. For cross builds, set the Android C compiler through `CC_<target>` (for example `CC_aarch64_linux_android`) and the Rust linker as usual. Select Android API 23 or newer for the shell tool's `openpty` support.
