@@ -1127,7 +1127,7 @@ fn start_resident(resident: bool) -> Option<(Unlink, tokio::sync::mpsc::Unbounde
     if resident {
         use std::os::unix::fs::PermissionsExt;
         let listener = bind_gui_socket()?;
-        let _ = std::fs::set_permissions(gui_socket_path(), std::fs::Permissions::from_mode(0o600));
+        std::fs::set_permissions(gui_socket_path(), std::fs::Permissions::from_mode(0o600)).ok()?;
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         std::thread::spawn(move || serve_gui_socket(listener, tx));
         return Some((Unlink(gui_socket_path()), rx));
