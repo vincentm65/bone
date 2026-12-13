@@ -77,7 +77,9 @@ if (args[0] === 'desktop') {
 }
 
 if (gui) {
-  const log = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'bone-gui-')), 'stderr.log');
+  const dir = process.env.BONE_CONFIG_DIR || path.join(os.homedir(), '.bone');
+  fs.mkdirSync(dir, { recursive: true });
+  const log = path.join(dir, 'gui-stderr.log');
   const errors = fs.openSync(log, 'w');
   const child = spawn(guiBin, args, {
     detached: true,
