@@ -5,15 +5,9 @@ pub fn shell_name() -> &'static str {
     if cfg!(windows) { "PowerShell" } else { "bash" }
 }
 
-static NO_CONSOLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-pub fn set_no_console() {
-    NO_CONSOLE.store(true, std::sync::atomic::Ordering::Relaxed);
-}
-
 pub fn hide_window(cmd: &mut Command) {
     #[cfg(windows)]
-    if NO_CONSOLE.load(std::sync::atomic::Ordering::Relaxed) {
+    {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         std::os::windows::process::CommandExt::creation_flags(cmd, CREATE_NO_WINDOW);
     }

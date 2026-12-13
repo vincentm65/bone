@@ -168,9 +168,6 @@ fn npm_install_kind() {
 fn main() -> ExitCode {
     default_home();
     npm_install_kind();
-    if cfg!(all(windows, feature = "windowed")) {
-        bone_lua::sys::set_no_console();
-    }
     tune_malloc();
     time_locale();
     if std::env::args_os().len() == 2
