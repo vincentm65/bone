@@ -338,7 +338,8 @@ function M.header(session, width)
     end
     local menu = widgets.surface({
       id = "chat-menu", transition = style.appear(-6),
-      position = "absolute", right = bar.padding[2] - 4, top = bar.height - 4,
+      position = "absolute", right = bar.padding[2] - 4,
+      top = bar.height - 4 + (bone.gui.window_info().titlebar and not titlebar.merged and titlebar.height or 0),
       z = 30, width = 200, padding = 4,
       shadow = style.shadow.menu,
       item("edit", "Rename", function()
