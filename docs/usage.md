@@ -160,7 +160,7 @@ disconnects — whichever order the UIs close in, nothing is left running.
 `bone --gui` while the desktop app is already running opens the window in that
 process instead of starting a second one.
 
-Configuration lives in `~/.bone/` (or `$BONE_CONFIG_DIR`); sessions are saved in `~/.bone/sessions/`. `BONE_BASE_URL`, `BONE_MODEL`, `BONE_API_KEY`, `BONE_REASONING_EFFORT`, `BONE_SYSTEM_PROMPT`, and `BONE_DATA_DIR` override `core.lua` for one run. `BONE_DEBUG_HTTP=<dir>` saves every model request and raw response there (API keys excluded), which is the thing to attach when a provider misbehaves.
+Configuration lives in `~/.bone/` (or `$BONE_CONFIG_DIR`); sessions are saved in `~/.bone/sessions/`. `BONE_BASE_URL`, `BONE_MODEL`, `BONE_API_KEY`, `BONE_REASONING_EFFORT`, `BONE_SYSTEM_PROMPT`, and `BONE_DATA_DIR` override `core.lua` for one run. Any of them, `BONE_CONFIG_DIR` or `BONE_DEBUG_HTTP` gives that bone its own core instead of the one other windows share. `BONE_DEBUG_HTTP=<dir>` saves every model request and raw response there (API keys excluded), which is the thing to attach when a provider misbehaves.
 
 **Updates.** When bone starts it checks, in the background, for a newer bone and for updated catalog plugins. Installed from npm, it asks to update (bone first, then plugins) and then to restart; on Windows, quit and run `bone update`. Built from a git checkout, it says how many commits it is behind `origin/main` (update with `git pull && scripts/install.sh`). A plugin that needs a newer bone is not offered, or installed by `/catalog`, until bone is updated. "Skip this version" stops asking about that update; `update.check = false` in settings turns the check off.
 
