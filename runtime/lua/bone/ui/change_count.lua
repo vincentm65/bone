@@ -3,7 +3,8 @@ local cache = {}
 local interval = 2000
 local zone
 local command = [[
-if [ "$(uname)" = Darwin ] && [ "$(command -v git)" = /usr/bin/git ] && ! xcode-select -p >/dev/null 2>&1; then exit 3; fi; top=$(git rev-parse --show-toplevel 2>/dev/null) || exit 3
+case $OSTYPE in darwin*) if [ "$(command -v git)" = /usr/bin/git ] && ! xcode-select -p >/dev/null 2>&1; then exit 3; fi ;; esac
+top=$(git rev-parse --show-toplevel 2>/dev/null) || exit 3
 cd "$top" || exit $?
 base=HEAD
 if ! git rev-parse --verify HEAD >/dev/null 2>&1; then
