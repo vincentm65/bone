@@ -92,6 +92,9 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Option<Mode>, St
                 println!("bone {}", version());
                 return Ok(None);
             }
+            "desktop" => {
+                return Err("bone desktop needs the npm install (bone-agent); this bone binary has no desktop launcher".into());
+            }
             other => return Err(format!("unknown argument {other:?}")),
         }
     }
