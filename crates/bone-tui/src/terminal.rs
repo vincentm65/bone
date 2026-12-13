@@ -13,6 +13,7 @@ use ratatui::Terminal;
 use ratatui::backend::{ClearType, CrosstermBackend, WindowSize};
 use ratatui::buffer::Cell;
 use ratatui::layout::{Position, Size};
+use ratatui::style::Color;
 
 type Backend = Anchored<CrosstermBackend<BufWriter<Stdout>>>;
 
@@ -155,6 +156,7 @@ impl<B: io::Write> io::Write for Anchored<B> {
 pub struct Guard {
     terminal: Terminal<Backend>,
     enhanced: bool,
+    truecolor: bool,
 }
 
 impl std::ops::Deref for Guard {
@@ -167,6 +169,28 @@ impl std::ops::Deref for Guard {
 impl std::ops::DerefMut for Guard {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.terminal
+    }
+}
+
+fn xterm256(r: u8, g: u8, b: u8) -> u8 {
+    const LEVELS: [u8; 6] = [0, 95, 135, 175, 215, 255];
+    let nearest = |v: u8| (0..6).min_by_key(|&i| LEVELS[i].abs_diff(v)).unwrap_or(0);
+    let (ri, gi, bi) = (nearest(r), nearest(g), nearest(b));
+    let cube = [LEVELS[ri], LEVELS[gi], LEVELS[bi]];
+    let mean = (u16::from(r) + u16::from(g) + u16::from(b)) / 3;
+    let step = ((mean.saturating_sub(8) + 5) / 10).min(23);
+    let grey = 8 + 10 * step as u8;
+    let dist = |c: [u8; 3]| -> i32 {
+        [r, g, b]
+            .into_iter()
+            .zip(c)
+            .map(|(a, b)| (i32::from(a) - i32::from(b)).pow(2))
+            .sum()
+    };
+    if dist([grey; 3]) < dist(cube) {
+        232 + step as u8
+    } else {
+        16 + 36 * ri as u8 + 6 * gi as u8 + bi as u8
     }
 }
 
@@ -191,7 +215,15 @@ pub fn enter() -> io::Result<Guard> {
     let mut terminal = Terminal::new(Anchored::new(CrosstermBackend::new(out), sync))?;
     terminal.clear()?;
     terminal.backend_mut().end()?;
-    Ok(Guard { terminal, enhanced })
+    let truecolor = matches!(
+        std::env::var("COLORTERM").as_deref(),
+        Ok("truecolor" | "24bit")
+    ) || std::env::var("TERM_PROGRAM").as_deref() != Ok("Apple_Terminal");
+    Ok(Guard {
+        terminal,
+        enhanced,
+        truecolor,
+    })
 }
 
 impl Guard {
@@ -199,6 +231,15 @@ impl Guard {
         self.terminal.draw(|f| {
             render(f);
             widen(f.buffer_mut());
+            if !self.truecolor {
+                for cell in &mut f.buffer_mut().content {
+                    for color in [&mut cell.fg, &mut cell.bg] {
+                        if let Color::Rgb(r, g, b) = *color {
+                            *color = Color::Indexed(xterm256(r, g, b));
+                        }
+                    }
+                }
+            }
         })?;
         crate::stats::mark("draw");
         self.terminal.backend_mut().end()
@@ -266,5 +307,28 @@ fn restore(enhanced: bool) {
 impl Drop for Guard {
     fn drop(&mut self) {
         restore(self.enhanced);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rgb_maps_to_the_nearest_xterm256_index() {
+        let cases: [((u8, u8, u8), u8); 9] = [
+            ((0, 0, 0), 16),
+            ((8, 8, 8), 232),
+            ((128, 128, 128), 244),
+            ((122, 162, 247), 111),
+            ((255, 0, 0), 196),
+            ((0, 255, 0), 46),
+            ((0, 0, 255), 21),
+            ((255, 255, 255), 231),
+            ((238, 238, 238), 255),
+        ];
+        for ((r, g, b), want) in cases {
+            assert_eq!(xterm256(r, g, b), want, "#{r:02x}{g:02x}{b:02x}");
+        }
     }
 }
