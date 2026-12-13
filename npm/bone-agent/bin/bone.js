@@ -41,6 +41,8 @@ if (args[0] === 'update') {
     } catch {
       console.error(`npm can't write to ${root}; run \`sudo npm i -g bone-agent@latest\` or set an npm prefix you own: https://docs.npmjs.com/resolving-eacces-permissions-errors-when-installing-packages-globally`);
     }
+  } else if (require('./desktop').installed()) {
+    spawnSync(process.execPath, [path.join(root, 'bone-agent', 'bin', 'bone.js'), 'desktop'], { stdio: 'inherit' });
   }
   process.exit(update.status ?? 1);
 }
