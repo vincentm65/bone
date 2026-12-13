@@ -281,10 +281,10 @@ function M.header(session, width)
   local folder = (session and session.cwd) or bone.api.cwd()
   local path = folder and folder ~= "" and bone.util.short_dir(folder) or nil
   if path == "~" then path = "~/" end
-  local bar = {
+  local bar = require("bone.nodes.titlebar").frame({
     height = M.header_height, shrink = 0, direction = "row", align = "center", gap = 10,
     padding = { 0, 16, 0, sidebar.is_open() and 20 or 12 },
-  }
+  }, sidebar.is_open())
   if not sidebar.is_open() then
     local other = require("bone.chats").elsewhere()
     local state = (other.waiting > 0 and "waiting") or (other.unread > 0 and "unread") or nil
@@ -303,8 +303,9 @@ function M.header(session, width)
         widgets.status_dot(state, { size = 6, tooltip = false }) } or nil,
     }
   end
+  local drag = bone.gui.window_info().titlebar and "drag" or nil
   bar[#bar + 1] = { text = title or "New chat", size = style.size.body, medium = title ~= nil,
-    hl = title and "Normal" or muted, wrap = false, text_overflow = "ellipsis", shrink = 1 }
+    hl = title and "Normal" or muted, wrap = false, text_overflow = "ellipsis", shrink = 1, window_control = drag }
   if path and (width or math.huge) >= 420 then
     bar[#bar + 1] = widgets.press({
       direction = "row", align = "center", gap = 6, height = 24, padding = { 0, 9, 0, 8 }, shrink = 0, max_width = 220,
@@ -315,7 +316,7 @@ function M.header(session, width)
       { text = path_tail(path, 30), size = style.size.small, hl = muted, wrap = false, text_overflow = "ellipsis", shrink = 1 },
     }, function() bone.cmd("/cd") end)
   end
-  bar[#bar + 1] = { grow = 1 }
+  bar[#bar + 1] = { grow = 1, height = bar.height, window_control = drag }
   if title then
     bar[#bar + 1] = widgets.icon_button("more", "Chat actions", function()
       M.chat_menu = not M.chat_menu
@@ -335,7 +336,7 @@ function M.header(session, width)
     end
     local menu = widgets.surface({
       id = "chat-menu", transition = style.appear(-6),
-      position = "absolute", right = 12, top = require("bone.nodes.titlebar").offset() + M.header_height - 4,
+      position = "absolute", right = bar.padding[2] - 4, top = bar.height - 4,
       z = 30, width = 200, padding = 4,
       shadow = style.shadow.menu,
       item("edit", "Rename", function()
@@ -432,20 +433,10 @@ function M.area(ctx)
 end
 
 function M.view(ctx)
-  local alpha = see_through()
-  local bar = require("bone.nodes.titlebar").node(alpha and (bone.hl.get("Normal") or {}).bg or "Normal")
-  if not bar then return M.body(ctx) end
-  local area = {}
-  for k, v in pairs(ctx) do area[k] = v end
-  area.height = math.max(0, (ctx.height or 0) - bar.height)
-  local root = M.body(area)
-  root.padding = { bar.height, 0, 0, 0 }
-  bar.position, bar.top, bar.left, bar.right, bar.z = "absolute", 0, 0, 0, M.titlebar_z
-  root[#root + 1] = bar
+  local root = M.body(ctx)
+  root[#root + 1] = require("bone.nodes.titlebar").node()
   return root
 end
-
-M.titlebar_z = 9
 
 function M.body(ctx)
   local sidebar = require("bone.desktop.sidebar")

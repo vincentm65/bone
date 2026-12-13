@@ -1733,6 +1733,13 @@ async fn a_chat_waiting_for_you_shows_whatever_asked() {
             == "true"
     };
     assert!(has(&mut g, "header-sidebar"), "the header is drawn");
+    assert_eq!(
+        g.gui
+            .eval("tostring(bone.gui.rect('header-sidebar').x >= 78)")
+            .unwrap(),
+        "true",
+        "the header's button clears the traffic lights"
+    );
     assert!(!has(&mut g, "header-attention"));
 
     let event = |method: &str, params: serde_json::Value| bone_proto::client::Event {

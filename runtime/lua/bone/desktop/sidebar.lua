@@ -843,7 +843,7 @@ function M.content()
   end
   local out = {
     id = ID, on_key = on_key,
-    direction = "column", padding = { 10, 8, 0, 8 }, gap = 1,
+    direction = "column", padding = { overlaid and 10 or math.max(10, require("bone.nodes.titlebar").offset()), 8, 0, 8 }, gap = 1,
   }
   out[#out + 1] = {
     direction = "row", align = "center", gap = 8, margin = { 0, 0, 8, 0 },

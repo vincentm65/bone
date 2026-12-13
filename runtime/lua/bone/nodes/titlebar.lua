@@ -3,6 +3,7 @@ local M = {}
 local style = require("bone.nodes.style")
 
 M.height = 34
+M.mac_inset = 78
 M.button_width = 46
 
 local hovered = nil
@@ -59,45 +60,31 @@ local function caption_button(name, maximized)
   }
 end
 
-local function mark()
-  local draw = bone.gui.draw
-  return {
-    width = 16, height = 16, shrink = 0, margin = { 0, 0, 0, 12 },
-    canvas = { draw = function()
-      return {
-        draw.rect({ x = 0, y = 0, w = 16, h = 16, radius = 4, fill = style.dark() and "#ffffff14" or "#0000000f" }),
-        draw.polyline({ points = { { 4.5, 4.5 }, { 8, 8 }, { 4.5, 11.5 } }, color = "Accent", width = 1.6 }),
-        draw.line({ x1 = 9, y1 = 11.5, x2 = 12, y2 = 11.5, color = "Accent", width = 1.6 }),
-      }
-    end },
-  }
-end
-
 function M.offset()
-  local kind = bone.gui.window_info().titlebar
-  return (kind == "mac" or kind == "windows") and M.height or 0
+  return bone.gui.window_info().titlebar == "mac" and M.height or 0
 end
 
-function M.node(bg)
-  local info = bone.gui.window_info()
-  local kind = info.titlebar
-  if kind ~= "mac" and kind ~= "windows" then return nil end
-  local windows = kind == "windows"
-  local bar = {
-    id = "titlebar", height = M.height, shrink = 0, direction = "row", align = "center",
-    bg = group("bg") and "TitleBar" or bg, window_control = "drag",
-    on_double_click = not windows and function()
-      bone.gui.window({ titlebar_double_click = true })
-    end or nil,
-  }
-  if windows then
-    bar[#bar + 1] = mark()
-    bar[#bar + 1] = { grow = 1 }
-    bar[#bar + 1] = caption_button("min")
-    bar[#bar + 1] = caption_button("max", info.maximized)
-    bar[#bar + 1] = caption_button("close")
+function M.frame(bar, covered)
+  local kind = bone.gui.window_info().titlebar
+  if kind ~= "mac" and kind ~= "windows" then return bar end
+  bar.height = M.height
+  bar.bg = group("bg") and "TitleBar" or bar.bg
+  if kind == "windows" then
+    bar.padding[2] = bar.padding[2] + 3 * M.button_width
+  else
+    bar.on_double_click = function() bone.gui.window({ titlebar_double_click = true }) end
+    if not covered then bar.padding[4] = M.mac_inset end
   end
-  return style.finish(bar)
+  return bar
+end
+
+function M.node()
+  local info = bone.gui.window_info()
+  if info.titlebar ~= "windows" then return nil end
+  return style.finish({
+    id = "titlebar", position = "absolute", top = 0, right = 0, z = 9, direction = "row",
+    caption_button("min"), caption_button("max", info.maximized), caption_button("close"),
+  })
 end
 
 return M
