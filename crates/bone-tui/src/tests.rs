@@ -122,6 +122,16 @@ fn paste_text_turns_a_burst_with_enter_into_pasted_lines() {
             ],
             Some("\r@"),
         ),
+        (
+            vec![
+                press(Enter),
+                Event::Key(KeyEvent::new(
+                    Char('Ł'),
+                    KeyModifiers::SHIFT | KeyModifiers::CONTROL | KeyModifiers::ALT,
+                )),
+            ],
+            Some("\rŁ"),
+        ),
     ];
     for (events, want) in cases {
         assert_eq!(paste_text(&events).as_deref(), want, "{events:?}");

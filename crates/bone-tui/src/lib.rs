@@ -375,7 +375,8 @@ fn paste_text(events: &[Event]) -> Option<String> {
         }
         if k.modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-            && k.modifiers != KeyModifiers::CONTROL | KeyModifiers::ALT
+            && k.modifiers.difference(KeyModifiers::SHIFT)
+                != KeyModifiers::CONTROL | KeyModifiers::ALT
         {
             return None;
         }
