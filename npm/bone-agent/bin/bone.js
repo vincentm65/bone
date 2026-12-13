@@ -34,15 +34,15 @@ if (args[0] === 'update') {
     console.error(update.error.message);
     process.exit(1);
   }
-  const root = spawnSync(npm, ['root', '-g'], { encoding: 'utf8', shell }).stdout.trim();
-  if (update.status !== 0) {
+  const root = spawnSync(npm, ['root', '-g'], { encoding: 'utf8', shell }).stdout?.trim() ?? '';
+  if (update.status !== 0 && root) {
     try {
       fs.accessSync(root, fs.constants.W_OK);
     } catch {
-      console.error(`npm can't write to ${root}; run \`sudo npm i -g bone-agent@latest\` or set an npm prefix you own: https://docs.npmjs.com/resolving-eacces-permissions-errors-when-installing-packages-globally`);
+      console.error(`npm can't write to ${root}; run \`npm i -g bone-agent@latest\` ${process.platform === 'win32' ? 'from an Administrator terminal' : 'with sudo'} or set an npm prefix you own: https://docs.npmjs.com/resolving-eacces-permissions-errors-when-installing-packages-globally`);
     }
-  } else if (require('./desktop').installed()) {
-    spawnSync(process.execPath, [path.join(root, 'bone-agent', 'bin', 'bone.js'), 'desktop'], { stdio: 'inherit' });
+  } else if (root && require('./desktop').installed()) {
+    spawnSync(process.execPath, [path.join(root, 'bone-agent', 'bin', 'bone.js'), 'desktop', '--refresh'], { stdio: 'inherit' });
   }
   process.exit(update.status ?? 1);
 }
@@ -68,7 +68,7 @@ if (args[0] === 'desktop') {
   const desktop = require('./desktop');
   const remove = args.includes('--remove');
   try {
-    console.log(desktop.run(guiBin, path.join(nativeDir, 'share'), require('../package.json').version, remove));
+    console.log(desktop.run(guiBin, path.join(nativeDir, 'share'), require('../package.json').version, remove, args.includes('--refresh')));
   } catch (e) {
     console.error(`bone desktop: ${e.message}`);
     process.exit(1);

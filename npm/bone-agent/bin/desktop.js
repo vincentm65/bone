@@ -27,6 +27,7 @@ const WINDOWS_SCRIPT = `
 $shell = New-Object -ComObject WScript.Shell
 $desktop = [Environment]::GetFolderPath('Desktop')
 foreach ($path in @($env:BONE_LNK_MENU, (Join-Path $desktop '${NAME}.lnk'))) {
+  if ($env:BONE_LNK_REFRESH -eq '1' -and -not (Test-Path -LiteralPath $path)) { continue }
   if ($env:BONE_LNK_REMOVE -eq '1') {
     if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
     continue
@@ -41,10 +42,10 @@ foreach ($path in @($env:BONE_LNK_MENU, (Join-Path $desktop '${NAME}.lnk'))) {
 }
 `;
 
-function windows(gui, remove) {
+function windows(gui, remove, refresh) {
   const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', WINDOWS_SCRIPT], {
     stdio: ['ignore', 'inherit', 'inherit'],
-    env: { ...process.env, BONE_LNK_MENU: places()[0], BONE_LNK_TARGET: gui || '', BONE_LNK_REMOVE: remove ? '1' : '0' },
+    env: { ...process.env, BONE_LNK_MENU: places()[0], BONE_LNK_TARGET: gui || '', BONE_LNK_REMOVE: remove ? '1' : '0', BONE_LNK_REFRESH: refresh ? '1' : '0' },
   });
   if (r.error) throw r.error;
   if (r.status !== 0) throw new Error(`PowerShell could not ${remove ? 'remove' : 'make'} the shortcuts`);
@@ -133,8 +134,8 @@ StartupWMClass=bone
   return `Added Bone to your app menu (${entry}).`;
 }
 
-function run(gui, share, version, remove) {
-  if (process.platform === 'win32') return windows(gui, remove);
+function run(gui, share, version, remove, refresh) {
+  if (process.platform === 'win32') return windows(gui, remove, refresh);
   if (process.platform === 'darwin') return mac(gui, share, version, remove);
   return linux(gui, share, remove);
 }
