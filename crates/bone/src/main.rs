@@ -30,6 +30,8 @@ usage: bone [-r [ID]] [--connect [PATH]]
                     (how the TUI and the GUI start their shared core)
   --listen [PATH]   with --headless: serve on a Unix socket (a named pipe on
                     Windows) instead of stdio
+  desktop           npm installs only: add the desktop app to your app
+                    menu, Applications or Start menu; --remove takes it away
   -h, --help        show this help
   -V, --version     show the version
 
