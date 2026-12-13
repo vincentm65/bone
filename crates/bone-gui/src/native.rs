@@ -963,8 +963,7 @@ fn open(gui: Gui, resident: bool) -> Result<(), String> {
     Application::new().run(move |cx: &mut App| {
         if let Err(e) = present(cx, gui) {
             eprintln!("bone: cannot open a window: {e}");
-            cx.quit();
-            return;
+            std::process::exit(1);
         }
         if let Some(mut rx) = asks {
             cx.spawn(async move |cx| {
