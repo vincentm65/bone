@@ -468,7 +468,25 @@ fn cwd() -> String {
 }
 
 #[cfg(feature = "gui")]
+struct ErrorsToStderr;
+
+#[cfg(feature = "gui")]
+impl log::Log for ErrorsToStderr {
+    fn enabled(&self, _: &log::Metadata) -> bool {
+        true
+    }
+
+    fn log(&self, record: &log::Record) {
+        eprintln!("bone: {}", record.args());
+    }
+
+    fn flush(&self) {}
+}
+
+#[cfg(feature = "gui")]
 async fn gui(a: Attached, config_dir: PathBuf, resident: bool) -> StartupResult<()> {
+    let _ = log::set_boxed_logger(Box::new(ErrorsToStderr));
+    log::set_max_level(log::LevelFilter::Error);
     let resident = resident && a.path.is_some();
     let opts = bone_gui::GuiOptions {
         cwd: cwd(),

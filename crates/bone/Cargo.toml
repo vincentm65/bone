@@ -14,13 +14,14 @@ bone-tui.workspace = true
 bone-gui = { workspace = true, optional = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "signal"] }
 libc.workspace = true
+log = { version = "0.4", optional = true }
 
 [build-dependencies]
 embed-resource = "3"
 
 [features]
 default = ["gui"]
-gui = ["dep:bone-gui"]
+gui = ["dep:bone-gui", "dep:log"]
 windowed = []
 
 [dev-dependencies]

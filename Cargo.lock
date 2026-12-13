@@ -700,6 +700,7 @@ dependencies = [
  "embed-resource",
  "image",
  "libc",
+ "log",
  "serde_json",
  "tempfile",
  "tokio",
