@@ -1722,6 +1722,7 @@ async fn the_prompt_caret_blinks() {
 async fn a_chat_waiting_for_you_shows_whatever_asked() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let mut g = gui(config.path(), work.path()).await;
+    g.gui.titlebar = Some(bone_gui::Titlebar::Mac);
     for _ in 0..3 {
         g.frame();
     }

@@ -3,7 +3,6 @@ local M = {}
 local style = require("bone.nodes.style")
 
 M.height = 34
-M.mac_inset = 78
 M.button_width = 46
 
 local hovered = nil
@@ -74,13 +73,6 @@ local function mark()
   }
 end
 
-local function title_text()
-  local s = bone.chat.session()
-  local t = s and s.title
-  if type(t) ~= "string" or not t:match("%S") or t:match("^%[.*%]$") then return "" end
-  return t
-end
-
 function M.offset()
   local kind = bone.gui.window_info().titlebar
   return (kind == "mac" or kind == "windows") and M.height or 0
@@ -91,19 +83,12 @@ function M.node(bg)
   local kind = info.titlebar
   if kind ~= "mac" and kind ~= "windows" then return nil end
   local windows = kind == "windows"
-  local side = windows and 3 * M.button_width or M.mac_inset
   local bar = {
     id = "titlebar", height = M.height, shrink = 0, direction = "row", align = "center",
     bg = group("bg") and "TitleBar" or bg, window_control = "drag",
     on_double_click = not windows and function()
       bone.gui.window({ titlebar_double_click = true })
     end or nil,
-  }
-  bar[#bar + 1] = {
-    position = "absolute", left = side, right = side, top = 0, bottom = 0,
-    direction = "row", align = "center", justify = "center",
-    { text = title_text(), hl = text_hl(), size = style.size.small, wrap = false,
-      text_overflow = "ellipsis", text_align = "center" },
   }
   if windows then
     bar[#bar + 1] = mark()

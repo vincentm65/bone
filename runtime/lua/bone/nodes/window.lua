@@ -273,7 +273,6 @@ local function path_tail(path, max)
 end
 
 function M.header(session, width)
-  if require("bone.nodes.titlebar").offset() > 0 then return nil end
   M.menu_nodes = nil
   local icons = require("bone.nodes.icons")
   local sidebar = require("bone.desktop.sidebar")

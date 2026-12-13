@@ -583,12 +583,12 @@ not bone's.
 ## The title bar
 
 On macOS and Windows the window hides the system's title bar and draws its
-own (`bone.nodes.titlebar`): the chat's title, small and centered, in the
-window's colors. On macOS the traffic lights stay at its left; on Windows it
-draws the app's mark and its own minimize, maximize and close.
+own (`bone.nodes.titlebar`): a strip in the window's colors that drags the
+window, above the chat's header. On macOS the traffic lights stay at its left;
+on Windows it draws the app's mark and its own minimize, maximize and close.
 `bone.gui.window_info().titlebar` is `"mac"` or `"windows"` while it is
 drawn (nil on Linux, in full screen, or with the option off). Its colors are
-the `TitleBar` group's (`fg` the title, `bg` the bar), else `Dim` on the
+the `TitleBar` group's (`fg` the buttons, `bg` the bar), else `Dim` on the
 window. `bone.o.titlebar = false` keeps the system's bar (on restart).
 
 ```lua
