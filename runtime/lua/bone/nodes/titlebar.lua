@@ -5,6 +5,7 @@ local style = require("bone.nodes.style")
 M.height = 34
 M.mac_inset = 78
 M.button_width = 46
+M.merged = false
 
 local hovered = nil
 
@@ -61,7 +62,7 @@ local function caption_button(name, maximized)
 end
 
 function M.offset()
-  return bone.gui.window_info().titlebar == "mac" and M.height or 0
+  return M.merged and bone.gui.window_info().titlebar == "mac" and M.height or 0
 end
 
 function M.frame(bar, covered)

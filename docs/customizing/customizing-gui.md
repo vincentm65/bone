@@ -585,7 +585,10 @@ not bone's.
 On macOS and Windows the window hides the system's title bar, and the chat's
 header takes its place (`bone.nodes.titlebar`): its empty space drags the
 window. On macOS the traffic lights stay at its left; on Windows it draws its
-own minimize, maximize and close at its right.
+own minimize, maximize and close at its right. With a replaced
+`window.area`, a left, right or top dock, or a `window.left` / `window.right`
+slot, a bar of its own runs across the top instead (`titlebar.merged` is
+false).
 `bone.gui.window_info().titlebar` is `"mac"` or `"windows"` while it is
 drawn (nil on Linux, in full screen, or with the option off). Its colors are
 the `TitleBar` group's (`fg` the Windows buttons, `bg` the bar), else `Dim` on the

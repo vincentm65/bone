@@ -789,7 +789,7 @@ function M.node(ctx)
   }
   local card = { id = CARD, width = card_w, overflow = "hidden", direction = "row", inner, handle }
   if overlaid then
-    local below = require("bone.nodes.titlebar").offset()
+    local below = bone.gui.window_info().titlebar and require("bone.nodes.titlebar").height or 0
     card.position, card.left, card.top, card.bottom, card.z = "absolute", M.inset, M.inset + below, M.inset, 8
     card.shadow = style.shadow.card
     if has_keys() then card.border_color = group("WinSeparatorFocus", "Accent") end
@@ -978,6 +978,7 @@ end
 M.close = close
 
 function M.is_open() return open end
+function M.is_docked() return open and not overlaid end
 
 chats.watch(function(kind, ev)
   ev = type(ev) == "table" and ev or {}

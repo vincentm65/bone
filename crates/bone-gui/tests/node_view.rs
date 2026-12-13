@@ -1740,6 +1740,40 @@ async fn a_chat_waiting_for_you_shows_whatever_asked() {
         "true",
         "the header's button clears the traffic lights"
     );
+    g.gui.titlebar = Some(bone_gui::Titlebar::Windows);
+    g.gui
+        .run_lua(
+            "t",
+            "local w = require('bone.nodes.window') w.plain_area = w.area",
+        )
+        .unwrap();
+    for (area, state) in [
+        ("w.plain_area", "true false"),
+        ("function(c) return w.plain_area(c) end", "false true"),
+    ] {
+        g.gui
+            .run_lua(
+                "t",
+                &format!(
+                    "local w = require('bone.nodes.window') w.area = {area} bone.gui.invalidate()"
+                ),
+            )
+            .unwrap();
+        for _ in 0..3 {
+            g.frame();
+        }
+        assert_eq!(
+            g.gui
+                .eval("tostring(require('bone.nodes.titlebar').merged) .. ' ' .. tostring(bone.gui.rect('header-sidebar').y >= 34)")
+                .unwrap(),
+            state,
+            "a replaced area gets the title bar above it, not in its header"
+        );
+    }
+    g.gui.titlebar = Some(bone_gui::Titlebar::Mac);
+    for _ in 0..3 {
+        g.frame();
+    }
     assert!(!has(&mut g, "header-attention"));
 
     let event = |method: &str, params: serde_json::Value| bone_proto::client::Event {

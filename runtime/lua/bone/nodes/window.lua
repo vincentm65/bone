@@ -281,10 +281,12 @@ function M.header(session, width)
   local folder = (session and session.cwd) or bone.api.cwd()
   local path = folder and folder ~= "" and bone.util.short_dir(folder) or nil
   if path == "~" then path = "~/" end
-  local bar = require("bone.nodes.titlebar").frame({
+  local titlebar = require("bone.nodes.titlebar")
+  local bar = {
     height = M.header_height, shrink = 0, direction = "row", align = "center", gap = 10,
     padding = { 0, 16, 0, sidebar.is_open() and 20 or 12 },
-  }, sidebar.is_open())
+  }
+  if titlebar.merged then titlebar.frame(bar, sidebar.is_docked()) end
   if not sidebar.is_open() then
     local other = require("bone.chats").elsewhere()
     local state = (other.waiting > 0 and "waiting") or (other.unread > 0 and "unread") or nil
@@ -303,7 +305,7 @@ function M.header(session, width)
         widgets.status_dot(state, { size = 6, tooltip = false }) } or nil,
     }
   end
-  local drag = bone.gui.window_info().titlebar and "drag" or nil
+  local drag = titlebar.merged and "drag" or nil
   bar[#bar + 1] = { text = title or "New chat", size = style.size.body, medium = title ~= nil,
     hl = title and "Normal" or muted, wrap = false, text_overflow = "ellipsis", shrink = 1, window_control = drag }
   if path and (width or math.huge) >= 420 then
@@ -432,9 +434,37 @@ function M.area(ctx)
   return M.column(ctx, { width = ctx.width })
 end
 
+local default_area = M.area
+
+local function header_on_top(ctx)
+  if M.area ~= default_area then return false end
+  for _, info in ipairs(bone.ui.panel.list()) do
+    local side = info.dock == "left" or info.dock == "right" or info.dock == "top"
+    if side and not info.hidden and not M.embedded[info.id] and bone.gui.panel_node(info.id) then return false end
+  end
+  return #slot("window.left", ctx) + #slot("window.right", ctx) == 0
+end
+
 function M.view(ctx)
-  local root = M.body(ctx)
-  root[#root + 1] = require("bone.nodes.titlebar").node()
+  local titlebar = require("bone.nodes.titlebar")
+  local kind = bone.gui.window_info().titlebar
+  titlebar.merged = kind ~= nil and header_on_top(ctx)
+  local area = ctx
+  if kind and not titlebar.merged then
+    area = {}
+    for k, v in pairs(ctx) do area[k] = v end
+    area.height = math.max(0, (ctx.height or 0) - titlebar.height)
+  end
+  local root = M.body(area)
+  if area ~= ctx then
+    root.padding = { titlebar.height, 0, 0, 0 }
+    root[#root + 1] = titlebar.frame({
+      position = "absolute", top = 0, left = 0, right = 0, z = 9, direction = "row", padding = { 0, 0, 0, 0 },
+      bg = see_through() and (bone.hl.get("Normal") or {}).bg or "Normal",
+      { grow = 1, height = titlebar.height, window_control = "drag" },
+    })
+  end
+  root[#root + 1] = titlebar.node()
   return root
 end
 
