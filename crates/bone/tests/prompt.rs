@@ -264,6 +264,20 @@ async fn lua_popups_take_the_keyboard() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn system_prompt_names_the_os() {
+    let bone = Bone::setup().replies([Reply::text("Done.")]).start().await;
+    let mut tui = bone.tui().await;
+    tui.wait_text("New session.").await;
+    tui.send("hello");
+    tui.wait_text("Done.").await;
+    let seen = bone.model.requests()[0]["messages"][0]["content"].to_string();
+    assert!(
+        seen.contains(&format!("OS: {}", std::env::consts::OS)),
+        "{seen}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn prompt_grows_and_history_recalls() {
     let bone = Bone::setup()
         .replies([
