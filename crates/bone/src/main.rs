@@ -479,7 +479,8 @@ impl log::Log for ErrorsToStderr {
     }
 
     fn log(&self, record: &log::Record) {
-        eprintln!("bone: {}", record.args());
+        use std::io::Write;
+        let _ = writeln!(std::io::stderr(), "bone: {}", record.args());
     }
 
     fn flush(&self) {}
