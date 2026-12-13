@@ -1,6 +1,8 @@
 use std::path::Path;
 
-use crate::{Changed, LuaSources, Watched, lua_snapshot, settle, side_of};
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+
+use crate::{Changed, LuaSources, Watched, lua_snapshot, paste_text, settle, side_of};
 
 #[test]
 fn files_belong_to_the_side_that_loads_them() {
@@ -68,4 +70,36 @@ fn a_change_reloads_only_once_it_has_settled() {
     assert_eq!(settle(&mut state, &mut pending, at(3, 2)), None);
     assert_eq!(settle(&mut state, &mut pending, at(3, 1)), None);
     assert_eq!(pending, None);
+}
+
+#[test]
+fn paste_text_turns_a_burst_with_enter_into_pasted_lines() {
+    use KeyCode::{Char, Enter, Esc};
+    let press = |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
+    let release = |code| {
+        Event::Key(KeyEvent::new_with_kind(
+            code,
+            KeyModifiers::NONE,
+            KeyEventKind::Release,
+        ))
+    };
+    let cases: Vec<(Vec<Event>, Option<&str>)> = vec![
+        (vec![press(Char('a'))], None),
+        (vec![press(Enter), release(Enter)], None),
+        (vec![press(Enter), press(Esc)], None),
+        (vec![press(Enter), Event::FocusGained], None),
+        (
+            vec![
+                press(Char('a')),
+                press(Enter),
+                release(Enter),
+                press(Char('b')),
+            ],
+            Some("a\rb"),
+        ),
+        (vec![press(Enter), press(Char('x'))], Some("\rx")),
+    ];
+    for (events, want) in cases {
+        assert_eq!(paste_text(&events).as_deref(), want, "{events:?}");
+    }
 }

@@ -31,7 +31,7 @@ use std::time::{Duration, Instant};
 use bone_proto::Connection;
 use bone_proto::client::{Client, EventStream as ServerEvents};
 use bone_proto::methods::{Empty, SettingsGet};
-use crossterm::event::{Event, EventStream, KeyEventKind, MouseButton, MouseEventKind};
+use crossterm::event::{Event, EventStream, KeyCode, KeyEventKind, MouseButton, MouseEventKind};
 use futures_util::StreamExt;
 use tokio::sync::mpsc;
 use tokio::time::sleep_until;
@@ -134,7 +134,7 @@ pub async fn run(conn: Connection, opts: RunOptions) -> io::Result<Option<String
                 }
             }
             ev = input.next() => match ev {
-                Some(Ok(ev)) => stats::event(|| handle_terminal(&mut app, ev)),
+                Some(Ok(ev)) => stats::event(|| handle_input(&mut app, ev)),
                 Some(Err(e)) => return Err(e),
                 None => break,
             },
@@ -337,6 +337,49 @@ fn apply_reload(app: &mut App) -> bool {
         let _ = bone_lua::set_tui_library(&dir, &prev);
     }
     true
+}
+
+fn handle_input(app: &mut App, ev: Event) {
+    let mut events = vec![ev];
+    if cfg!(windows)
+        && matches!(&events[0], Event::Key(k) if k.code == KeyCode::Enter && k.kind == KeyEventKind::Press)
+    {
+        while let Ok(true) = crossterm::event::poll(Duration::ZERO) {
+            let Ok(ev) = crossterm::event::read() else {
+                break;
+            };
+            events.push(ev);
+        }
+    }
+    match paste_text(&events) {
+        Some(text) => app.paste(&text),
+        None => {
+            for ev in events {
+                handle_terminal(app, ev);
+            }
+        }
+    }
+}
+
+fn paste_text(events: &[Event]) -> Option<String> {
+    let mut text = String::new();
+    let mut presses = 0;
+    for ev in events {
+        let Event::Key(k) = ev else {
+            return None;
+        };
+        if k.kind == KeyEventKind::Release {
+            continue;
+        }
+        presses += 1;
+        match k.code {
+            KeyCode::Char(c) => text.push(c),
+            KeyCode::Enter => text.push('\r'),
+            KeyCode::Tab => text.push('\t'),
+            _ => return None,
+        }
+    }
+    (text.contains('\r') && presses > 1).then_some(text)
 }
 
 fn handle_terminal(app: &mut App, ev: Event) {
