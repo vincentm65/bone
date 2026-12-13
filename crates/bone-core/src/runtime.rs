@@ -772,8 +772,7 @@ fn session_create(inner: &Arc<Inner>, spec: &Json) -> Result<Json, String> {
             .to_string_lossy()
             .into_owned(),
     };
-    let cwd = crate::real_dir(std::path::Path::new(&cwd))
-        .ok_or_else(|| format!("not a directory: {cwd}"))?
+    let cwd = crate::real_dir(std::path::Path::new(&cwd))?
         .to_string_lossy()
         .into_owned();
     let mut messages = if spec["messages"].is_null() {

@@ -351,7 +351,7 @@ impl Inner {
                 ));
             }
             let cwd = real_dir(&Path::new(&s.info.cwd).join(dir))
-                .ok_or_else(|| RpcError::invalid_params(format!("not a directory: {dir}")))?
+                .map_err(RpcError::invalid_params)?
                 .to_string_lossy()
                 .into_owned();
             if cwd == s.info.cwd {
@@ -1124,9 +1124,7 @@ impl Core {
             Some(cwd) => PathBuf::from(cwd),
             None => std::env::current_dir().map_err(RpcError::internal)?,
         };
-        let cwd = real_dir(&cwd).ok_or_else(|| {
-            RpcError::invalid_params(format!("not a directory: {}", cwd.display()))
-        })?;
+        let cwd = real_dir(&cwd).map_err(RpcError::invalid_params)?;
         let session = self
             .inner
             .sessions
@@ -1319,8 +1317,19 @@ fn reloaded(r: Result<bone_proto::methods::ReloadResult, String>) -> Result<Valu
     }
 }
 
-pub(crate) fn real_dir(path: &Path) -> Option<PathBuf> {
-    dunce::canonicalize(path).ok().filter(|p| p.is_dir())
+pub(crate) fn real_dir(path: &Path) -> Result<PathBuf, String> {
+    match dunce::canonicalize(path) {
+        Ok(dir) if dir.is_dir() => Ok(dir),
+        Ok(_) => Err(format!(
+            "{} is not a folder; pass a folder path",
+            path.display()
+        )),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(format!(
+            "{} does not exist; pass an existing folder",
+            path.display()
+        )),
+        Err(e) => Err(format!("cannot open {}: {e}", path.display())),
+    }
 }
 
 fn provider_differs(a: &Value, b: &Value) -> bool {
