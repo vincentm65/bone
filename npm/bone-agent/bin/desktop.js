@@ -91,8 +91,7 @@ function mac(gui, share, version, remove) {
   fs.writeFileSync(launcher, `#!/bin/sh
 export PATH=${shQuote(process.env.PATH || '/usr/bin:/bin')}
 cd "$HOME"
-if command -v bone >/dev/null 2>&1; then exec bone --gui "$@"; fi
-exec ${shQuote(gui)} --gui "$@"
+exec env BONE_INSTALL_KIND=npm ${shQuote(gui)} --gui "$@"
 `);
   fs.chmodSync(launcher, 0o755);
   return `Added ${app}: open Bone from Spotlight, Launchpad or Applications.`;
