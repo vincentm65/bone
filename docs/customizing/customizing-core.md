@@ -134,7 +134,8 @@ arguments no longer work; reread files in continued older sessions. The UI can
 still display stored hashline transcripts. Plain reads normalize line terminators
 for display and append a newline to the last returned line. For exact edits to
 CRLF files, use `\r\n` in the matching text; if the file has no final newline,
-leave that newline out of `old_string`.
+leave that newline out of `old_string`. Files that start with a UTF-16 byte order
+mark (such as PowerShell's `>` output) are read and edited as UTF-16, keeping the mark.
 
 ```lua
 bone.tool.register {

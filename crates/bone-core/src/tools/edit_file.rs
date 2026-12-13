@@ -2,7 +2,7 @@ use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Tool, ToolContext, ToolResult, ToolSpec, typed_args};
+use super::{Encoding, Tool, ToolContext, ToolResult, ToolSpec, typed_args};
 
 pub struct EditFile(ToolSpec);
 
@@ -193,17 +193,20 @@ impl Tool for EditFile {
             let bytes = tokio::fs::read(&path)
                 .await
                 .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-            let (text, cp1252) = match String::from_utf8(bytes) {
-                Ok(text) => (text, false),
-                Err(e) => (
-                    super::decode_legacy(e.as_bytes()).ok_or_else(|| {
-                        format!(
-                            "cannot read {}: stream did not contain valid UTF-8",
-                            path.display()
-                        )
-                    })?,
-                    true,
-                ),
+            let (text, encoding) = match String::from_utf8(bytes) {
+                Ok(text) => (text, Encoding::Utf8),
+                Err(e) => match super::decode_utf16(e.as_bytes()) {
+                    Some(decoded) => decoded,
+                    None => (
+                        super::decode_legacy(e.as_bytes()).ok_or_else(|| {
+                            format!(
+                                "cannot read {}: stream did not contain valid UTF-8",
+                                path.display()
+                            )
+                        })?,
+                        Encoding::Cp1252,
+                    ),
+                },
             };
             let crlf = text.contains("\r\n") && !text.replace("\r\n", "").contains('\n');
             for e in edits.iter_mut().filter(|e| {
@@ -214,9 +217,10 @@ impl Tool for EditFile {
                 e.new_string = e.new_string.replace("\r\n", "\n").replace('\n', "\r\n");
             }
             let (updated, count) = apply(&text, &edits, &path.display().to_string())?;
-            let updated = match cp1252 {
-                false => updated.into_bytes(),
-                true => super::encode_legacy(&updated).ok_or_else(|| format!("{} is not UTF-8, so it is edited as Windows-1252, which lacks a character in new_string", path.display()))?,
+            let updated = match encoding {
+                Encoding::Utf8 => updated.into_bytes(),
+                Encoding::Utf16 { big_endian } => super::encode_utf16(&updated, big_endian),
+                Encoding::Cp1252 => super::encode_legacy(&updated).ok_or_else(|| format!("{} is not UTF-8, so it is edited as Windows-1252, which lacks a character in new_string", path.display()))?,
             };
             tokio::fs::write(&path, updated)
                 .await

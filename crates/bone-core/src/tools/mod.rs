@@ -86,6 +86,35 @@ pub(crate) fn encode_legacy(text: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
+pub(crate) enum Encoding {
+    Utf8,
+    Utf16 { big_endian: bool },
+    Cp1252,
+}
+
+pub(crate) fn decode_utf16(bytes: &[u8]) -> Option<(String, Encoding)> {
+    let big_endian = match bytes {
+        [0xFF, 0xFE, ..] => false,
+        [0xFE, 0xFF, ..] => true,
+        _ => return None,
+    };
+    let (pairs, rest) = bytes[2..].as_chunks::<2>();
+    let order = [u16::from_le_bytes, u16::from_be_bytes][usize::from(big_endian)];
+    let text = char::decode_utf16(pairs.iter().map(|&p| order(p)))
+        .collect::<Result<String, _>>()
+        .ok()?;
+    rest.is_empty()
+        .then_some((text, Encoding::Utf16 { big_endian }))
+}
+
+pub(crate) fn encode_utf16(text: &str, big_endian: bool) -> Vec<u8> {
+    let bom = [[0xFF, 0xFE], [0xFE, 0xFF]][usize::from(big_endian)];
+    let order = [u16::to_le_bytes, u16::to_be_bytes][usize::from(big_endian)];
+    bom.into_iter()
+        .chain(text.encode_utf16().flat_map(order))
+        .collect()
+}
+
 pub type ToolResult = Result<String, String>;
 
 pub struct ToolResponse {

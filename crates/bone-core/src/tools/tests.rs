@@ -211,6 +211,40 @@ async fn plain_read_empty_binary_and_lossy_utf8() {
     assert_eq!(out, "a\u{ff}b\n");
 }
 
+#[test]
+fn utf16_with_a_byte_order_mark_decodes() {
+    let cases: [(&[u8], Option<&str>); 4] = [
+        (b"\xff\xfeh\0i\0\r\0\n\0", Some("hi\r\n")),
+        (b"\xfe\xff\0h\0i", Some("hi")),
+        (b"\xff\xfeh\0i", None),
+        (b"\xff\xfe\0\xd8", None),
+    ];
+    for (bytes, want) in cases {
+        let text = super::decode_utf16(bytes).map(|(text, _)| text);
+        assert_eq!(text.as_deref(), want, "{bytes:?}");
+    }
+}
+
+#[tokio::test]
+async fn edits_keep_a_utf16_byte_order_mark_and_crlf() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = ctx(&dir);
+    let utf16 = b"\xff\xfeo\0n\0e\0\r\0\n\0t\0w\0o\0\r\0\n\0";
+    std::fs::write(dir.path().join("ps.txt"), utf16).unwrap();
+    let shown = call(&ctx, "read_file", json!({"path": "ps.txt"}))
+        .await
+        .unwrap();
+    assert_eq!(shown, "one\ntwo\n");
+    let edits = json!([{"old_string": "two", "new_string": "2\n2b"}]);
+    call(&ctx, "edit_file", json!({"path": "ps.txt", "edits": edits}))
+        .await
+        .unwrap();
+    assert_eq!(
+        std::fs::read(dir.path().join("ps.txt")).unwrap(),
+        super::encode_utf16("one\r\n2\r\n2b\r\n", false)
+    );
+}
+
 #[tokio::test]
 async fn plain_read_default_limit_is_2000_lines() {
     let dir = tempfile::tempdir().unwrap();

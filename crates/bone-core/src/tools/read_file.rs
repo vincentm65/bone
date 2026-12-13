@@ -85,13 +85,16 @@ impl Tool for ReadFile {
                     images: vec![(bytes, args.path)],
                 });
             }
-            if bytes[..bytes.len().min(8192)].contains(&0) {
-                return Err(format!("{} looks like a binary file", path.display()));
-            }
-            let text = String::from_utf8(bytes).unwrap_or_else(|e| {
-                super::decode_legacy(e.as_bytes())
-                    .unwrap_or_else(|| String::from_utf8_lossy(e.as_bytes()).into_owned())
-            });
+            let text = match super::decode_utf16(&bytes) {
+                Some((text, _)) => text,
+                None if bytes[..bytes.len().min(8192)].contains(&0) => {
+                    return Err(format!("{} looks like a binary file", path.display()));
+                }
+                None => String::from_utf8(bytes).unwrap_or_else(|e| {
+                    super::decode_legacy(e.as_bytes())
+                        .unwrap_or_else(|| String::from_utf8_lossy(e.as_bytes()).into_owned())
+                }),
+            };
             if text.is_empty() {
                 return Ok(String::from("(empty file)").into());
             }
