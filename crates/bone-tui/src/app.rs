@@ -1078,6 +1078,8 @@ impl App {
                 "ok",
                 "tmux load-buffer -w (tmux passes it to your terminal)".to_owned(),
             )
+        } else if !ssh && cfg!(target_os = "macos") {
+            ("ok", "pbcopy and OSC 52".into())
         } else if !ssh && env("WAYLAND_DISPLAY").is_some() {
             if on_path("wl-copy") {
                 ("ok", "wl-copy and OSC 52".into())

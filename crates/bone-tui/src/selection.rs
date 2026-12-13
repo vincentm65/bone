@@ -109,7 +109,9 @@ pub fn copy(text: &str) -> Option<String> {
             cmds.push(&["tmux", "load-buffer", "-w", "-"]);
         }
         if !set("SSH_CONNECTION") {
-            if set("WAYLAND_DISPLAY") {
+            if cfg!(target_os = "macos") {
+                cmds.push(&["pbcopy"]);
+            } else if set("WAYLAND_DISPLAY") {
                 cmds.push(&["wl-copy"]);
             } else if set("DISPLAY") {
                 cmds.push(&["xclip", "-selection", "clipboard"]);

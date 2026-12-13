@@ -909,7 +909,7 @@ function bone.ui.box(lines, opts)
   return out
 end
 
---- copy(text): onto the system clipboard via tmux, OSC 52 or wl-copy/xclip.
+--- copy(text): onto the system clipboard via tmux, OSC 52, pbcopy, wl-copy or xclip.
 bone.clipboard = { copy = function(text) api("clipboard_copy", text) end }
 
 --- The prompt as data. Positions are { row, col } (lines and chars, from
