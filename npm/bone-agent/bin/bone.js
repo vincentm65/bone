@@ -80,7 +80,8 @@ if (gui) {
   const dir = process.env.BONE_CONFIG_DIR || path.join(os.homedir(), '.bone');
   fs.mkdirSync(dir, { recursive: true });
   const log = path.join(dir, 'gui-stderr.log');
-  const errors = fs.openSync(log, 'w');
+  fs.writeFileSync(log, '');
+  const errors = fs.openSync(log, 'a');
   const child = spawn(guiBin, args, {
     detached: true,
     stdio: ['ignore', 'ignore', errors],
