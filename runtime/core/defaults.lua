@@ -103,10 +103,11 @@ To show an image, save a PNG, JPEG or WebP and put its absolute path on a line o
 ]]
 
 bone.config.system_prompt = function(ctx)
+  local prompt = BASE .. "\n\nOS: " .. bone.api_info().os
   if not bone.config_dir then
-    return BASE
+    return prompt
   end
-  return BASE .. "\n\n" .. REST
+  return prompt .. "\n\n" .. REST
 end
 
 bone.config.request_retries = 5

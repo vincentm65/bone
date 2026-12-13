@@ -107,8 +107,8 @@ Anthropic's output limit. Both can be set in `settings.json` too
 
 `bone.config.system_prompt` replaces the built-in system prompt (the working
 directory and today's date are always appended after it). The built-in one is
-a function: the same for every client, it adds where the guide to changing
-bone is and how to show images; replacing the prompt drops that part.
+a function: the same for every client, it adds the machine's OS, where the guide
+to changing bone is and how to show images; replacing the prompt drops that part.
 `BONE_SYSTEM_PROMPT` overrides it for one run. Settings and the `system` hook
 can change it per turn.
 
