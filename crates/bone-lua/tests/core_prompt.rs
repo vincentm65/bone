@@ -113,7 +113,7 @@ fn one_prompt_for_every_client() {
     let lua = core(dir.path());
     let full = prompt(&lua, "'bone-gui'");
     assert!(full.starts_with(BASE));
-    assert!(full.contains("Stop as soon as the fix is verified"));
+    assert!(full.contains("Stop as soon as the change is verified"));
     assert!(full.contains("\nIf asked to change bone itself"));
     assert!(full.contains("docs/customizing.md"));
     assert!(full.contains("\nTo show an image, save a PNG"));
