@@ -952,7 +952,8 @@ pub async fn run(conn: Connection, opts: GuiOptions) -> Result<(), String> {
 }
 
 pub async fn run_with(conn: Connection, opts: GuiOptions, resident: bool) -> Result<(), String> {
-    let gui = Gui::connect(conn, opts).await?;
+    let mut gui = Gui::connect(conn, opts).await?;
+    gui.exec_lua(r#"require("bone.update").check()"#);
     gui.watch_config();
     tokio::task::block_in_place(move || open(gui, resident))
 }
