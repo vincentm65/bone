@@ -26,7 +26,7 @@ if (args[0] === 'update') {
   console.log('Updating bone through npm...');
   const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
   const shell = process.platform === 'win32';
-  const update = spawnSync(npm, ['install', '-g', 'bone-agent@latest'], {
+  const update = spawnSync(npm, ['install', '-g', 'bone-agent@latest', '--loglevel=error'], {
     stdio: 'inherit',
     shell
   });
@@ -41,8 +41,11 @@ if (args[0] === 'update') {
     } catch {
       console.error(`npm can't write to ${root}; run \`npm i -g bone-agent@latest\` ${process.platform === 'win32' ? 'from an Administrator terminal' : 'with sudo'} or set an npm prefix you own: https://docs.npmjs.com/resolving-eacces-permissions-errors-when-installing-packages-globally`);
     }
-  } else if (root && require('./desktop').installed()) {
-    spawnSync(process.execPath, [path.join(root, 'bone-agent', 'bin', 'bone.js'), 'desktop', '--refresh'], { stdio: 'inherit' });
+  } else if (root) {
+    console.log(`bone ${require(path.join(root, 'bone-agent', 'package.json')).version} is installed; restart any open bone to use it.`);
+    if (require('./desktop').installed()) {
+      spawnSync(process.execPath, [path.join(root, 'bone-agent', 'bin', 'bone.js'), 'desktop', '--refresh'], { stdio: 'inherit' });
+    }
   }
   process.exit(update.status ?? 1);
 }
