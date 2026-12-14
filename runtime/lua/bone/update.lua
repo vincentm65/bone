@@ -33,8 +33,9 @@ local function apply(latest, plugins)
   local function plugin(i)
     local e = plugins[i]
     if not e then
-      return bone.notify(latest and ("bone " .. latest .. " is installed; restart bone to use it")
-        or "plugins updated")
+      local said = latest and ("bone " .. latest .. " is installed; restart bone to use it") or "plugins updated"
+      if keylabel.is_gui() and not bone.gui.window_info().focused then bone.gui.notify("bone", said) end
+      return bone.notify(said)
     end
     catalog().install(e, function(ok, err)
       if not ok or err then
