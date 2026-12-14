@@ -83,8 +83,8 @@ if (gui) {
   const dir = process.env.BONE_CONFIG_DIR || path.join(os.homedir(), '.bone');
   fs.mkdirSync(dir, { recursive: true });
   const log = path.join(dir, 'gui-stderr.log');
-  fs.writeFileSync(log, '');
-  const errors = fs.openSync(log, 'a');
+  const errors = fs.openSync(log, fs.existsSync(log) && fs.statSync(log).size > 1 << 20 ? 'w' : 'a');
+  const start = fs.fstatSync(errors).size;
   const child = spawn(guiBin, args, {
     detached: true,
     stdio: ['ignore', 'ignore', errors],
@@ -96,8 +96,8 @@ if (gui) {
     process.exit(1);
   });
   child.on('exit', (code, signal) => {
-    if (code === 0) return;
-    console.error(fs.readFileSync(log, 'utf8').trim() || `bone-gui exited with ${code ?? signal}`);
+    if (code === 0) process.exit(0);
+    console.error(fs.readFileSync(log).subarray(start).toString('utf8').trim() || `bone-gui exited with ${code ?? signal}`);
     process.exit(1);
   });
   setTimeout(() => {
