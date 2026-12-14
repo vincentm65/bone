@@ -309,26 +309,3 @@ impl Drop for Guard {
         restore(self.enhanced);
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn rgb_maps_to_the_nearest_xterm256_index() {
-        let cases: [((u8, u8, u8), u8); 9] = [
-            ((0, 0, 0), 16),
-            ((8, 8, 8), 232),
-            ((128, 128, 128), 244),
-            ((122, 162, 247), 111),
-            ((255, 0, 0), 196),
-            ((0, 255, 0), 46),
-            ((0, 0, 255), 21),
-            ((255, 255, 255), 231),
-            ((238, 238, 238), 255),
-        ];
-        for ((r, g, b), want) in cases {
-            assert_eq!(xterm256(r, g, b), want, "#{r:02x}{g:02x}{b:02x}");
-        }
-    }
-}

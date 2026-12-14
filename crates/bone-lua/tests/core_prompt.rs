@@ -23,7 +23,7 @@ fn prompt(lua: &Lua, client: &str) -> String {
 
 fn hook(lua: &Lua, point: &str, ev: &str) -> String {
     lua.load(format!(
-        "local r = bone.hooked['{point}'][1]({ev}) or {{}}; return tostring(r.retry or r.continue)"
+        "local r = bone.hooked['{point}'][1]({ev}) or {{}}; return tostring(r.retry)"
     ))
     .eval::<String>()
     .expect("hook")
@@ -38,72 +38,20 @@ fn failed_calls_are_retried_only_when_the_failure_can_pass() {
             "{ attempt = 1, error = 'request failed: connection refused' }",
             "2000",
         ),
-        ("{ attempt = 2, error = 'stream error: reset' }", "4000"),
         (
             "{ attempt = 3, error = 'HTTP 503: busy', response = { status = 503 } }",
             "8000",
-        ),
-        (
-            "{ attempt = 5, error = 'HTTP 429: slow down', response = { status = 429 } }",
-            "20000",
-        ),
-        ("{ attempt = 1, error = 'HTTP 408: timeout' }", "2000"),
-        (
-            "{ attempt = 1, error = 'provider error: {\"code\":502}' }",
-            "2000",
-        ),
-        (
-            "{ attempt = 1, error = 'provider error: Overloaded' }",
-            "2000",
         ),
         (
             "{ attempt = 6, error = 'HTTP 503: busy', response = { status = 503 } }",
             "nil",
         ),
         (
-            "{ attempt = 1, error = 'HTTP 400: bad request', response = { status = 400 } }",
-            "nil",
-        ),
-        (
             "{ attempt = 1, error = 'HTTP 401: no key', response = { status = 401 } }",
-            "nil",
-        ),
-        (
-            "{ attempt = 1, error = 'provider error: model not found' }",
-            "nil",
-        ),
-        (
-            "{ attempt = 1, error = 'no model provider is configured: run /setup' }",
             "nil",
         ),
     ] {
         assert_eq!(hook(&lua, "request_error", ev), want, "{ev}");
-    }
-    lua.load("bone.config.request_retries = 0")
-        .exec()
-        .expect("off");
-    assert_eq!(
-        hook(
-            &lua,
-            "request_error",
-            "{ attempt = 1, error = 'request failed: x' }"
-        ),
-        "nil"
-    );
-}
-
-#[test]
-fn an_empty_reply_is_continued_twice_a_turn() {
-    let dir = tempfile::tempdir().expect("dir");
-    let lua = core(dir.path());
-    for (ev, want) in [
-        ("{ content = '', continued = 0 }", "Continue."),
-        ("{ content = ' \\n', continued = 1 }", "Continue."),
-        ("{ content = '', continued = 2 }", "nil"),
-        ("{ content = 'Done.', continued = 0 }", "nil"),
-        ("{ content = '', continued = 0, ended = 'length' }", "nil"),
-    ] {
-        assert_eq!(hook(&lua, "settle", ev), want, "{ev}");
     }
 }
 

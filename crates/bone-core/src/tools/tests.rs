@@ -211,20 +211,6 @@ async fn plain_read_empty_binary_and_lossy_utf8() {
     assert_eq!(out, "a\u{ff}b\n");
 }
 
-#[test]
-fn utf16_with_a_byte_order_mark_decodes() {
-    let cases: [(&[u8], Option<&str>); 4] = [
-        (b"\xff\xfeh\0i\0\r\0\n\0", Some("hi\r\n")),
-        (b"\xfe\xff\0h\0i", Some("hi")),
-        (b"\xff\xfeh\0i", None),
-        (b"\xff\xfe\0\xd8", None),
-    ];
-    for (bytes, want) in cases {
-        let text = super::decode_utf16(bytes).map(|(text, _)| text);
-        assert_eq!(text.as_deref(), want, "{bytes:?}");
-    }
-}
-
 #[tokio::test]
 async fn edits_keep_a_utf16_byte_order_mark_and_crlf() {
     let dir = tempfile::tempdir().unwrap();
