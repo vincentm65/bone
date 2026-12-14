@@ -63,7 +63,9 @@ const CP1252: [char; 32] = [
 ];
 
 pub(crate) fn decode_legacy(bytes: &[u8]) -> Option<String> {
-    if bytes.utf8_chunks().any(|c| !c.valid().is_ascii()) {
+    if matches!(bytes, [0xFF, 0xFE, ..] | [0xFE, 0xFF, ..])
+        || bytes.utf8_chunks().any(|c| !c.valid().is_ascii())
+    {
         return None;
     }
     Some(
