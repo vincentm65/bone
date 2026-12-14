@@ -379,7 +379,6 @@ impl Turn<'_> {
         }
         let mut overflowed = false;
         let mut futile = false;
-        let mut retried_empty = false;
         let mut continued = 0u32;
         let mut reply_no = 0u64;
         'call: loop {
@@ -624,21 +623,14 @@ impl Turn<'_> {
                 })?;
             }
             overflowed = false;
-            let retry =
-                !retried_empty && ended.is_none() && calls.is_empty() && content.trim().is_empty();
-            retried_empty = retry;
-            let reply =
-                (!retry && calls.is_empty() && self.has_hook("settle")).then(|| content.clone());
+            let reply = (calls.is_empty() && self.has_hook("settle")).then(|| content.clone());
             self.complete_message(
                 content,
                 reasoning,
                 calls.clone(),
                 completion.usage,
-                completion.reasoning_state.filter(|_| !retry),
+                completion.reasoning_state,
             )?;
-            if retry {
-                continue;
-            }
             if calls.is_empty() {
                 let compact = self.compact_config();
                 if let Some(limit) = compact.limit {
