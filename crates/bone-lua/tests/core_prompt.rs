@@ -39,8 +39,8 @@ fn failed_calls_are_retried_only_when_the_failure_can_pass() {
             "2000",
         ),
         (
-            "{ attempt = 3, error = 'HTTP 503: busy', response = { status = 503 } }",
-            "8000",
+            "{ attempt = 3, error = 'HTTP 429: slow', response = { status = 429, headers = { ['retry-after'] = '60' } } }",
+            "30000",
         ),
         (
             "{ attempt = 6, error = 'HTTP 503: busy', response = { status = 503 } }",

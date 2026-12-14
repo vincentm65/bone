@@ -140,7 +140,10 @@ bone.hook("request_error", function(ev)
   if ev.attempt > (tonumber(bone.config.request_retries) or 0) or not transient(ev) then
     return
   end
-  return { retry = RETRY_WAITS[ev.attempt] or RETRY_WAITS[#RETRY_WAITS] }
+  local headers = type(ev.response) == "table" and ev.response.headers or {}
+  local after = tonumber(headers["retry-after"]) or 0
+  local wait = RETRY_WAITS[ev.attempt] or RETRY_WAITS[#RETRY_WAITS]
+  return { retry = math.floor(math.max(wait, math.min(after, 30) * 1000)) }
 end)
 
 local read, saved_off = pcall(function()

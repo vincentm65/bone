@@ -827,8 +827,8 @@ async fn a_final_event_without_a_blank_line_is_still_used() {
 }
 
 #[tokio::test]
-async fn client_errors_are_reported_with_the_body_and_not_retried() {
-    for status in [400, 401, 404, 422] {
+async fn http_errors_are_reported_with_the_body_and_not_retried() {
+    for status in [400, 401, 404, 422, 429, 503] {
         let mut reply = Reply::status(status, "bad things\n");
         reply.headers.push(("x-request-id".into(), "req-7".into()));
         let server = serve(vec![reply, ok_reply()]).await;
@@ -850,68 +850,6 @@ async fn client_errors_are_reported_with_the_body_and_not_retried() {
 }
 
 #[tokio::test]
-async fn a_server_error_is_retried_once_after_a_pause() {
-    let server = serve(vec![Reply::status(500, "oops"), ok_reply()]).await;
-    let started = Instant::now();
-    let (result, _) = run(
-        config(&server.url, "completions", json!({})),
-        &[user("hi")],
-        &[],
-    )
-    .await;
-    let elapsed = started.elapsed();
-    assert_eq!(result.unwrap().content, "ok");
-    assert_eq!(server.seen().len(), 2);
-    assert!(elapsed >= Duration::from_secs(1), "{elapsed:?}");
-    assert!(elapsed < Duration::from_millis(1900), "{elapsed:?}");
-}
-
-#[tokio::test]
-async fn rate_limits_are_retried_and_honor_retry_after() {
-    let server = serve(vec![
-        Reply::status(429, "slow down").with_header("retry-after", "2"),
-        ok_reply(),
-    ])
-    .await;
-    let started = Instant::now();
-    let (result, _) = run(
-        config(&server.url, "completions", json!({})),
-        &[user("hi")],
-        &[],
-    )
-    .await;
-    let elapsed = started.elapsed();
-    assert_eq!(result.unwrap().content, "ok");
-    assert_eq!(server.seen().len(), 2);
-    assert!(elapsed >= Duration::from_secs(2), "{elapsed:?}");
-}
-
-#[tokio::test]
-async fn a_server_that_keeps_failing_is_given_up_on_after_three_attempts() {
-    let server = serve(vec![
-        Reply::status(503, "overloaded"),
-        Reply::status(503, "overloaded"),
-        Reply::status(503, "overloaded"),
-        ok_reply(),
-    ])
-    .await;
-    let started = Instant::now();
-    let (result, _) = run(
-        config(&server.url, "completions", json!({})),
-        &[user("hi")],
-        &[],
-    )
-    .await;
-    let elapsed = started.elapsed();
-    let err = result.unwrap_err().to_string();
-    assert!(err.starts_with("HTTP 503 "), "{err}");
-    assert!(err.ends_with(": overloaded"), "{err}");
-    assert_eq!(server.seen().len(), 3);
-    assert!(elapsed >= Duration::from_secs(3), "{elapsed:?}");
-    assert!(elapsed < Duration::from_millis(4500), "{elapsed:?}");
-}
-
-#[tokio::test]
 async fn a_long_unexpected_body_arriving_in_pieces_is_cut_at_2048_bytes() {
     let body = format!("{}{}", "y".repeat(100), "z".repeat(3000));
     let server = serve(vec![Reply::sse_raw(&body).split_after(100), ok_reply()]).await;
@@ -925,20 +863,6 @@ async fn a_long_unexpected_body_arriving_in_pieces_is_cut_at_2048_bytes() {
         result.unwrap_err().to_string(),
         format!("unexpected response: {}", &body[..2048])
     );
-}
-
-#[tokio::test]
-async fn an_unreachable_server_is_retried_before_failing() {
-    let url = {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        format!("http://{}", listener.local_addr().unwrap())
-    };
-    let started = Instant::now();
-    let (result, _) = run(config(&url, "completions", json!({})), &[user("hi")], &[]).await;
-    let elapsed = started.elapsed();
-    let err = result.unwrap_err().to_string();
-    assert!(err.starts_with("request failed: "), "{err}");
-    assert!(elapsed >= Duration::from_secs(3), "{elapsed:?}");
 }
 
 #[tokio::test]

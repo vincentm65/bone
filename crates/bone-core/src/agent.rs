@@ -29,7 +29,7 @@ const CANCELLED: &str = "Cancelled by the user before this tool call ran.";
 
 const MCP_WAIT: Duration = Duration::from_secs(10);
 const MAX_PARALLEL: usize = 8;
-const MAX_RETRIES: u32 = 5;
+pub(crate) const MAX_RETRIES: u32 = 5;
 const STREAM_BATCH: Duration = Duration::from_millis(50);
 pub(crate) const MAX_SETTLE: u32 = 100;
 

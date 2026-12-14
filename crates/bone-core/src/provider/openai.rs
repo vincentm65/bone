@@ -10,7 +10,6 @@ use super::sse::SseParser;
 use super::{Completion, CompletionRequest, Delta, DeltaSink, HttpResponse, ProviderError};
 use crate::config::ProviderConfig;
 
-const MAX_ATTEMPTS: u32 = 3;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 const STREAM_IDLE: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 300 });
 
@@ -210,49 +209,27 @@ pub(super) async fn send(
     body: &Value,
     capture: &mut Capture,
 ) -> Result<reqwest::Response, ProviderError> {
-    let mut attempt = 1;
-    loop {
-        let mut wait = Duration::from_secs(1 << (attempt - 1));
-        let mut req = http
-            .post(url)
-            .header(reqwest::header::CONTENT_TYPE, "application/json")
-            .body(encode(body));
-        for (name, value) in headers {
-            req = req.header(name, value);
-        }
-        let retryable = match req.send().await {
-            Ok(resp) if resp.status().is_success() => return Ok(resp),
-            Ok(resp) => {
-                let status = resp.status();
-                let after = resp.headers().get(reqwest::header::RETRY_AFTER);
-                if let Some(secs) = after.and_then(|v| v.to_str().ok()?.trim().parse::<u64>().ok())
-                {
-                    wait = wait.max(Duration::from_secs(secs.min(30)));
-                }
-                let response = http_response(&resp);
-                let text = resp.text().await.unwrap_or_default();
-                capture.chunk(format!("HTTP {status}\n{text}\n").as_bytes());
-                let err = ProviderError(
-                    format!("HTTP {status}: {}", text.trim()),
-                    Some(response),
-                    None,
-                );
-                if !(status.as_u16() == 429 || status.is_server_error()) {
-                    return Err(err);
-                }
-                err
-            }
-            Err(e) if e.is_connect() || e.is_timeout() => {
-                ProviderError::new(format!("request failed: {e}"))
-            }
-            Err(e) => return Err(ProviderError::new(format!("request failed: {e}"))),
-        };
-        if attempt >= MAX_ATTEMPTS {
-            return Err(retryable);
-        }
-        tokio::time::sleep(wait).await;
-        attempt += 1;
+    let mut req = http
+        .post(url)
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(encode(body));
+    for (name, value) in headers {
+        req = req.header(name, value);
     }
+    let resp =
+        (req.send().await).map_err(|e| ProviderError::new(format!("request failed: {e}")))?;
+    let status = resp.status();
+    if status.is_success() {
+        return Ok(resp);
+    }
+    let response = http_response(&resp);
+    let text = resp.text().await.unwrap_or_default();
+    capture.chunk(format!("HTTP {status}\n{text}\n").as_bytes());
+    Err(ProviderError(
+        format!("HTTP {status}: {}", text.trim()),
+        Some(response),
+        None,
+    ))
 }
 
 fn encode(body: &Value) -> Vec<u8> {

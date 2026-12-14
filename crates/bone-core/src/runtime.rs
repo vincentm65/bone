@@ -261,7 +261,7 @@ impl Inner {
             ));
         }
         let rt = self.runtime();
-        let provider = rt.provider_for(call.provider.as_deref(), &call.options)?;
+        let mut provider = rt.provider_for(call.provider.as_deref(), &call.options)?;
         let tools: Vec<ToolSpec> = call
             .tools
             .iter()
@@ -275,7 +275,7 @@ impl Inner {
                 },
             })
             .collect();
-        let (entry, model) = rt.model_of(call.provider.as_deref(), &call.options);
+        let (mut entry, mut model) = rt.model_of(call.provider.as_deref(), &call.options);
         if !rt.supports_images(
             call.provider.as_deref(),
             call.messages.iter().any(|m| !m.images().is_empty()),
@@ -284,13 +284,43 @@ impl Inner {
         }
         let session_id = call.session_id.unwrap_or_default();
         let messages = self.attachments.hydrate(call.messages)?;
-        let req = CompletionRequest {
-            session_id: &session_id,
-            messages: &messages,
-            tools: &tools,
-            depth: call.depth,
+        let mut attempt = 1;
+        let c = loop {
+            let req = CompletionRequest {
+                session_id: &session_id,
+                messages: &messages,
+                tools: &tools,
+                depth: call.depth,
+            };
+            let mut streamed = false;
+            let mut sink = |d: Delta| {
+                streamed = true;
+                on_delta(d)
+            };
+            let e = match provider.complete(req, &mut sink).await {
+                Ok(c) => break c,
+                Err(e) => e,
+            };
+            let hooks = rt
+                .scripting
+                .as_deref()
+                .filter(|s| s.has_hook("request_error"));
+            let (Some(s), false, true) = (hooks, streamed, attempt <= crate::agent::MAX_RETRIES)
+            else {
+                return Err(e.0);
+            };
+            let ev = json!({ "session_id": session_id, "error": e.0, "response": e.1, "attempt": attempt, "model": model });
+            let out = s.hooks("request_error", ev).await;
+            let Some(ms) = out.event["retry"].as_u64().filter(|_| out.deny.is_none()) else {
+                return Err(e.0);
+            };
+            if let Some(name) = out.event["provider"].as_str() {
+                provider = rt.provider_for(Some(name), &Json::Null)?;
+                (entry, model) = rt.model_of(Some(name), &Json::Null);
+            }
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+            attempt += 1;
         };
-        let c = provider.complete(req, on_delta).await.map_err(|e| e.0)?;
         if let (Some(source), Some(u)) = (call.source, c.usage) {
             let session = (!session_id.is_empty()).then_some(session_id.as_str());
             self.sessions.record_usage(

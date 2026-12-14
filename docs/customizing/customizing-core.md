@@ -190,9 +190,10 @@ errors counts as a refusal.
 
 `request` and `request_error` may return `{ provider = "name" }` to send the
 call to another `bone.config.providers` entry; `request_error` may return
-`{ retry = ms }` (at most 5 retries per call). The built-in `request_error` hook
-retries network errors, 408, 429, 5xx and overloads after 2, 4, 8, 15 and 20 seconds;
-`bone.config.request_retries = 0` turns it off.
+`{ retry = ms }` (at most 5 retries per call). It runs for turns, subagents,
+compaction and Lua model calls. The built-in `request_error` hook retries network
+errors, 408, 429, 5xx and overloads after 2, 4, 8, 15 and 20 seconds, or after
+`retry-after` when longer (up to 30 s); `bone.config.request_retries = 0` turns it off.
 
 ```lua
 bone.hook("tool_call", function(ev)
