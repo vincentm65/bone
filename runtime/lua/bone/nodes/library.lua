@@ -25,6 +25,7 @@ function M.setup(opts)
   require("bone.keys")
   require("bone.gui")
   require("bone.setup").first_run()
+  bone.on("ready", function(ev) if not (ev and ev.reload) then require("bone.update").check() end end)
   require("bone.chats")
   require("bone.background")
   if not opts.plain then require("bone.desktop.views").setup() end
