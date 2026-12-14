@@ -62,6 +62,10 @@ function shQuote(s) {
 
 function mac(gui, share, version, remove) {
   const app = places()[0];
+  const plist = path.join(app, 'Contents', 'Info.plist');
+  if (fs.existsSync(app) && !(fs.existsSync(plist) && fs.readFileSync(plist, 'utf8').includes('com.vincentm65.bone'))) {
+    throw new Error(`${app} is another app, not Bone; move it away first`);
+  }
   fs.rmSync(app, { recursive: true, force: true });
   if (remove) return `Removed ${app}.`;
   const contents = path.join(app, 'Contents');
