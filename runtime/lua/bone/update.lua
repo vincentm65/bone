@@ -116,8 +116,8 @@ local function find(cb)
         if home ~= "" and (dir == home or dir:sub(1, #home + 1) == home .. "/") then
           dir = "~" .. dir:sub(#home + 1)
         end
-        found.note = ("bone: %d new commit%s; git pull && scripts/install.sh in %s")
-          :format(n, n == 1 and "" or "s", dir)
+        found.note = ("bone: %d new commit%s; git pull && %s in %s"):format(n, n == 1 and "" or "s",
+          package.config:sub(1, 1) == "\\" and "cargo build --release" or "scripts/install.sh", dir)
       end
       cb(found)
     end)
