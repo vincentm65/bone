@@ -46,12 +46,9 @@ local function apply(latest, plugins)
   if not latest then
     return plugin(1)
   end
-  if package.config:sub(1, 1) == "\\" then
-    bone.notify("Windows keeps the running bone locked: quit, then run `bone update`")
-    return plugin(1)
-  end
   bone.notify("updating bone to " .. latest .. "...")
-  bone.system("npm install -g " .. PACKAGE .. "@" .. latest, { timeout = 300000 }, function(r)
+  local npm = package.config:sub(1, 1) == "\\" and "npm.cmd" or "npm"
+  bone.system(npm .. " install -g " .. PACKAGE .. "@" .. latest, { timeout = 300000 }, function(r)
     if not (r and r.code == 0) then
       local why = r and (r.stderr ~= "" and r.stderr or r.stdout) or "npm did not run"
       return bone.notify("bone update failed (try `bone update`): " .. why, "error")
