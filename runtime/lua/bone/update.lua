@@ -30,15 +30,18 @@ local function behind(cb)
 end
 
 local function apply(latest, plugins)
+  local failed
   local function plugin(i)
     local e = plugins[i]
     if not e then
-      local said = latest and ("bone " .. latest .. " is installed; restart bone to use it") or "plugins updated"
+      local said = latest and ("bone " .. latest .. " is installed; restart bone to use it") or not failed and "plugins updated"
+      if not said then return end
       if keylabel.is_gui() and not bone.gui.window_info().focused then bone.gui.notify("bone", said) end
       return bone.notify(said)
     end
     catalog().install(e, function(ok, err)
       if not ok or err then
+        failed = true
         bone.notify(catalog().label(e) .. ": " .. tostring(err), "error")
       end
       plugin(i + 1)
