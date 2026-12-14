@@ -437,19 +437,19 @@ end
 
 local default_area = M.area
 
-local function header_on_top(ctx)
+local function header_on_top()
   if M.area ~= default_area then return false end
   for _, info in ipairs(bone.ui.panel.list()) do
     local side = info.dock == "left" or info.dock == "right" or info.dock == "top"
     if side and not info.hidden and not M.embedded[info.id] and bone.gui.panel_node(info.id) then return false end
   end
-  return #slot("window.left", ctx) + #slot("window.right", ctx) == 0
+  return #bone.gui.slots.list("window.left") + #bone.gui.slots.list("window.right") == 0
 end
 
 function M.view(ctx)
   local titlebar = require("bone.nodes.titlebar")
   local kind = bone.gui.window_info().titlebar
-  titlebar.merged = kind ~= nil and header_on_top(ctx)
+  titlebar.merged = kind ~= nil and header_on_top()
   local area = ctx
   if kind and not titlebar.merged then
     area = {}
