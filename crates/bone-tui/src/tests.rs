@@ -87,7 +87,10 @@ fn paste_text_turns_a_burst_with_enter_into_pasted_lines() {
         (vec![press(Char('a'))], None),
         (vec![press(Enter), release(Enter)], None),
         (vec![press(Enter), press(Esc)], None),
-        (vec![press(Enter), Event::FocusGained], None),
+        (
+            vec![press(Enter), Event::FocusGained, press(Char('b'))],
+            Some("\rb"),
+        ),
         (
             vec![
                 press(Char('a')),

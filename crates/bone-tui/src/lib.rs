@@ -353,13 +353,12 @@ fn handle_input(app: &mut App, ev: Event) {
             events.push(ev);
         }
     }
-    match paste_text(&events) {
-        Some(text) => app.paste(&text),
-        None => {
-            for ev in events {
-                handle_terminal(app, ev);
-            }
-        }
+    if let Some(text) = paste_text(&events) {
+        app.paste(&text);
+        events.retain(|ev| !matches!(ev, Event::Key(_)));
+    }
+    for ev in events {
+        handle_terminal(app, ev);
     }
 }
 
@@ -368,7 +367,7 @@ fn paste_text(events: &[Event]) -> Option<String> {
     let mut presses = 0;
     for ev in events {
         let Event::Key(k) = ev else {
-            return None;
+            continue;
         };
         if k.kind == KeyEventKind::Release {
             continue;
