@@ -23,7 +23,7 @@ local function behind(cb)
   if not commit:match("^%x+$") or bone.build.source == "" then
     return cb(nil)
   end
-  local cmd = "git fetch --quiet origin && git rev-list --count " .. commit .. "..origin/main"
+  local cmd = "git fetch --quiet origin; git rev-list --count " .. commit .. "..origin/main"
   bone.system(cmd, { cwd = bone.build.source, timeout = 30000 }, function(r)
     cb(r and r.code == 0 and tonumber(r.stdout) or nil)
   end)
@@ -117,7 +117,7 @@ local function find(cb)
         if home ~= "" and (dir == home or dir:sub(1, #home + 1) == home .. "/") then
           dir = "~" .. dir:sub(#home + 1)
         end
-        found.note = ("bone: %d new commit%s; git pull && %s in %s"):format(n, n == 1 and "" or "s",
+        found.note = ("bone: %d new commit%s; git pull; %s in %s"):format(n, n == 1 and "" or "s",
           package.config:sub(1, 1) == "\\" and "cargo build --release" or "scripts/install.sh", dir)
       end
       cb(found)
