@@ -43,8 +43,8 @@ if (args[0] === 'update') {
     }
   } else if (root) {
     console.log(`bone ${require(path.join(root, 'bone-agent', 'package.json')).version} is installed; restart any open bone to use it.`);
-    if (require('./desktop').installed()) {
-      spawnSync(process.execPath, [path.join(root, 'bone-agent', 'bin', 'bone.js'), 'desktop', '--refresh'], { stdio: 'inherit' });
+    if (process.platform === 'win32' || require('./desktop').installed()) {
+      spawnSync(process.execPath, [path.join(root, 'bone-agent', 'bin', 'bone.js'), 'desktop', '--refresh'], { stdio: ['ignore', 'ignore', 'inherit'] });
     }
   }
   process.exit(update.status ?? 1);
