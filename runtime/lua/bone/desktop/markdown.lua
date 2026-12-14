@@ -87,7 +87,7 @@ local RETRY_MS = 5000
 local IMAGE_EXT = { png = true, jpg = true, jpeg = true, webp = true }
 
 local function is_local(src)
-  return type(src) == "string" and (src:sub(1, 1) == "/" or src:sub(1, 2) == "~/")
+  return type(src) == "string" and (src:find("^~?/") or src:find("^%a:[/\\]")) ~= nil
 end
 
 local function bare_path(spans)
