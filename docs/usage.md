@@ -91,7 +91,7 @@ The model can also use `read_file` to view PNG, JPEG and WebP files on the core 
 | `/paste` | paste a screenshot or text from the local clipboard |
 | `/attach PATH` | attach a PNG, JPEG or WebP file |
 | `/detach [N|all]` | remove an attachment (default: the last one) |
-| `/model [name]` | alone, a picker of every provider's models (type a name that is not there to add it); with a name, switch the on-screen session to that model of its provider and add it to the provider's list (`providers.<name>.models`); in a sub-agent's chat only that agent switches and nothing is saved; `/model rm NAME` takes one off |
+| `/model [name]` | alone, a picker of every provider's models (type a name that is not there to add it); with a name, switch the on-screen session to that model of its provider and add it to the provider's list (`providers.<name>.models`); in a sub-agent's chat only that agent switches and nothing is saved; `/model rm NAME`, or `delete` on a row of the picker, takes one off |
 | `/provider` | open the Providers page in `/config` |
 | `/tui`, `/tui use NAME`, `/tui create NAME [bare]`, `/tui delete NAME` | choose the built-in standard or bare library (read-only) or one of yours; create one that starts from standard (or bare) and holds only your changes, or move an inactive one aside |
 | `/new`, `/clear` | start a new session |

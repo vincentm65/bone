@@ -77,14 +77,17 @@ function M.cycle(step)
   end)
 end
 
-function M.remove(model)
+function M.remove(model, provider, done)
   list(function(providers)
     local here = current(providers)
     if not here then return end
-    if model == here.model then return bone.notify(model .. " is in use; switch to another first", "error") end
+    local name = provider or here.name
+    if name == here.name and model == here.model then
+      return bone.notify(model .. " is in use; switch to another first", "error")
+    end
     bone.request("model/list", {}, function(all)
       local p
-      for _, q in ipairs(all or {}) do if q.name == here.name then p = q end end
+      for _, q in ipairs(all or {}) do if q.name == name then p = q end end
       if not p then return end
       if model == p.model then
         return bone.notify(model .. " is " .. p.name .. "'s default model; make another the default first"
@@ -98,6 +101,7 @@ function M.remove(model)
       bone.settings.set("providers." .. p.name .. ".models", rest, function(_, err)
         last = nil
         bone.notify(err and ("cannot save: " .. tostring(err)) or ("removed " .. model), err and "error" or nil)
+        if done and not err then done() end
       end)
     end)
   end)
@@ -105,9 +109,9 @@ end
 
 local function footer_for(width)
   for _, hint in ipairs({
-    "type to filter or name a model to add · enter switch · esc close",
-    "type to filter or add · enter switch · esc close",
-    "enter switch · esc close",
+    "type to filter or name a model to add · enter switch · del remove · esc close",
+    "type to filter or add · enter switch · del remove · esc close",
+    "enter switch · del remove · esc close",
   }) do
     if bone.text.width(hint) <= width then return hint end
   end
@@ -167,10 +171,27 @@ local function select_in_chat(opts, question)
 end
 
 function M.pick()
-  local here
+  local here, picker
   local by_name = {}
   local function trim(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
-  local picker = select_in_chat({
+  local function fill()
+    list(function(providers)
+      here = current(providers)
+      local items = {}
+      for _, p in ipairs(providers) do
+        by_name[p.name] = p
+        for _, m in ipairs(p.models) do
+          local on = p.current and m == p.model
+          items[#items + 1] = { provider = p.name, model = m, current = on,
+            text = (on and "● " or "  ") .. (p.current and m or M.label(p.name, m)),
+            section = p.current and p.name or "Other providers" }
+        end
+      end
+      items[#items + 1] = { edit = true, text = "  Edit providers…", section = #providers > 1 and "Other providers" or nil }
+      picker:set_items(items)
+    end)
+  end
+  picker = select_in_chat({
     prompt = "Model",
     loading = true,
     format = function(it) return it.text end,
@@ -186,7 +207,10 @@ function M.pick()
       if it and it.edit then return require("bone.config").open("providers") end
       if it and not it.current then M.use(it.provider, it.model) end
     end,
-    footer = "type to filter or name a model to add · enter switch · esc close",
+    on_delete = function(it)
+      if it.provider then M.remove(it.model, it.provider, fill) end
+    end,
+    footer = "type to filter or name a model to add · enter switch · del remove · esc close",
   }, function(match)
     if match.create then
       return trim(match.create) .. " is not in the provider's list · enter add anyway · esc back"
@@ -196,21 +220,7 @@ function M.pick()
       return it.provider .. " has no API key · enter switch anyway · esc cancel"
     end
   end)
-  list(function(providers)
-    here = current(providers)
-    local items = {}
-    for _, p in ipairs(providers) do
-      by_name[p.name] = p
-      for _, m in ipairs(p.models) do
-        local on = p.current and m == p.model
-        items[#items + 1] = { provider = p.name, model = m, current = on,
-          text = (on and "● " or "  ") .. (p.current and m or M.label(p.name, m)),
-          section = p.current and p.name or "Other providers" }
-      end
-    end
-    items[#items + 1] = { edit = true, text = "  Edit providers…", section = #providers > 1 and "Other providers" or nil }
-    picker:set_items(items)
-  end)
+  fill()
 end
 
 function M.complete(token)

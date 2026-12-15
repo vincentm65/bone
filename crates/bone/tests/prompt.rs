@@ -518,6 +518,17 @@ async fn select_and_suggestions_are_lua() {
     eval_is(&mut tui, "chosen", "nil");
     assert_eq!(tui.context(), "main");
 
+    tui.lua(
+        "pick = bone.ui.select({ 'apple', 'banana' }, { on_delete = function(item, i) \
+           deleted = item .. ':' .. i; pick:set_items({ 'banana' }) end })",
+    );
+    tui.press("down delete");
+    eval_is(&mut tui, "deleted", "banana:2");
+    tui.press("delete");
+    eval_is(&mut tui, "deleted", "banana:1");
+    assert_eq!(tui.context(), "popup");
+    tui.press("escape");
+
     tui.lua("bone.ui.suggestions = function(ctx) return { '#' .. #ctx.items .. ' ' .. ctx.items[ctx.selected].name } end");
     tui.type_text("/ne");
     let screen = tui.wait_text("#1 new").await;
@@ -1078,4 +1089,20 @@ bone.config.providers.extra = { base_url = base, model = "e1" }
     tui.wait_text("Answer four.").await;
     assert_eq!(models_asked(&bone), ["q9", "d1", "q7", "d1"]);
     assert_eq!(user_texts(&bone), ["one", "two", "three", "four"]);
+
+    tui.send("/model");
+    tui.wait_text("Edit providers…").await;
+    tui.type_text("q7");
+    tui.press("delete");
+    tui.wait_text("removed q7").await;
+    tui.wait_text("+ add q7").await;
+    assert_eq!(tui.context(), "popup");
+    eventually("settings.json to drop q7", || {
+        let settings: Value =
+            serde_json::from_str(&bone.read_config("settings.json")).unwrap_or(Value::Null);
+        settings["providers"]["ds"]["models"]
+            .as_array()
+            .is_some_and(|models| !models.iter().any(|m| m == "q7"))
+    })
+    .await;
 }
