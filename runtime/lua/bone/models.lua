@@ -16,6 +16,13 @@ local function current(providers)
   end
 end
 
+local function default_list(cb)
+  bone.request("model/list", {}, function(all, err)
+    if err then return bone.notify("cannot list models: " .. tostring(err), "error") end
+    cb(all or {})
+  end)
+end
+
 function M.label(provider, model)
   return (not provider or provider == model) and model or (provider .. " · " .. model)
 end
@@ -70,7 +77,7 @@ function M.cycle(step)
   list(function(providers)
     local p = (bone.chat.session() or {}).session_id == sid and current(providers)
     if not p then return end
-    if #p.models < 2 then return bone.notify(p.name .. " has one model; /model NAME adds another") end
+    if #p.models < 2 then return bone.notify(p.name .. " has one model; /model adds another") end
     local going = pending and pending.session_id == sid and pending.model
     local at = index(p.models, going) or index(p.models, p.model)
     M.use(p.name, p.models[(at - 1 + step) % #p.models + 1])
@@ -85,9 +92,9 @@ function M.remove(model, provider, done)
     if name == here.name and model == here.model then
       return bone.notify(model .. " is in use; switch to another first", "error")
     end
-    bone.request("model/list", {}, function(all)
+    default_list(function(all)
       local p
-      for _, q in ipairs(all or {}) do if q.name == name then p = q end end
+      for _, q in ipairs(all) do if q.name == name then p = q end end
       if not p then return end
       if model == p.model then
         return bone.notify(model .. " is " .. p.name .. "'s default model; make another the default first"
@@ -171,24 +178,29 @@ local function select_in_chat(opts, question)
 end
 
 function M.pick()
-  local here, picker
-  local by_name = {}
+  local here, base, picker
+  local by_name, defaults = {}, {}
   local function trim(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
   local function fill()
-    list(function(providers)
-      here = current(providers)
-      local items = {}
-      for _, p in ipairs(providers) do
-        by_name[p.name] = p
-        for _, m in ipairs(p.models) do
-          local on = p.current and m == p.model
-          items[#items + 1] = { provider = p.name, model = m, current = on,
-            text = (on and "● " or "  ") .. (p.current and m or M.label(p.name, m)),
-            section = p.current and p.name or "Other providers" }
+    default_list(function(all)
+      defaults = {}
+      for _, p in ipairs(all) do defaults[p.name] = p end
+      list(function(providers)
+        here = current(providers)
+        base = here and defaults[here.name]
+        local items = {}
+        for _, p in ipairs(providers) do
+          by_name[p.name] = p
+          for _, m in ipairs(p.models) do
+            local on = p.current and m == p.model
+            items[#items + 1] = { provider = p.name, model = m, current = on,
+              text = (on and "● " or "  ") .. (p.current and m or M.label(p.name, m)),
+              section = p.current and p.name or "Other providers" }
+          end
         end
-      end
-      items[#items + 1] = { edit = true, text = "  Edit providers…", section = #providers > 1 and "Other providers" or nil }
-      picker:set_items(items)
+        items[#items + 1] = { edit = true, text = "  Edit providers…", section = #providers > 1 and "Other providers" or nil }
+        picker:set_items(items)
+      end)
     end)
   end
   picker = select_in_chat({
@@ -198,11 +210,19 @@ function M.pick()
     section = function(it) return it.section end,
     create = function(query)
       query = trim(query)
-      if here and query ~= "" and not index(here.models, query) then
+      if here and base and query ~= "" and not index(base.models, query) then
         return "+ add " .. query, here.name
       end
     end,
-    on_create = function(query) M.use(here.name, trim(query)) end,
+    on_create = function(query)
+      local name, model = here.name, trim(query)
+      local models = { unpack(base.models) }
+      if not index(models, model) then models[#models + 1] = model end
+      bone.settings.set("providers." .. name .. ".models", models, function(_, err)
+        if err then return bone.notify("cannot save: " .. tostring(err), "error") end
+        M.use(name, model)
+      end)
+    end,
     on_choice = function(it)
       if it and it.edit then return require("bone.config").open("providers") end
       if it and not it.current then M.use(it.provider, it.model) end

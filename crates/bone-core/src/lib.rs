@@ -611,11 +611,6 @@ impl Core {
                     Value::from(model.as_str()),
                 ));
             }
-            let mut models = runtime::model_choices(&entry.models, &[&entry.model]);
-            if !models.contains(&model) {
-                models.push(model.clone());
-                changes.push((format!("providers.{name}.models"), Value::from(models)));
-            }
             changes.push(("provider".to_owned(), Value::from(name.as_str())));
             (name, changes)
         };

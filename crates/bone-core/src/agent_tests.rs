@@ -2442,7 +2442,7 @@ async fn providers_list_models_to_switch_between() {
 }
 
 #[tokio::test]
-async fn model_use_switches_provider_model_and_list_in_one_change() {
+async fn model_use_switches_provider_and_model_in_one_change() {
     let h = Harness::with_lua(
         r#"bone.config.providers.y = { base_url = "http://unused", model = "y1", models = { "y1", "y2" } }
            bone.config.provider = "x""#,
@@ -2466,10 +2466,7 @@ async fn model_use_switches_provider_model_and_list_in_one_change() {
         json!({ "provider": "y", "providers": { "y": { "model": "y2" } } })
     );
     use_model(&h, json!({ "model": "y3" })).await.unwrap();
-    assert_eq!(
-        saved(&h)["providers"]["y"],
-        json!({ "model": "y3", "models": ["y1", "y2", "y3"] })
-    );
+    assert_eq!(saved(&h)["providers"]["y"], json!({ "model": "y3" }));
     let sid = h.session_id.clone();
     use_model(&h, json!({ "session_id": sid, "model": "y1" }))
         .await

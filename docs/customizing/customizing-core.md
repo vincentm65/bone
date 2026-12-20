@@ -28,8 +28,8 @@ bone.config.system_prompt = "..."  -- or function(ctx) return "..." end; ctx = {
 
 `models` lists the provider's models the apps switch between (`/model` picks
 one, `alt+m` moves to the next); `model` is the one in use, and it is always
-in the list. `/model NAME` adds a model to it, saved as
-`providers.<name>.models` in settings.
+in the list. `/model NAME` switches without adding to the list; use the
+`/model` picker to add a model, saved as `providers.<name>.models` in settings.
 
 Over Chat Completions, once the model streams reasoning (in `reasoning_content`
 or `reasoning`), bone sends each assistant message's reasoning back in that

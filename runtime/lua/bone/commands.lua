@@ -328,7 +328,7 @@ cmd("model", function(c)
   if rm then return models.remove(rm) end
   models.use(nil, args)
 end, {
-  desc = "switch the model: alone a picker; /model NAME switches and adds it to the provider's list; /model rm NAME",
+  desc = "switch the model: alone a picker; /model NAME switches without adding it; /model rm NAME",
   complete = function(ctx)
     local argv = ctx.argv or {}
     if argv[1] == "rm" and (#argv > 1 or (ctx.args or ""):match("%s$")) then

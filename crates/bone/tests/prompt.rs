@@ -1008,6 +1008,14 @@ local base = bone.config.providers.fake.base_url
 bone.config.provider = "fake"
 bone.config.providers.ds = { base_url = base, model = "d1" }
 bone.config.providers.extra = { base_url = base, model = "e1" }
+bone.rpc.register("t.model_child", function(_, ctx)
+  local info = assert(bone.session.create({
+    title = "model child",
+    owner = { session_id = ctx.session_id, call_id = ctx.call_id, name = "model-child" },
+    model = { provider = "ds", model = "d1" },
+  }))
+  return info.session_id
+end)
 "#,
         )
         .replies([
@@ -1022,7 +1030,7 @@ bone.config.providers.extra = { base_url = base, model = "e1" }
     tui.wait_text("New session.").await;
 
     tui.press("alt+m");
-    tui.wait_text("fake has one model; /model NAME adds another")
+    tui.wait_text("fake has one model; /model adds another")
         .await;
     assert!(bone.model.requests().is_empty());
 
@@ -1079,17 +1087,67 @@ bone.config.providers.extra = { base_url = base, model = "e1" }
     tui.send("three");
     tui.wait_text("Answer three.").await;
     assert_eq!(models_asked(&bone), ["q9", "d1", "q7"]);
+    let settings: Value = serde_json::from_str(&bone.read_config("settings.json")).unwrap();
+    assert!(
+        settings["providers"]["ds"]["models"].is_null(),
+        "{settings}"
+    );
 
-    tui.press("alt+m");
-    tui.wait_until("alt+m to switch models", |s| {
-        s.lines().any(|l| l.starts_with("ds · d1 · "))
+    tui.send("/model q8");
+    tui.wait_text("Saved · Model = ds · q8").await;
+    let main_session = tui.eval("bone.chat.session().session_id");
+
+    tui.lua("bone.rpc.call('t.model_child', {}, function(id, err) child, child_err = id, err end)");
+    tui.wait_lua("child ~= nil or child_err ~= nil").await;
+    assert_eq!(tui.eval("child_err"), "nil");
+    let child_session = tui.eval("child");
+    tui.lua(&format!("bone.api.open_session('{child_session}')"));
+    tui.wait_lua(&format!(
+        "bone.chat.session().session_id == '{child_session}'"
+    ))
+    .await;
+
+    tui.send("/model");
+    tui.wait_text("Edit providers…").await;
+    tui.type_text("q10");
+    tui.wait_text("+ add q10").await;
+    tui.press("enter");
+    tui.wait_text("enter add anyway").await;
+    tui.press("enter");
+    tui.wait_text("model: ds · q10 (this agent only)").await;
+    eventually("settings.json to add q10 without the session model", || {
+        let settings: Value =
+            serde_json::from_str(&bone.read_config("settings.json")).unwrap_or(Value::Null);
+        settings["providers"]["ds"]["models"]
+            .as_array()
+            .is_some_and(|models| {
+                models.iter().any(|m| m == "q10") && !models.iter().any(|m| m == "d1")
+            })
     })
     .await;
+
+    tui.lua(&format!("bone.api.open_session('{main_session}')"));
+    tui.wait_lua(&format!(
+        "bone.chat.session().session_id == '{main_session}'"
+    ))
+    .await;
+
     tui.send("four");
     tui.wait_text("Answer four.").await;
-    assert_eq!(models_asked(&bone), ["q9", "d1", "q7", "d1"]);
+    assert_eq!(models_asked(&bone), ["q9", "d1", "q7", "q8"]);
     assert_eq!(user_texts(&bone), ["one", "two", "three", "four"]);
 
+    tui.send("/model");
+    tui.wait_text("Edit providers…").await;
+    tui.type_text("q7");
+    tui.wait_text("+ add q7").await;
+    tui.press("enter");
+    tui.wait_text("enter add anyway").await;
+    tui.press("enter");
+    tui.wait_text("Saved · Model = ds · q7").await;
+
+    tui.send("/model q8");
+    tui.wait_text("Saved · Model = ds · q8").await;
     tui.send("/model");
     tui.wait_text("Edit providers…").await;
     tui.type_text("q7");

@@ -88,7 +88,7 @@ bone.config.provider = "alpha""#,
         .await;
     assert_eq!(alpha()["models"], removed);
     g.lua("bone.cmd('/model a5')");
-    let used = json!({ "model": "a5", "models": ["a1", "a3", "a9", "a5"] });
+    let used = json!({ "model": "a5", "models": ["a1", "a3", "a9"] });
     g.wait_until("a5 to be used", |_| alpha() == used).await;
     g.wait_state("a5 in use", |g| status_ok(g, "a5")).await;
 
