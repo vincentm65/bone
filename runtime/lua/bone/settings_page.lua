@@ -420,7 +420,7 @@ function M.new(want, opts)
         out[#out + 1] = {
           kind = "provider", name = p.name, label = p.name, model = p.model, url = p.base_url,
           current = p.current, added = p.added,
-          desc = p.added and "added in /config (or /setup)" or "from core.lua",
+          desc = p.added and "added in /config (or /setup)" or "from core.lua or a plugin",
         }
       end
       if gui then
@@ -885,7 +885,7 @@ function M.new(want, opts)
       activate({ kind = "new" })
     elseif k == "d" and row and row.kind == "provider" then
       if not row.added then
-        st.note = { row.name .. " is defined in core.lua; e edits it, and core.lua is where to remove it", "ErrorMsg" }
+        st.note = { row.name .. " is defined in core.lua or by a plugin; e edits it; remove it in core.lua or unload its plugin with /plugins", "ErrorMsg" }
       else
         local name = row.name
         st.ask = { text = "delete " .. name .. " and its saved key?", action = function()

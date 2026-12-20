@@ -226,7 +226,7 @@ async fn the_providers_page_uses_edits_resets_adds_and_deletes() {
     .await;
     assert_eq!(saved(&bone)["providers"]["ds"]["reasoning_effort"], "low");
     tui.press("escape d");
-    tui.wait_text("is defined in core.lua").await;
+    tui.wait_text("is defined in core.lua or by a plugin").await;
 
     tui.press("a");
     tui.wait_text("› new provider").await;
