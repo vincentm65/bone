@@ -181,6 +181,7 @@ pub(crate) async fn run_turn(
         timing,
     });
     inner.after_turn(&session, cancelled && !resumed);
+    bone_proto::transport::trim_heap();
 }
 
 impl Turn<'_> {
