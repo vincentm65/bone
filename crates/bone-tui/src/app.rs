@@ -1014,7 +1014,7 @@ impl App {
                         }
                     }
                 }
-                trim_heap();
+                bone_proto::transport::trim_heap();
             },
         );
         buf
@@ -1473,13 +1473,5 @@ impl App {
             });
         }
         self.fire("server/reconnected", serde_json::json!({}));
-    }
-}
-
-fn trim_heap() {
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    // SAFETY: malloc_trim takes an integer and may be called at any time.
-    unsafe {
-        libc::malloc_trim(0);
     }
 }

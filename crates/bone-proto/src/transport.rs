@@ -7,6 +7,7 @@ use crate::{Message, RequestId, RpcError, codec};
 
 const CHANNEL_CAPACITY: usize = 256;
 const MAX_FRAME_BYTES: u64 = 32 * 1024 * 1024;
+const TRIM_AFTER_BYTES: usize = 1024 * 1024;
 
 #[derive(Debug)]
 pub struct Connection {
@@ -118,27 +119,32 @@ async fn read_loop<R: AsyncRead + Unpin>(
 }
 
 async fn write_loop<W: AsyncWrite + Unpin>(mut writer: W, mut rx: mpsc::Receiver<Message>) {
-    while let Some(msg) = rx.recv().await {
-        let line = codec::encode(&msg);
-        if writer.write_all(line.as_bytes()).await.is_err() {
-            return;
-        }
-        let mut ok = true;
-        while let Ok(msg) = rx.try_recv() {
-            if writer
-                .write_all(codec::encode(&msg).as_bytes())
-                .await
-                .is_err()
-            {
-                ok = false;
-                break;
+    while let Some(first) = rx.recv().await {
+        let mut big = false;
+        let mut next = Some(first);
+        while let Some(msg) = next.take().or_else(|| rx.try_recv().ok()) {
+            let line = codec::encode(&msg);
+            big |= line.len() > TRIM_AFTER_BYTES;
+            if writer.write_all(line.as_bytes()).await.is_err() {
+                return;
             }
         }
-        if !ok || writer.flush().await.is_err() {
+        if writer.flush().await.is_err() {
             return;
+        }
+        if big {
+            trim_heap();
         }
     }
     let _ = writer.shutdown().await;
+}
+
+pub fn trim_heap() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: malloc_trim takes an integer and may be called at any time.
+    unsafe {
+        libc::malloc_trim(0);
+    }
 }
 
 pub fn default_socket_path() -> PathBuf {
