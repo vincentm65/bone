@@ -510,6 +510,34 @@ registers one file as `font = "serif"` on a text node or span (not `"sans"`
 or `"mono"`). Bold and italic do not load other faces. An unknown name is
 the face the text would have had, and a native `text_input` does not use it.
 
+## Questions from the core
+
+A question from `bone.ask` is shown as a card over the window, the oldest
+first: its `title`, `text`, `message` or `prompt`, then a button for each
+string in `options` (or `choices`), or a text field. To draw the card yourself,
+set `bone.ui.ask`:
+
+```lua
+local previous = bone.ui.ask
+bone.ui.ask = function(question, ctx)
+  if question.kind ~= "mine" then
+    return previous and previous(question, ctx)
+  end
+  return { position = "absolute", left = 0, right = 0, top = 0, bottom = 0, z = 10,
+    block_input = true, autofocus = true, key_guard = 300,
+    { text = question.text },
+    { text = "OK", on_click = function() ctx.respond("ok") end } }
+end
+```
+
+`ctx` is `{ id, options, text, selected, respond }`: the `ask_id`, the string
+options, the built-in card's typed text and selected option, and
+`respond(answer)`, which answers the question and takes the card away. The
+node is drawn over the whole window in the card's place, so it sets its own
+position and modal look. Return nil to get the built-in card for that
+question, or `{}` to draw nothing (a question your plugin shows elsewhere). An
+error in the function is shown once, and the built-in card is drawn.
+
 ## What the window draws itself
 
 The prompt's text field, text inputs, selectable text and tooltips are drawn
