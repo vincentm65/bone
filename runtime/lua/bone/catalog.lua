@@ -56,7 +56,7 @@ end
 local function installed_names(kind)
   local out = {}
   for _, e in ipairs(bone.fs.list(plugins_dir(kind)) or {}) do
-    if e.type == "dir" and e.name:sub(1, 1) ~= "." then
+    if e.type == "dir" and not e.name:match("^[._]") then
       out[e.name] = true
     end
   end
@@ -179,10 +179,21 @@ function M.index(cb)
     local installed = { plugin = installed_names(), tui = installed_names("tui") }
     local kept = {}
     for _, e in ipairs(entries) do
+      local have = e.kind == "tui" and installed.tui or installed.plugin
       if not OMIT[e.name] then
-        e.state = state_of(e, e.kind == "tui" and installed.tui or installed.plugin)
+        e.state = state_of(e, have)
         e.blocked = e.state == "unavailable" and M.blocked(e) or nil
         kept[#kept + 1] = e
+      end
+      have[e.name] = nil
+    end
+    for kind, names in pairs(installed) do
+      for name in pairs(names) do
+        local dir = plugins_dir(kind) .. "/" .. name
+        local ok, m = pcall(bone.json.decode, read_file(dir .. "/manifest.json") or "")
+        m = ok and type(m) == "table" and m or {}
+        kept[#kept + 1] = { name = name, kind = kind, state = "local", title = m.title, version = m.version,
+          blocked = "not in the catalog", frontends = bone.fs.list(dir .. "/gui") and { "gui" } or nil }
       end
     end
     entries = kept
@@ -363,8 +374,8 @@ local function pad(s, w)
   return s .. string.rep(" ", w - n)
 end
 
-local ORDER = { update = 1, installed = 2, available = 3, unavailable = 4 }
-M.HEAD = { update = "Updates", installed = "Installed", available = "Available", unavailable = "Not available here" }
+local ORDER = { update = 1, installed = 2, ["local"] = 3, available = 4, unavailable = 5 }
+M.HEAD = { update = "Updates", installed = "Installed", ["local"] = "Local", available = "Available", unavailable = "Not available here" }
 
 local PAST = { install = "installed", update = "updated", reinstall = "reinstalled" }
 local SCAN_TIMEOUT = 20000
@@ -511,8 +522,8 @@ function M.page(hooks)
       return "y yes · n no"
     elseif st.busy then
       return "working…" .. NAV
-    elseif e and e.state == "unavailable" then
-      return e.blocked .. " · ↑↓ move" .. NAV
+    elseif e and e.blocked then
+      return e.blocked .. (e.state == "local" and " · x remove" or "") .. " · ↑↓ move" .. NAV
     elseif e and #selected_rows(rows()) > 0 then
       return "space toggle · enter install selected · a all · n clear · u scan · x remove" .. NAV
     elseif e and e.state == "available" then
@@ -626,8 +637,8 @@ function M.page(hooks)
       st.page, st.sel, st.selected = st.page == "tui" and "plugin" or "tui", 1, {}
     elseif (k == "r" or k == "u") and not st.busy and not st.loading then
       load(k == "u")
-    elseif (k == "space" or k == "enter") and e and e.state == "unavailable" then
-      st.note = { M.label(e) .. " " .. e.blocked, true }
+    elseif (k == "space" or k == "enter") and e and e.blocked then
+      st.note = e.state ~= "local" and { M.label(e) .. " " .. e.blocked, true } or nil
     elseif k == "space" and e and not st.busy then
       st.selected[e.name] = not st.selected[e.name] or nil
     elseif k == "a" and not st.busy then
@@ -660,8 +671,8 @@ function M.page(hooks)
       }
     elseif k == "x" and e and e.state ~= "available" and e.state ~= "unavailable" and not st.busy then
       st.ask = {
-        text = "remove " .. M.label(e) .. "? It is moved to ~/.bone/"
-          .. (e.kind == "tui" and "libraries/.deleted-…" or "plugins-backup/") .. ".",
+        text = "remove " .. M.label(e) .. "? It is moved to "
+          .. (e.kind == "tui" and plugins_dir("tui") .. "/.deleted-…" or plugins_dir() .. "-backup") .. ".",
         action = function()
           M.remove(e.name, done(e, M.label(e) .. " removed", M.blocked(e) and "unavailable" or "available"), e.kind)
         end,

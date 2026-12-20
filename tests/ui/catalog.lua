@@ -14,13 +14,19 @@ eq(catalog.supports({ files = files("tui.lua"), frontends = { "tui", "gui" } }),
 eq(catalog.supports({ kind = "tui" }), "tui", "a TUI library")
 
 if package.config:sub(1, 1) == "/" then
-  local source, dir, state = catalog.source, bone.config_dir, nil
+  local source, dir, by, removed = catalog.source, bone.config_dir, {}, nil
   bone.fs.write(dir .. "/plugins/p/x", "x")
+  bone.fs.write(dir .. "/plugins/mine/manifest.json", "{}")
+  bone.fs.write(dir .. "/plugins/_disabled/manifest.json", "{}")
   bone.fs.write(dir .. "/source/catalog.json", bone.json.encode({
     { name = "p", files = { { path = "../p/x", sha256 = bone.sha256("x") } } },
   }))
   catalog.source = function() return dir .. "/source" end
-  catalog.index(function(entries) state = entries[1].state end)
+  catalog.index(function(entries) for _, e in ipairs(entries) do by[e.name] = e end end)
   catalog.source = source
-  eq(state, "update", "a path out of the package is not read")
+  eq(by.p.state, "update", "a path out of the package is not read")
+  eq(by.mine.state, "local", "an installed plugin the catalog does not list is local")
+  eq(by._disabled, nil, "a disabled plugin is not listed as local")
+  catalog.remove("mine", function(ok) removed = ok end)
+  eq(removed, true, "and can be removed")
 end
