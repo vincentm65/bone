@@ -204,21 +204,14 @@ function M.index(cb)
   end)
 end
 
+local temp_n = 0
 local function temp_name()
-  local ok, tmp, err = pcall(os.tmpname)
-  if not ok or not tmp then
-    return nil, tostring(err or tmp or "cannot create temporary name")
-  end
-  local removed, why, code = os.remove(tmp)
-  if not removed and code ~= 2 then
-    return nil, tostring(why)
-  end
-  return tmp:match("[^/\\]+$")
+  temp_n = temp_n + 1
+  return ("%d-%d-%d"):format(os.time(), temp_n, math.random(1e9))
 end
 
 local function backup_dir()
-  local tmp, err = temp_name()
-  return tmp and (plugins_dir() .. "-backup/" .. tmp), err
+  return plugins_dir() .. "-backup/" .. temp_name()
 end
 
 local function switch(name, files, on, cb)
@@ -264,10 +257,7 @@ function M.install(entry, cb)
   if type(name) ~= "string" or not name:match("^[%w_%-]+$") then
     return cb(false, "bad package name")
   end
-  local tmp, err = temp_name()
-  if not tmp then
-    return cb(false, err)
-  end
+  local tmp = temp_name()
   local tui = entry.kind == "tui"
   local stage = plugins_dir(entry.kind) .. "/." .. name .. "." .. tmp .. ".staging"
   local ok, err = bone.fs.mkdir(stage)
@@ -282,10 +272,7 @@ function M.install(entry, cb)
   local function finish()
     local dest, backup = plugins_dir(entry.kind) .. "/" .. name
     if installed_names(entry.kind)[name] then
-      local b, err = backup_dir()
-      if not b then
-        return fail(err)
-      end
+      local b = backup_dir()
       backup = b .. "/" .. name
       bone.fs.mkdir(b)
       local moved, e = os.rename(dest, backup)
@@ -354,10 +341,7 @@ function M.remove(name, cb, kind)
     if not unloaded then
       return cb(false, err)
     end
-    local b, err = backup_dir()
-    if not b then
-      return cb(false, err)
-    end
+    local b = backup_dir()
     bone.fs.mkdir(b)
     local ok, err = os.rename(dest, b .. "/" .. name)
     if not ok then return cb(false, tostring(err)) end
