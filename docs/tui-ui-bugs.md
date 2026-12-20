@@ -183,7 +183,6 @@ Fixed in 8491787b and b7212e5d, checked in the code:
   is listed in /?.
 - **16. Archive couldn't be undone, no delete.** Archive offers `u` undo;
   `d`/`del` deletes after a y/n.
-- **19. Themes unreachable.** `/theme` (alias `/colors`) opens a theme picker.
 - **21. Queued messages turned into one batch (TUI).** Each queued message
   says "steers this turn" or "runs next", and can be switched.
 - **Low:** the End key, M-b/M-f by word, ctrl+u on a multi-line draft, the

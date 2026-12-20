@@ -150,13 +150,13 @@ async fn lua_tool_views_and_highlights() {
     tui.lua("bone.hl.set('Mine', { fg = 'red', underline = true, strikethrough = true })");
     assert_eq!(tui.eval("bone.hl.get('Mine').underline"), "true");
     assert_eq!(tui.eval("bone.hl.get('Mine').strikethrough"), "true");
-    tui.lua("bone.colorscheme('ansi')");
-    assert_eq!(tui.eval("bone.api.colors_name()"), "ansi");
+    tui.lua("bone.colorscheme('graphite')");
+    assert_eq!(tui.eval("bone.api.colors_name()"), "graphite");
     assert_eq!(tui.eval("bone.hl.get('ToolPath').fg"), "#010203");
     assert_eq!(tui.eval("bone.hl.get('Mine').strikethrough"), "true");
     let e = tui.eval_err("bone.colorscheme('nope')");
     assert!(e.contains("no colorscheme named nope"), "{e}");
-    assert_eq!(tui.eval("bone.api.colors_name()"), "ansi");
+    assert_eq!(tui.eval("bone.api.colors_name()"), "graphite");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -195,10 +195,10 @@ async fn colorschemes_replace_only_their_own_groups() {
     assert!(e.contains("boom"), "{e}");
     assert_eq!(tui.eval("bone.api.colors_name()"), "mine");
     tui.lua("bone.hl.set('After', { fg = 'blue' })");
-    tui.lua("bone.colorscheme('ansi')");
+    tui.lua("bone.colorscheme('graphite')");
     assert_eq!(group_exists(&mut tui, "Only"), "false");
     assert_eq!(tui.eval("bone.hl.get('After').fg"), "blue");
-    assert_eq!(tui.eval("bone.hl.get('TodoDone').fg"), "darkgray");
+    assert_eq!(tui.eval("bone.hl.get('TodoDone').fg"), "#8a8a8a");
 }
 
 #[tokio::test(flavor = "multi_thread")]

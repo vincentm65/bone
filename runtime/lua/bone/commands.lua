@@ -16,6 +16,16 @@ local function error_text(e)
   return (tostring(e):gsub("^runtime error: ", ""):gsub("\nstack traceback:.*$", ""))
 end
 
+if not keylabel.is_gui() and not pcall(bone.o.info, "colorscheme") then
+  bone.o.define("colorscheme", bone.api.colors_name() or "black", {
+    desc = "colorscheme",
+    on_change = function(name)
+      local ok, err = pcall(bone.colorscheme, name)
+      if not ok then bone.notify("colorscheme " .. name .. " did not load: " .. error_text(err), "error") end
+    end,
+  })
+end
+
 cmd("help", function(c)
   return bone.ui.help(c.args)
 end, { desc = "commands and keys; /help topic searches the docs", aliases = { "?" } })
@@ -174,21 +184,6 @@ cmd("quit", function()
   bone.action("quit")
 end, { desc = "quit bone", aliases = { "exit", "q" } })
 if not keylabel.is_gui() then
-  local theme = require("bone.theme_picker")
-  theme.define()
-  cmd("theme", function(c)
-    local name = c.args:match("^%s*(.-)%s*$")
-    if name == "" then return theme.open() end
-    for _, n in ipairs(theme.names()) do
-      if n == name then return theme.keep(name) end
-    end
-    bone.notify("no theme named " .. name .. " · /theme to pick one", "error")
-  end, {
-    desc = "pick colors with a live preview; /theme NAME",
-    aliases = { "colors" },
-    complete = function() return theme.names() end,
-  })
-
   local function tray_command(name, page, desc, none)
     cmd(name, function()
       bone.defer(0, function()
@@ -262,17 +257,17 @@ cmd("tui", function(c)
         return (n == info.active and "● " or "  ") .. n
       end,
       footer = "enter switch · del delete · esc close · /tui create NAME [bare] makes your own",
-      on_delete = function(n)
-        bone.cmd("/tui delete " .. n)
-        picker:set_items({ "standard", "bare", unpack(bone.library.info().custom) })
-      end,
       on_choice = function(n)
-    return picker
         if n and n ~= info.active then
           use_library(n)
         end
       end,
+      on_delete = function(n)
+        bone.cmd("/tui delete " .. n)
+        picker:set_items({ "standard", "bare", unpack(bone.library.info().custom) })
+      end,
     })
+    return picker
   end
   if not (sub == "use" or sub == "create" or sub == "delete") or name == "" then
     return bone.notify("usage: /tui, /tui use NAME, /tui create NAME [bare], /tui delete NAME", "error")

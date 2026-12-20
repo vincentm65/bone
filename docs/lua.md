@@ -951,10 +951,10 @@ message. `require("bone.ui.tray").rows("agents" | "shells")` gives the rows.
 
 ### Colors
 
-Everything is drawn with named highlight groups. `bone.colorscheme("black")` (the default, the original bone palette) and `bone.colorscheme("ansi")` (16 terminal colors) ship with bone; `colors/<name>.lua` in `~/.bone/` or a plugin adds more.
+Everything is drawn with named highlight groups. `bone.colorscheme("black")` (the TUI's default, the original bone palette) and `bone.colorscheme("graphite")` (the desktop app's) ship with bone; `ansi` remains as a compatibility scheme for existing settings; `colors/<name>.lua` in `~/.bone/` or a plugin adds more.
 
 ```lua
-bone.colorscheme("ansi")
+bone.colorscheme("graphite")
 bone.hl.set("ToolPath", { fg = "#7dcfff", bold = true })  -- fg/bg: #rrggbb, a name, or 0-255
 bone.hl.set("MyGroup", { link = "ToolError", underline = true })
 bone.hl.get("ToolPath")   -- { fg = "#7dcfff", bold = true }

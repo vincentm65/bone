@@ -82,7 +82,7 @@ replaces one.
 | What a chat needs from you (a question open, a reply not seen), as data | `lua/bone/chats.lua` | same; drawn by `widgets.status_dot` in `lua/bone/nodes/widgets.lua` |
 | Queue, sub-agents, jobs under the prompt | `lua/bone/ui/tray.lua` | `lua/bone/desktop/tray.lua` |
 | Sizes, corners, spacing | — | `lua/bone/nodes/style.lua` |
-| Colors | `colors/black.lua`, `colors/ansi.lua` | `colors/graphite.lua` |
+| Colors | `colors/black.lua` | `colors/graphite.lua` |
 | Key bindings (both apps) | `lua/bone/keys.lua` | same |
 | Slash commands and the `/` menu | `lua/bone/commands.lua`, `lua/bone/menu.lua` | same, plus `lua/bone/gui.lua` |
 | Pickers, pagers, popups | (built into the TUI) | `lua/bone/desktop/pick.lua`, `lua/bone/nodes/popups.lua` |
@@ -133,7 +133,7 @@ need to open `lua.md` for a call a guide does not show.
   window that still returns lines is drawn in a monospace font.
 - Highlight groups are named (`Accent`, `Dim`, `ToolPath`, `StatusLine`, …;
   `bone.hl.names()` lists them). Color them with `bone.hl.set` or a
-  colorscheme (`bone.colorscheme("ansi")`).
+  colorscheme (`bone.colorscheme("graphite")`).
 - Reloading is per frontend, and not the same in both. See
   `customizing/customizing-tui.md` and `customizing/customizing-gui.md`.
   Check `bone.api.log(50)` for Lua errors.
