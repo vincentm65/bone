@@ -1995,4 +1995,19 @@ async fn sidebar_right_click_opens_context_menu() {
         "context menu should open on right-click; painted: {:?}",
         g.painted.iter().map(|(t, _)| t).collect::<Vec<_>>()
     );
+    g.gui
+        .run_lua("t", "bone.request = function(m) asked = m end")
+        .unwrap();
+    for label in ["Delete", "Delete for good?"] {
+        let r = (g.painted.iter()).find(|(t, _)| t == label).expect(label).1;
+        g.click_at(r.center().x, r.center().y);
+        for _ in 0..4 {
+            g.frame();
+        }
+    }
+    assert_eq!(
+        g.gui.eval("asked").unwrap(),
+        "session/delete",
+        "the second click deletes"
+    );
 }

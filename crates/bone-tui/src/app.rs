@@ -1397,7 +1397,6 @@ impl App {
         if buf == self.current {
             self.windows.insert(CHAT_WIN, Window::default());
             self.show_chat(buf);
-            self.info("session deleted");
         }
     }
 

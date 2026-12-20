@@ -701,6 +701,9 @@ local function context_menu()
   elseif c.section == 4 then
     item("archive", "Unarchive", function() chats.unarchive(c.id) take_keys() end)
   end
+  item("trash", c.confirm and "Delete for good?" or "Delete", function()
+    if c.confirm then chats.delete(c.id, c.title) else c.confirm, st.context = true, c end
+  end, true)
   local menu_w = math.min(168, math.max(120, (c.card_w or M.width) - 16))
   local menu_h = #rows * 30 + 8
   local left = math.max(8, math.min((c.card_w or M.width) - menu_w - 8, c.x or 8))

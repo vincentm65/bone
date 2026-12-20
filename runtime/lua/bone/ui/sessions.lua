@@ -193,13 +193,8 @@ local function delete_confirmed()
   local c = state.confirm
   state.confirm = nil
   if not c then return end
-  local name = "“" .. bone.text.truncate(c.title, 40) .. "”"
-  bone.request("session/delete", { session_id = c.id }, function(_, err)
-    if err then
-      return bone.notify("Not deleted: " .. tostring(err) .. " · stop its turn, then delete again", "error")
-    end
+  chats.delete(c.id, c.title, function()
     if undo and undo.id == c.id then undo = nil end
-    bone.notify("Deleted " .. name)
   end)
 end
 

@@ -107,6 +107,16 @@ function M.unarchive(id)
   if id then bone.request("session/set", { session_id = id, archived = false }) end
 end
 
+function M.delete(id, title, done)
+  bone.request("session/delete", { session_id = id }, function(_, err)
+    if err then
+      return bone.notify("Not deleted: " .. tostring(err) .. " · stop its turn, then delete again", "error")
+    end
+    if done then done() end
+    bone.notify("Deleted “" .. bone.text.truncate(title or "untitled", 40) .. "”")
+  end)
+end
+
 function M.archivable(n)
   return n == 2 or n == 3
 end

@@ -348,7 +348,6 @@ impl Gui {
             self.chats[buf] = ChatBuffer::new(None);
             if buf == self.current {
                 self.show_chat(buf);
-                self.info("session deleted".into());
             }
         }
     }

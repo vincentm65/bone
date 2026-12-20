@@ -560,7 +560,6 @@ async fn rename_and_delete_follow_the_session() {
         .request::<SessionDelete>(SessionRef { session_id: id })
         .await
         .unwrap();
-    tui.wait_text("session deleted").await;
     tui.wait_lua("bone.chat.session().new == true").await;
     assert!(sessions(&client).await.is_empty());
 }
