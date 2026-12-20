@@ -271,16 +271,17 @@ function M.node(opts)
   if prefix and #prefix > 0 then
     table.insert(field, 1, { spans = prefix, size = style.size.text, hl = "UserPrompt", wrap = false })
   end
+  local over = slot("composer.field", opts)
   local card = {
     id = opts.chat and ("prompt:" .. opts.chat) or "prompt", bg = "InputBackground", border = 1,
-    border_color = (not opts.chat and not bone.ui.panel.focused() and bone.keymap.current() == "main"
+    border_color = (#over == 0 and not opts.chat and not bone.ui.panel.focused() and bone.keymap.current() == "main"
       and (bone.gui.focused() or "composer-input") == "composer-input") and "PromptBorderFocus" or "PromptBorder",
     radius = style.radius.round, padding = compact and { 8, 8, 8, 8 } or { 14, 16, 14, 16 },
     direction = "column", gap = compact and 6 or 8, shadow = style.shadow.card,
     on_press = opts.chat and opts.on_focus or nil,
-    field,
-    toolbar(opts, running, text == "", has_ghost),
   }
+  nodes.append(card, #over > 0 and over or { field })
+  card[#card + 1] = toolbar(opts, running, text == "", has_ghost)
   style.finish(card)
   local col = { direction = "column" }
   nodes.append(col, slot("composer.above", opts))

@@ -495,7 +495,8 @@ bone.gui.slots.remove("statusbar.right", "clock")
 `node` is a node or a function returning one (nil for none), run each time the
 window is built; a failing one is skipped and reported once. Lower `order`
 comes first. The standard window asks for `statusbar.left`, `statusbar.right`,
-`composer.above`, `composer.below`, `chat.top`, `sidebar.top`, `sidebar.bottom`,
+`composer.above`, `composer.field` (inside the composer's card: its nodes take
+the text field's place while there are any), `composer.below`, `chat.top`, `sidebar.top`, `sidebar.bottom`,
 `window.left`, `window.right` and `window.overlay` (absolute nodes over
 everything). A library of yours can ask for others with
 `bone.gui.slots.nodes(name)`.
