@@ -241,6 +241,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn queued_messages_around_a_large_one_arrive_in_order_then_close() {
+        let (a, b) = tokio::io::duplex(64);
+        let (ar, aw) = tokio::io::split(a);
+        let (br, bw) = tokio::io::split(b);
+        let left = framed(ar, aw);
+        let mut right = framed(br, bw);
+
+        let sent: Vec<Message> = [10, 2 * TRIM_AFTER_BYTES, 10]
+            .into_iter()
+            .enumerate()
+            .map(|(i, len)| Message::Notification {
+                method: format!("m{i}"),
+                params: Some(json!({ "text": "x".repeat(len) })),
+            })
+            .collect();
+        for msg in &sent {
+            left.tx.send(msg.clone()).await.unwrap();
+        }
+        drop(left.tx);
+
+        for msg in sent {
+            assert_eq!(recv(&mut right.rx).await, Some(msg));
+        }
+        assert_eq!(recv(&mut right.rx).await, None);
+    }
+
+    #[tokio::test]
     async fn oversized_frame_is_rejected_before_decoding() {
         let (mut raw, b) = tokio::io::duplex(64 * 1024);
         let (br, bw) = tokio::io::split(b);
