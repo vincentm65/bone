@@ -255,13 +255,19 @@ cmd("tui", function(c)
   local sub, name = c.args:match("^(%S*)%s*(.-)%s*$")
   local info = bone.library.info()
   if sub == "" or sub == "list" then
-    return bone.ui.select({ "standard", "bare", unpack(info.custom) }, {
+    local picker
+    picker = bone.ui.select({ "standard", "bare", unpack(info.custom) }, {
       prompt = "TUI library",
       format = function(n)
         return (n == info.active and "● " or "  ") .. n
       end,
-      footer = "enter switch · esc close · /tui create NAME [bare] makes your own",
+      footer = "enter switch · del delete · esc close · /tui create NAME [bare] makes your own",
+      on_delete = function(n)
+        bone.cmd("/tui delete " .. n)
+        picker:set_items({ "standard", "bare", unpack(bone.library.info().custom) })
+      end,
       on_choice = function(n)
+    return picker
         if n and n ~= info.active then
           use_library(n)
         end

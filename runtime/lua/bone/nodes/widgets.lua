@@ -107,6 +107,11 @@ function M.button(label, click, primary, on, o)
   }, o), click, nil, false))
 end
 
+function M.delete_button(hints, click)
+  local word = (" · " .. (hints or "")):match(" · del (%a+)") or "delete"
+  return M.button(word:sub(1, 1):upper() .. word:sub(2), click, false, false, { hl = "ErrorMsg", shrink = 0 })
+end
+
 function M.icon_button(glyph, label, click, o)
   o = o or {}
   local box = o.box or 22
@@ -278,7 +283,7 @@ end
 local KEYS = {
   enter = 1, esc = 1, space = 1, tab = 1, ["↑↓"] = 1, ["←→"] = 1, ["↑"] = 1, ["↓"] = 1, ["←"] = 1,
   ["→"] = 1, up = 1, down = 1, left = 1, right = 1, pageup = 1, pagedown = 1, home = 1, ["end"] = 1,
-  backspace = 1, delete = 1, wheel = 1,
+  backspace = 1, delete = 1, del = 1, wheel = 1,
 }
 
 local function is_key(k)

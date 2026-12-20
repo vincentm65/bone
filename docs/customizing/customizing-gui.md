@@ -676,8 +676,10 @@ edit's diff in the chat), `surface(o)` (a raised card), `divider()` and
 look and a fade from `widgets.press(node, click)`; an
 `o` table replaces any field of the node a widget makes.
 `require("bone.nodes.popups").menu{ title, note, items, selected, choose,
-hints }` opens a window of choices (`/gui` is one). The picker, pager and
-setup windows are made of these.
+delete, hints }` opens a window of choices (`/gui` is one); with
+`delete(i)`, the `delete` key or a right-click on a row and then its red
+button removes that choice. The picker, pager and setup windows are made of
+these.
 
 ### The windows the runtime opens
 

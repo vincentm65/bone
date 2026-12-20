@@ -27,8 +27,11 @@ function M.select(page)
       if m.section and m.section ~= (list[i - 1] or {}).section then
         items[#items + 1] = widgets.heading(m.section)
       end
-      items[#items + 1] = entry(i == st.sel, { { text = m.text, hl = "Normal", bold = i == st.sel, size = style.size.body } },
-        function() page.finish(m) end)
+      local remove = opts.on_delete and not m.create and function() st.armed = nil opts.on_delete(m.item, m.index) end
+      items[#items + 1] = entry(i == st.sel, { { direction = "row", align = "center", gap = 8,
+        { text = m.text, hl = "Normal", bold = i == st.sel, size = style.size.body, grow = 1, width = 0 },
+        remove and st.armed == m.item and widgets.delete_button(opts.footer, remove) or nil } }, function() page.finish(m) end)
+      items[#items].on_secondary = remove and function() st.armed = m.item bone.ui.update(page.id, {}) end or nil
       if i == st.sel then selected = #items end
     end
     local footer = opts.footer == nil and "↑↓ move · enter open · esc close" or opts.footer

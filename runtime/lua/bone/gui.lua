@@ -11,11 +11,15 @@ local DETAILS = {
   bare = "Flat, square, every item as plain text",
 }
 
-local function menu()
-  local info = bone.gui.library.info()
+local function library_names()
   local names = { "standard", "bare" }
-  for _, n in ipairs(info.custom) do names[#names + 1] = n end
+  for _, n in ipairs(bone.gui.library.info().custom) do names[#names + 1] = n end
   table.sort(names)
+  return names
+end
+
+local function menu()
+  local info, names = bone.gui.library.info(), library_names()
   local selected = 1
   for i, n in ipairs(names) do
     if n == info.active then selected = i break end
@@ -36,7 +40,8 @@ local function menu()
       return out
     end,
     choose = function(i) if names[i] then bone.gui.library.use(names[i]) end end,
-    hints = "↑↓ move · enter use · esc close",
+    delete = function(i) bone.cmd("/gui delete " .. names[i]) names = library_names() end,
+    hints = "↑↓ move · enter use · del delete · esc close",
   })
 end
 

@@ -121,7 +121,7 @@ end
 
 function M.menu(spec)
   local selected = spec.selected or 1
-  local id
+  local id, armed
   local function items()
     return type(spec.items) == "function" and spec.items() or spec.items
   end
@@ -135,11 +135,18 @@ function M.menu(spec)
         direction = "row", justify = "between", align = "center",
         { text = it.label, size = style.size.body, bold = i == selected, hl = "Normal" },
         it.badge and widgets.pill(it.badge) or nil,
+        spec.delete and armed == i and widgets.delete_button(spec.hints, function()
+          armed = nil
+          spec.delete(i)
+          selected = math.max(1, math.min(selected, #items()))
+          bone.ui.update(id, {})
+        end) or nil,
       }
       local row = M.entry(i == selected, {
         heading,
         it.detail and { text = it.detail, size = style.size.small, hl = "Dim", margin = { 2, 0, 0, 0 } } or nil,
       }, function() spec.choose(i) end)
+      row.on_secondary = spec.delete and function() armed = i bone.ui.update(id, {}) end or nil
       rows[#rows + 1] = row
       if i == selected then at = #rows end
     end
@@ -158,6 +165,10 @@ function M.menu(spec)
       elseif k == "up" or k == "k" then selected = (selected - 2) % n + 1 bone.ui.update(id, {})
       elseif k == "down" or k == "j" then selected = selected % n + 1 bone.ui.update(id, {})
       elseif k == "enter" then spec.choose(selected)
+      elseif k == "delete" and spec.delete then
+        spec.delete(selected)
+        selected = math.max(1, math.min(selected, #items()))
+        bone.ui.update(id, {})
       else return false end
       return true
     end,

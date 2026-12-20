@@ -2011,3 +2011,25 @@ async fn sidebar_right_click_opens_context_menu() {
         "the second click deletes"
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn picker_right_click_offers_delete() {
+    let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut g = gui(config.path(), work.path()).await;
+    g.gui
+        .run_lua(
+            "t",
+            r#"bone.ui.select({ "alpha", "beta" }, { footer = "name a model to add · del remove",
+              on_delete = function(it) gone = it end })"#,
+        )
+        .unwrap();
+    until(&mut g, |g| shows(g, "beta")).await;
+    assert!(!shows(&g, "Remove"), "no button before a right-click");
+    let r = (g.painted.iter()).find(|(t, _)| t == "beta").unwrap().1;
+    g.right_click_at(r.center().x, r.center().y);
+    until(&mut g, |g| shows(g, "Remove")).await;
+    let r = (g.painted.iter()).find(|(t, _)| t == "Remove").unwrap().1;
+    g.click_at(r.center().x, r.center().y);
+    until(&mut g, |g| g.gui.eval("gone").unwrap() == "beta").await;
+    assert_eq!(g.gui.eval("gone").unwrap(), "beta", "its button removes it");
+}

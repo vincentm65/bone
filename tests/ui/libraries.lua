@@ -7,5 +7,5 @@ eq(bone.library.info().custom[1], "conf_copy", "listed")
 eq(bone.library.info().drawn, "standard", "not drawn until chosen")
 local mine = bone.ui_libraries().mine
 eq(mine[1].name, "conf_copy", "bone.ui_libraries lists it")
-bone.library.delete("conf_copy")
+bone.cmd("/tui delete conf_copy")
 eq(#bone.library.info().custom, 0, "deleted")

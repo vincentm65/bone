@@ -814,7 +814,7 @@ fn remove_empty_dirs(dir: &Path) {
 
 pub fn delete_tui_library(config_dir: &Path, name: &str) -> Result<PathBuf, String> {
     if !tui_libraries(config_dir).iter().any(|n| n == name) {
-        return Err(format!("no library named {name}"));
+        return Err(format!("{name} is not one of your libraries"));
     }
     if tui_library(config_dir).as_deref() == Some(name)
         || gui_library(config_dir).as_deref() == Some(name)
