@@ -43,7 +43,7 @@ end
 
 M.scrim = { dialog = "#0000009e", image = "#000000d8" }
 
-M.motion = { fast = 120, base = 150, slow = 200 }
+M.motion = { fast = 50, base = 70, slow = 100 }
 
 function M.appear(dy, dx)
   local from = (dy or dx) and { dx = dx or 0, dy = dy or 0 } or true

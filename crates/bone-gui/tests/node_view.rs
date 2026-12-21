@@ -1602,8 +1602,11 @@ async fn transitions_fade_what_changes() {
     g.frame();
     let mid = fill(&g).expect("painted");
     assert!(mid > 20 && mid < 190, "part way: {mid}");
+    assert_eq!(g.repaint, Duration::ZERO, "follows the monitor");
     until(&mut g, |g| fill(g) == Some(0xc8)).await;
     assert_eq!(fill(&g), Some(0xc8), "arrived");
+    until(&mut g, |g| !g.repaint.is_zero()).await;
+    assert!(!g.repaint.is_zero(), "rests once it arrived");
     g.hover_at(500.0, 500.0);
     g.frame();
     until(&mut g, |g| fill(g) == Some(0)).await;

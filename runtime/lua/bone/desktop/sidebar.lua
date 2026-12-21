@@ -220,7 +220,7 @@ local queued = false
 local function soon(ms)
   if queued or not open then return end
   queued = true
-  bone.defer(ms or 100, function()
+  bone.defer(ms or 16, function()
     queued = false
     if open then compute() redraw() end
   end)

@@ -797,7 +797,7 @@ impl Gui {
         heights.retain(|_, t| std::mem::replace(&mut t.seen, false));
         self.view.heights_moved = heights.values().any(|t| t.moving(now));
         if self.view.heights_moved {
-            fx.out.repaint_after(std::time::Duration::from_millis(16));
+            fx.out.repaint();
         }
         self.view.heights = heights;
         self.view.hits = frame.hits;

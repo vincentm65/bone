@@ -496,7 +496,7 @@ impl Gui {
         }
         let k = progress(tween);
         if k < 1.0 {
-            fx.out.repaint_after(std::time::Duration::from_millis(16));
+            fx.out.repaint();
         }
         mix(tween, k)
     }
@@ -1010,7 +1010,7 @@ impl Gui {
     }
 
     pub(in crate::nodeview) fn tooltip(&mut self, fx: &mut Fx, tip: Option<(String, String)>) {
-        const DELAY: std::time::Duration = std::time::Duration::from_millis(500);
+        const DELAY: std::time::Duration = std::time::Duration::from_millis(200);
         let Some((key, text)) = tip else {
             self.view.tooltip_since = None;
             return;
