@@ -431,6 +431,14 @@ impl Host for Gui {
         });
     }
 
+    fn plugin_files_changing(&mut self) {
+        if let Some(dir) = self.opts.config_dir.as_deref()
+            && self.config_hash.is_some()
+        {
+            self.config_hash = Some(lua_sources(dir));
+        }
+    }
+
     fn info(&mut self, text: String) {
         self.lua.log.push(text.clone());
         Gui::info(self, text);
