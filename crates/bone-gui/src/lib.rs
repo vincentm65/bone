@@ -206,9 +206,10 @@ impl Gui {
         M::Params: Send + 'static,
         M::Result: Send + 'static,
     {
-        let (client, tx, repaint) = (self.client.clone(), self.tx.clone(), self.repaint.clone());
+        let reply = self.client.request::<M>(params);
+        let (tx, repaint) = (self.tx.clone(), self.repaint.clone());
         self.rt.spawn(async move {
-            let r = client.request::<M>(params).await.map_err(|e| e.to_string());
+            let r = reply.await.map_err(|e| e.to_string());
             let _ = tx.send(Msg::Apply(Box::new(move |gui| done(gui, r))));
             wake(&repaint);
         });

@@ -33,7 +33,7 @@ struct Pending {
 }
 
 pub struct Client {
-    tx: mpsc::Sender<Message>,
+    tx: mpsc::UnboundedSender<Message>,
     pending: Arc<Mutex<Pending>>,
     next_id: AtomicI64,
 }
@@ -67,41 +67,60 @@ impl Client {
         let pending = Arc::new(Mutex::new(Pending::default()));
         let (events_tx, events_rx) = mpsc::unbounded_channel();
         tokio::spawn(read_loop(rx, pending.clone(), events_tx));
+        let (outbox, mut queued) = mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            while let Some(msg) = queued.recv().await {
+                if tx.send(msg).await.is_err() {
+                    return;
+                }
+            }
+        });
         let client = Client {
-            tx,
+            tx: outbox,
             pending,
             next_id: AtomicI64::new(1),
         };
         (client, EventStream { rx: events_rx })
     }
 
-    pub async fn request<M: Method>(&self, params: M::Params) -> Result<M::Result, ClientError> {
-        let value = self
-            .request_raw(M::METHOD, serde_json::to_value(params)?)
-            .await?;
-        Ok(serde_json::from_value(value)?)
+    pub fn request<M: Method>(
+        &self,
+        params: M::Params,
+    ) -> impl Future<Output = Result<M::Result, ClientError>> + use<M> {
+        let sent = serde_json::to_value(params)
+            .map(|params| self.request_raw(M::METHOD, params))
+            .map_err(ClientError::from);
+        async move { Ok(serde_json::from_value(sent?.await?)?) }
     }
 
-    pub async fn request_raw(&self, method: &str, params: Value) -> Result<Value, ClientError> {
+    pub fn request_raw(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> impl Future<Output = Result<Value, ClientError>> + use<> {
         let id = RequestId::Number(self.next_id.fetch_add(1, Ordering::Relaxed));
         let (reply_tx, reply_rx) = oneshot::channel();
-        {
+        let sent = {
             let mut pending = self.pending.lock().unwrap();
             if pending.closed {
-                return Err(ClientError::Disconnected);
+                Err(ClientError::Disconnected)
+            } else {
+                pending.replies.insert(id.clone(), reply_tx);
+                let msg = Message::Request {
+                    id: id.clone(),
+                    method: method.to_owned(),
+                    params: Some(params),
+                };
+                self.tx.send(msg).map_err(|_| {
+                    pending.replies.remove(&id);
+                    ClientError::Disconnected
+                })
             }
-            pending.replies.insert(id.clone(), reply_tx);
-        }
-        let msg = Message::Request {
-            id: id.clone(),
-            method: method.to_owned(),
-            params: Some(params),
         };
-        if self.tx.send(msg).await.is_err() {
-            self.pending.lock().unwrap().replies.remove(&id);
-            return Err(ClientError::Disconnected);
+        async move {
+            sent?;
+            Ok(reply_rx.await.map_err(|_| ClientError::Disconnected)??)
         }
-        Ok(reply_rx.await.map_err(|_| ClientError::Disconnected)??)
     }
 
     pub async fn initialize(&self, client_name: &str) -> Result<InitializeResult, ClientError> {

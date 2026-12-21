@@ -89,7 +89,7 @@ pub struct ProcessRef {
     pub id: String,
 }
 
-pub trait Method {
+pub trait Method: 'static {
     const METHOD: &'static str;
     type Params: Serialize + DeserializeOwned + Send + 'static;
     type Result: Serialize + DeserializeOwned + Send + 'static;

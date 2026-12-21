@@ -277,10 +277,10 @@ impl App {
         params: M::Params,
         then: impl FnOnce(&mut App, Result<M::Result, ClientError>) + Send + 'static,
     ) {
-        let client = self.client.clone();
+        let reply = self.client.request::<M>(params);
         let tx = self.tx.clone();
         tokio::spawn(async move {
-            let r = client.request::<M>(params).await;
+            let r = reply.await;
             let _ = tx.send(AppEvent(Box::new(move |app| then(app, r))));
         });
     }
@@ -291,10 +291,10 @@ impl App {
         params: serde_json::Value,
         then: impl FnOnce(&mut App, Result<serde_json::Value, ClientError>) + Send + 'static,
     ) {
-        let client = self.client.clone();
+        let reply = self.client.request_raw(&method, params);
         let tx = self.tx.clone();
         tokio::spawn(async move {
-            let r = client.request_raw(&method, params).await;
+            let r = reply.await;
             let _ = tx.send(AppEvent(Box::new(move |app| then(app, r))));
         });
     }
