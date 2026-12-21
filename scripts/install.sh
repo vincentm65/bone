@@ -248,6 +248,19 @@ fi
 say "installed $installed as $dir/$name"
 case ":$PATH:" in
   *":$dir:"*) ;;
-  *) say "note: $dir is not on your PATH; add this line to ~/.bashrc or ~/.zshrc:"
-     say "  export PATH=\"$dir:\$PATH\"" ;;
+  *)
+    line="export PATH=$(sh_quote "$dir"):\"\$PATH\""
+    case "${SHELL##*/}:$os" in
+      zsh:*) rc="${ZDOTDIR:-$HOME}/.zshrc" ;;
+      bash:Darwin) rc="$HOME/.bash_profile" ;;
+      bash:*) rc="$HOME/.bashrc" ;;
+      *) rc="" ;;
+    esac
+    if [ -z "$rc" ]; then
+      say "note: $dir is not on your PATH; add it in your shell's startup file"
+    else
+      grep -qxF "$line" "$rc" 2>/dev/null || printf '\n%s\n' "$line" >> "$rc"
+      say "added $dir to your PATH in $rc: open a new terminal, or run"
+      say "  $line"
+    fi ;;
 esac
