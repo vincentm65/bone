@@ -7,12 +7,12 @@ use std::sync::Arc;
 
 use bone_core::{Core, Event, dispatch};
 use bone_proto::methods::{
-    Initialize, InitializeParams, InitializeResult, QueueAdd, SessionUpdated, SessionUpdatedParams,
-    Shutdown, TurnStart, TurnSteer,
+    CoreStop, Initialize, InitializeParams, InitializeResult, QueueAdd, SessionUpdated,
+    SessionUpdatedParams, Shutdown, StopResult, TurnStart, TurnSteer,
 };
 use bone_proto::{Connection, Message, Method, PROTOCOL_VERSION, RequestId, RpcError, transport};
 use serde_json::{Value, json};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 #[cfg(windows)]
 pub use pipe::Listener;
@@ -24,11 +24,22 @@ pub const SERVER_NAME: &str = "bone";
 #[derive(Clone)]
 pub struct Server {
     core: Arc<Core>,
+    stop: Arc<watch::Sender<bool>>,
 }
 
 impl Server {
     pub fn new(core: Arc<Core>) -> Self {
-        Server { core }
+        Server {
+            core,
+            stop: Arc::new(watch::channel(false).0),
+        }
+    }
+
+    pub fn stopped(&self) -> impl Future<Output = ()> + use<> {
+        let mut rx = self.stop.subscribe();
+        async move {
+            let _ = rx.wait_for(|stop| *stop).await;
+        }
     }
 
     pub fn connect_in_process(&self) -> Connection {
@@ -96,6 +107,16 @@ impl Server {
                     let result = dispatch::<Shutdown, _>(params, |_| Ok(()));
                     let _ = respond(&tx, id, result).await;
                     return;
+                }
+                CoreStop::METHOD => {
+                    let stopping = self.stop.receiver_count() > 0;
+                    let result = dispatch::<CoreStop, _>(params, |_| Ok(StopResult { stopping }));
+                    let stop = result.is_ok();
+                    let _ = respond(&tx, id, result).await;
+                    if stop {
+                        self.stop.send_replace(true);
+                    }
+                    continue;
                 }
                 _ => {
                     let mut params = params;

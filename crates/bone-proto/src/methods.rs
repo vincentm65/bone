@@ -129,6 +129,7 @@ macro_rules! notification {
 pub const METHODS: &[&str] = &[
     Initialize::METHOD,
     Shutdown::METHOD,
+    CoreStop::METHOD,
     Echo::METHOD,
     SessionCreate::METHOD,
     SessionList::METHOD,
@@ -211,6 +212,14 @@ method!(
 method!(
     Shutdown, "shutdown", Empty => ()
 );
+method!(
+    CoreStop, "core/stop", Empty => StopResult
+);
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StopResult {
+    pub stopping: bool,
+}
 
 method!(
     ProcessesGet, "processes/get", SessionRef => ProcessesResult

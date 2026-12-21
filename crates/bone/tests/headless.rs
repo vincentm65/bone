@@ -4,9 +4,9 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
-use bone_proto::client::{Client, connect, spawn};
+use bone_proto::client::{Client, ClientError, connect, spawn};
 use bone_proto::methods::{
-    Echo, EchoParams, Echoed, SessionCreate, SessionCreateParams, SessionList,
+    CoreStop, Echo, EchoParams, Echoed, Empty, SessionCreate, SessionCreateParams, SessionList,
 };
 use bone_testkit::eventually;
 use tokio::process::Command;
@@ -137,6 +137,56 @@ async fn socket_serves_many_clients_and_cleans_up() {
         .unwrap();
     assert!(status.success(), "{status}");
     assert!(!sock.exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn core_stop_ends_a_listening_core_for_every_client() {
+    let data = tempfile::tempdir().unwrap();
+    let sock = data.path().join("bone.sock");
+    let mut server = bone(data.path())
+        .args(["--headless", "--listen"])
+        .arg(&sock)
+        .spawn()
+        .unwrap();
+    wait_for(&sock).await;
+    let (a, _a_events) = Client::new(connect(&sock).await.unwrap());
+    let (b, mut b_events) = Client::new(connect(&sock).await.unwrap());
+    a.initialize("a").await.unwrap();
+    b.initialize("b").await.unwrap();
+
+    match a.request::<CoreStop>(Empty {}).await {
+        Ok(stop) => assert!(stop.stopping),
+        Err(e) => assert!(matches!(e, ClientError::Disconnected), "{e}"),
+    }
+    let status = timeout(Duration::from_secs(5), server.wait())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(status.success(), "{status}");
+    assert!(!sock.exists());
+    let closed = timeout(Duration::from_secs(5), b_events.recv())
+        .await
+        .unwrap();
+    assert!(closed.is_none());
+}
+
+#[tokio::test]
+async fn core_stop_leaves_a_core_without_a_listener_running() {
+    let data = tempfile::tempdir().unwrap();
+    let mut cmd = bone(data.path());
+    cmd.arg("--headless");
+    let (conn, _child) = spawn(cmd).unwrap();
+    let (client, _events) = Client::new(conn);
+    client.initialize("test").await.unwrap();
+    let stop = client.request::<CoreStop>(Empty {}).await.unwrap();
+    assert!(!stop.stopping);
+    client
+        .request::<Echo>(EchoParams {
+            text: "still here".into(),
+        })
+        .await
+        .unwrap();
 }
 
 #[cfg(unix)]

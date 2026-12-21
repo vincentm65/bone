@@ -1,0 +1,15 @@
+[
+  {
+    "id": 2,
+    "jsonrpc": "2.0",
+    "method": "core/stop",
+    "params": {}
+  },
+  {
+    "id": 2,
+    "jsonrpc": "2.0",
+    "result": {
+      "stopping": true
+    }
+  }
+]

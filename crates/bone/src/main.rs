@@ -386,10 +386,12 @@ async fn run(mode: Mode, config_dir: PathBuf) -> StartupResult<()> {
             let stop =
                 stop_signal().map_err(|e| (1, format!("cannot install signal handlers: {e}")))?;
             let (count, idle) = tokio::sync::watch::channel(0usize);
+            let stopped = server.stopped();
             tokio::select! {
                 r = listener.run_counted(&server, count) => r.map_err(|e| (1, format!("accept failed: {e}")))?,
                 _ = wait_idle(idle, &listener), if exit_idle => {}
                 _ = stop => {}
+                _ = stopped => {}
             }
         }
         Mode::Tui { connect, resume } => {

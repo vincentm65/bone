@@ -39,6 +39,7 @@ After `initialize`, the server runs each request on its own task: replies carry 
 |---|---|---|
 | `initialize` | `{ protocol_version, client_name }` | `{ protocol_version, server_name, server_version }` |
 | `shutdown` | `{}` | `null`; then the server closes this connection |
+| `core/stop` | `{}` | `{ stopping }`. A core serving a socket (`--listen`) answers `stopping: true`, then stops listening and exits, which closes every connection: how an updated app replaces the core all windows share. A core with no listener (stdio, or inside an app) answers `stopping: false` and keeps running |
 | `echo` | `{ text }` | `{ text }`, plus an `echoed` event (for testing) |
 | `session/create` | `{ cwd? }` | `SessionInfo`. `cwd` defaults to the server's directory, so clients should send their own |
 | `session/list` | `{}` | `[SessionInfo]`, newest first |

@@ -144,6 +144,7 @@ fn requests() {
         },
     );
     exchange::<Shutdown>(2, Empty {}, ());
+    exchange::<CoreStop>(2, Empty {}, StopResult { stopping: true });
     exchange::<Echo>(
         3,
         EchoParams {
