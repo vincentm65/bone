@@ -144,6 +144,11 @@ function M.loop_hint(st, r)
     .. M.PRESETS[preset_index(r.loop)].plugin .. " plugin). ←→ to let " .. name .. " run its own loop instead."
 end
 
+function M.server_said(failed, form)
+  if not errors.explain(failed, form and form.name) then return nil end
+  return ((form and form.name) or "the server") .. " said: “" .. errors.detail(failed, 240) .. "”"
+end
+
 function M.next_step(failed, form)
   local step = errors.next_step(failed)
   if step or not (form and form.login) then return step end
@@ -327,10 +332,8 @@ function M.page(opts, hooks)
     elseif st.step == "packages" then
       local out, picked = {}, 0
       for _, e in ipairs(st.packages or {}) do
-        if st.picked[e.name] then
-          picked = picked + 1
-        end
         if e.state == "available" then
+          picked = picked + (st.picked[e.name] and 1 or 0)
           out[#out + 1] = {
             label = catalog.label(e),
             value = (st.picked[e.name] and "[x] " or "[ ] ") .. (e.description or ""),
@@ -367,7 +370,7 @@ function M.page(opts, hooks)
     end
     local queue = {}
     for _, e in ipairs(st.packages or {}) do
-      if st.picked[e.name] then
+      if st.picked[e.name] and e.state == "available" then
         queue[#queue + 1] = e
       end
     end
@@ -385,6 +388,7 @@ function M.page(opts, hooks)
         local line = say("installing " .. catalog.label(e) .. "…", "active")
         catalog.install(e, function(ok, err)
           if ok then
+            e.state = "installed"
             st.installed[#st.installed + 1] = catalog.label(e)
             finish(line, "installed " .. catalog.label(e))
           else
@@ -627,6 +631,7 @@ function M.page(opts, hooks)
           st.busy, st.note = false, { label .. ": " .. M.plain_error(ierr), true }
           return redraw()
         end
+        st.installed[#st.installed + 1] = catalog.label(e)
         use()
       end)
     end)
@@ -733,8 +738,11 @@ function M.page(opts, hooks)
         end
       elseif k == "esc" then
         st.edit, st.note = nil, nil
+      elseif k == require("bone.keylabel").binding("select_all") then
+        st.edit_all = true
       else
-        st.edit = bone.text.edit(st.edit, k) or st.edit
+        st.edit = bone.text.edit(st.edit_all and "" or st.edit, k) or st.edit
+        st.edit_all = nil
         if row.key == "model" then
           st.model_query, st.note = st.edit, nil
         end
@@ -820,7 +828,7 @@ function M.page(opts, hooks)
           end)
         end
       else
-        st.edit = row.key == "key" and st.form.key or (st.form[row.key] or "")
+        st.edit, st.edit_all = row.key == "key" and st.form.key or (st.form[row.key] or ""), nil
         st.model_query = row.key == "model" and st.edit or nil
       end
     elseif st.step == "packages" and row then
@@ -883,7 +891,7 @@ function M.page(opts, hooks)
 
   local function paste(text)
     if st.edit then
-      st.edit = st.edit .. text:gsub("[\r\n]", "")
+      st.edit, st.edit_all = (st.edit_all and "" or st.edit) .. text:gsub("[\r\n]", ""), nil
       redraw()
     end
   end
@@ -1082,10 +1090,11 @@ local function list_row(st, r, on, w, label_w)
     line[#line + 1] = { r.label, on and body or "SetupBrand" }
   else
     local editing = on and st.edit
-    local shown = editing and ((r.key == "key" and string.rep("•", #st.edit) or st.edit) .. "▏")
+    local shown = editing and ((r.key == "key" and string.rep("•", #st.edit) or st.edit) .. (st.edit_all and "" or "▏"))
       or (r.value ~= "" and r.value or "(empty)")
     line[#line + 1] = { pad(r.label, label_w), quiet }
-    line[#line + 1] = { bone.text.truncate(shown, math.max(rest, 1)), (r.value == "" and not editing) and quiet or body }
+    line[#line + 1] = { bone.text.truncate(shown, math.max(rest, 1)),
+      editing and st.edit_all and "TextSelection" or (r.value == "" and not editing) and quiet or body }
   end
   return on and pad_to(line, w, "Selection") or line
 end
@@ -1145,7 +1154,8 @@ local function render(page, ctx)
       end
     elseif st.failed then
       emit("")
-      para(errors.detail(st.failed, 240), "Dim", 3)
+      local said = M.server_said(st.failed, st.form)
+      if said then para(said, "Dim", 3) end
       local next_step = M.next_step(st.failed, st.form)
       if next_step then para(next_step, "Normal", 3) end
     else
