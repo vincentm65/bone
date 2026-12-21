@@ -537,6 +537,7 @@ function M.setup(opts)
   package.loaded["bone.config"] = require("bone.desktop.settings")
   local windows, pick = bone.ui.windows, require("bone.desktop.pick")
   windows.setup = require("bone.desktop.setup").view
+  windows.update = require("bone.desktop.update").view
   windows.catalog = require("bone.desktop.catalog").view
   windows.select, windows.pager = pick.select, pick.pager
   bone.ui.sessions = require("bone.desktop.sidebar").open

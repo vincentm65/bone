@@ -378,4 +378,6 @@ function M.view(page)
   return { node = node }
 end
 
+M.mark, M.brand = mark, brand
+
 return M

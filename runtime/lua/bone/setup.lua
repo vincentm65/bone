@@ -1284,4 +1284,6 @@ function M.open(opts)
   return id
 end
 
+M.MARK, M.hint_line, M.pad_to, M.append = MARK, hint_line, pad_to, append
+
 return M
