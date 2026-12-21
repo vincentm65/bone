@@ -110,7 +110,7 @@ async fn narrow_new_session_scales_its_welcome_and_composer() {
         let title = g
             .painted
             .iter()
-            .find(|(text, _)| text.contains("building"))
+            .find(|(text, _)| text.contains("Welcome"))
             .map(|(_, rect)| *rect)
             .expect("new-session welcome is painted");
         assert!(
@@ -118,6 +118,52 @@ async fn narrow_new_session_scales_its_welcome_and_composer() {
             "{width}: {title:?}"
         );
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_chat_shows_plugin_blocks_and_the_next_greeting() {
+    let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut g = gui(config.path(), work.path()).await;
+    g.resize(1000.0, 900.0);
+    g.gui
+        .run_lua(
+            "t",
+            r#"
+        bone.ui.new_chat.broken = function() error("no") end
+        bone.ui.new_chat.demo = function(ctx)
+          return { { { "■ ■", "Normal" } }, {}, { "7 tokens in " .. (ctx.width > 40 and "wide" or "narrow") } }
+        end
+        bone.ui.new_chat.drawn = function(ctx)
+          return { node = { text = ctx.width_px > 500 and "drawn wide" or "drawn narrow" }, height = 20 }
+        end
+        bone.ui.new_chat.tall = function() return { node = { text = "too tall" }, height = 5000 } end
+        greetings = require("bone.nodes.window").greetings
+      "#,
+        )
+        .unwrap();
+    let shows = |g: &Headless, text: &str| g.painted.iter().any(|(t, _)| t.contains(text));
+    g.frame();
+    g.frame();
+    assert!(shows(&g, "Welcome"));
+    assert!(shows(&g, "7 tokens in wide"));
+    assert!(shows(&g, "drawn wide"));
+    assert!(!shows(&g, "too tall"));
+    assert!(!shows(&g, "Review my"));
+    g.gui
+        .run_lua(
+            "t",
+            "real = bone.chat.session bone.chat.session = function() return { items = 1, current = true } end bone.gui.invalidate()",
+        )
+        .unwrap();
+    g.frame();
+    assert!(!shows(&g, "7 tokens"));
+    g.gui
+        .run_lua("t", "bone.chat.session = real bone.gui.invalidate()")
+        .unwrap();
+    g.frame();
+    let next = g.gui.eval("greetings[2]").unwrap();
+    assert!(shows(&g, &next), "{next}");
+    assert!(!shows(&g, "Welcome"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -2035,4 +2081,93 @@ async fn picker_right_click_offers_delete() {
     g.click_at(r.center().x, r.center().y);
     until(&mut g, |g| g.gui.eval("gone").unwrap() == "beta").await;
     assert_eq!(g.gui.eval("gone").unwrap(), "beta", "its button removes it");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_running_composer_sends_from_the_same_place_and_stops_beside_it() {
+    let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut g = gui(config.path(), work.path()).await;
+    g.gui
+        .run_lua(
+            "t",
+            r#"
+        bone.action = function(name) acted = name end
+        local composer = require("bone.nodes.composer")
+        bone.gui.view(function(ctx)
+          return { width = ctx.width, direction = "column",
+            composer.node({ session = { session_id = "s", running = running }, width = ctx.width }) }
+        end)
+        bone.prompt.set("steer")
+      "#,
+        )
+        .unwrap();
+    let send = |g: &mut Headless| {
+        g.frame();
+        g.frame();
+        g.gui
+            .eval("(function() local r = bone.gui.rect('composer-send') return (r.x + r.w / 2) .. ',' .. (r.y + r.h / 2) end)()")
+            .unwrap()
+    };
+    let idle = send(&mut g);
+    g.gui
+        .run_lua("t", "running = true bone.gui.invalidate()")
+        .unwrap();
+    let running = send(&mut g);
+    assert_eq!(idle, running);
+    let apart = "(function() local a, b = bone.gui.rect('composer-stop'), bone.gui.rect('composer-send') return tostring(a.x + a.w <= b.x) end)()";
+    assert_eq!(g.gui.eval(apart).unwrap(), "true");
+    let (x, y) = running.split_once(',').unwrap();
+    g.click_at(x.parse().unwrap(), y.parse().unwrap());
+    g.frame();
+    assert_eq!(g.gui.eval("tostring(acted)").unwrap(), "submit");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_narrow_composer_shrinks_the_effort_slider_before_the_text() {
+    let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut g = gui(config.path(), work.path()).await;
+    g.gui
+        .run_lua(
+            "t",
+            r#"
+        require("bone.usage").of = function()
+          return { provider = "p", model = "claude-opus-5-6", curr = 12000, limit = 100000, effort = "medium" }
+        end
+        require("bone.nodes.statusbar").elapsed = function() return 65000 end
+        local composer = require("bone.nodes.composer")
+        bone.gui.view(function(ctx)
+          return { width = room, direction = "column",
+            composer.node({ session = { session_id = "s", running = running }, width = room }) }
+        end)
+      "#,
+        )
+        .unwrap();
+    for (running, room, track) in [
+        (false, 760, 92),
+        (false, 536, 92),
+        (false, 450, 52),
+        (false, 420, 0),
+        (true, 760, 92),
+        (true, 650, 52),
+        (true, 600, 0),
+        (true, 536, 0),
+    ] {
+        g.gui
+            .run_lua(
+                "t",
+                &format!("running, room = {running}, {room} bone.gui.invalidate()"),
+            )
+            .unwrap();
+        g.frame();
+        g.frame();
+        assert!(
+            g.painted.iter().any(|(t, _)| t == "medium"),
+            "{running} {room}"
+        );
+        let width = g
+            .gui
+            .eval("(function() local r = bone.gui.rect('reasoning-track') return r and math.floor(r.w + 0.5) or 0 end)()")
+            .unwrap();
+        assert_eq!(width, track.to_string(), "{running} {room}");
+    }
 }

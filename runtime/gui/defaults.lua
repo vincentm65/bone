@@ -2,15 +2,14 @@ require("bone.nodes.library").setup()
 
 local EFFORTS = { "default", "none", "low", "medium", "high", "xhigh", "max" }
 local NAMES = { default = "auto" }
-local TRACK_W, H = 92, 28
-local KNOB, RING = 5.5, 1.5
-local INSET = KNOB + RING + 1
+local TRACK_W, TRACK_MIN, H = 92, 47, 28
+local KNOB, RING, HALO = 5.5, 1.5, 5
+local INSET = KNOB + HALO + 1
 
 local ui = {
   hover = false,
   drag = nil,
   pending = nil,
-  wheel = 0,
 }
 
 local function name(e) return NAMES[e] or e end
@@ -25,7 +24,9 @@ end
 bone.gui.slots.add("composer.tools", {
   id = "reasoning", order = 10,
   node = function(ctx)
-    if ctx.width and ctx.width < 420 then return nil end
+    if ctx.width and ctx.width < 340 then return nil end
+    local room = (ctx.width or math.huge) - (ctx.session and ctx.session.running and 200 or 0)
+    local track_w = math.min(TRACK_W, room - 398)
     local usage = require("bone.usage")
     local style = require("bone.nodes.style")
     local keylabel = require("bone.keylabel")
@@ -54,7 +55,7 @@ bone.gui.slots.add("composer.tools", {
     end
 
     local function stop_at(x, w)
-      local span = math.max(1, (w or TRACK_W) - 2 * INSET)
+      local span = math.max(1, (w or track_w) - 2 * INSET)
       local t = math.max(0, math.min(1, ((x or 0) - INSET) / span))
       return math.floor(t * (last - 1) + 0.5) + 1
     end
@@ -64,13 +65,13 @@ bone.gui.slots.add("composer.tools", {
     end
 
     local track = {
-      id = "reasoning-track", width = TRACK_W, height = H, shrink = 0, cursor = "pointer",
+      id = "reasoning-track", width = track_w, height = H, shrink = 0, cursor = "pointer",
       focusable = true, radius = style.radius.sm,
       label = "Reasoning effort",
-      tooltip = "Reasoning effort: drag, click a stop, scroll, or use "
+      tooltip = "Reasoning effort for every chat on " .. u.provider .. ": drag, click a stop, or use "
         .. keylabel.format("left") .. "/" .. keylabel.format("right") .. " keys",
       canvas = { draw = function(c)
-        local w, mid = c.width or TRACK_W, (c.height or H) / 2
+        local w, mid = c.width or track_w, (c.height or H) / 2
         local fg = tone("Normal", nil, "fg", "#ededed")
         local surface = tone("InputBackground", nil, "bg", nil) or tone("Normal", nil, "bg", "#0f0f0f")
         local rail = tone("Normal", "2e", "fg", "#ffffff2e")
@@ -95,7 +96,7 @@ bone.gui.slots.add("composer.tools", {
           end
         end
         if active then
-          out[#out + 1] = draw.circle{ x = knob, y = mid, r = KNOB + 5, fill = tone("Normal", "1a", "fg", "#ffffff1a") }
+          out[#out + 1] = draw.circle{ x = knob, y = mid, r = KNOB + HALO, fill = tone("Normal", "1a", "fg", "#ffffff1a") }
         end
         out[#out + 1] = draw.circle{ x = knob, y = mid, r = KNOB + RING, fill = surface }
         local r = active and KNOB + 0.5 or KNOB
@@ -118,15 +119,7 @@ bone.gui.slots.add("composer.tools", {
         bone.gui.invalidate()
       end,
       on_hover = function(on)
-        if ui.hover ~= on then ui.hover = on; ui.wheel = 0; bone.gui.invalidate() end
-      end,
-      on_scroll = function(dy)
-        local notch = 50 * ((bone.o and bone.o.wheel_speed) or 1)
-        ui.wheel = ui.wheel + (dy or 0)
-        local steps = 0
-        while ui.wheel >= notch do steps = steps + 1; ui.wheel = ui.wheel - notch end
-        while ui.wheel <= -notch do steps = steps - 1; ui.wheel = ui.wheel + notch end
-        if steps ~= 0 then commit(at + steps) end
+        if ui.hover ~= on then ui.hover = on; bone.gui.invalidate() end
       end,
       on_key = function(k)
         if k == "left" then
@@ -150,13 +143,20 @@ bone.gui.slots.add("composer.tools", {
       direction = "row", align = "center", gap = 8, height = H, padding = { 0, 6, 0, 8 },
       shrink = 0, label = "Reasoning effort: " .. name(current),
     }
-    if not ctx.width or ctx.width >= 640 then
+    if room >= 540 then
       row[#row + 1] = { text = "Effort", size = style.size.small, hl = "Dim", wrap = false }
     end
-    row[#row + 1] = track
-    row[#row + 1] = { width = 44, direction = "row",
-      { text = name(EFFORTS[shown]), size = style.size.small, wrap = false,
-        hl = ui.drag and "Normal" or (EFFORTS[shown] == "default" and "Dim" or "Muted") } }
+    local level = { text = name(EFFORTS[shown]), size = style.size.small, wrap = false,
+      hl = ui.drag and "Normal" or (EFFORTS[shown] == "default" and "Dim" or "Muted") }
+    if track_w >= TRACK_MIN then
+      row[#row + 1] = track
+      row[#row + 1] = { width = 44, direction = "row", level }
+    else
+      row.id = "reasoning-level"
+      row.tooltip = "Reasoning effort for every chat on " .. u.provider .. ": click for the next level"
+      row[#row + 1] = level
+      return require("bone.nodes.widgets").press(style.finish(row), function() commit(at % last + 1) end)
+    end
     return style.finish(row)
   end,
 })

@@ -22,7 +22,7 @@ fn status_ok(g: &bone_gui::Gui, text: &str) -> bool {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn models_switch_from_keys_wheel_picker_and_command() {
+async fn models_switch_from_keys_picker_and_command_but_not_the_wheel() {
     let bone = Bone::setup()
         .no_provider()
         .config_file("gui-library", "standard\n")
@@ -57,19 +57,9 @@ bone.config.provider = "alpha""#,
     let (x, y) = button(&mut g);
     g.inner().hover_at(x, y);
     g.inner().wheel(0.0, -60.0);
-    g.wait_until("wheel down to pick a3", |_| alpha()["model"] == "a3")
-        .await;
-    g.wait_state("a3 in use", |g| status_ok(g, "a3")).await;
-    g.inner().hover_at(x, y);
-    g.inner().wheel(0.0, 60.0);
-    g.wait_until("wheel up to pick a2", |_| alpha()["model"] == "a2")
-        .await;
-    g.wait_state("a2 in use again", |g| status_ok(g, "a2"))
-        .await;
-
-    let (x, y) = button(&mut g);
     g.click_at(x, y);
     g.wait_text("● a2").await;
+    assert_eq!(alpha()["model"], "a2");
     g.type_text("a9");
     g.wait_text("+ add a9").await;
     g.key(Key::Enter, Modifiers::NONE);

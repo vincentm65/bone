@@ -121,6 +121,10 @@ function M.archivable(n)
   return n == 2 or n == 3
 end
 
+function M.folder(cwd)
+  return (cwd or ""):gsub("/+$", ""):match("([^/]+)$") or "~"
+end
+
 function M.rename(id, title, done)
   title = (title or ""):gsub("^%s+", ""):gsub("%s+$", "")
   if title == "" then return end
@@ -225,7 +229,7 @@ function M.grouped(all, query, stats)
   query = (query or ""):lower()
   for _, s in ipairs(all) do
     local title = (s.title and s.title ~= "" and s.title) or "[untitled]"
-    if (title .. " " .. (s.cwd or "")):lower():find(query, 1, true) then
+    if (title .. "\n" .. M.folder(s.cwd)):lower():find(query, 1, true) then
       local sid, at = s.session_id, M.activity(s, stats)
       local g = M.section(sid, at)
       groups[sid], activities[sid] = g, at

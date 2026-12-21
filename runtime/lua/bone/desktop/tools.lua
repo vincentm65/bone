@@ -41,9 +41,16 @@ local function args_of(item)
   return type(item.arguments) == "table" and item.arguments or {}
 end
 
-local function target(item, max)
+local function without_cd(command)
+  return command:match("^%s*cd%s[^;&|\n]+&&%s*(%S.*)$") or command:match("^%s*cd%s[^;&|\n]+[;\n]%s*(%S.*)$") or command
+end
+
+local function target(item, max, full)
   local a = args_of(item)
   if item.name == "shell" and td.shell_action(a) then return td.shell_action(a) end
+  if item.name == "shell" and type(a.command) == "string" and not full then
+    a = { command = without_cd(a.command) }
+  end
   if not td.hints(item.name).title then
     for _, k in ipairs(KEYS) do
       if type(a[k]) == "string" and a[k] ~= "" then
@@ -495,7 +502,7 @@ local function card(item, expanded, width)
     or M.labels[name] or cap(hint.summary) or name
   local job = jobs.of(item)
   local job_state = job and jobs.state(job)
-  local what = target(item, not expanded and math.min(60, math.max(24, width - 40)) or nil)
+  local what = target(item, not expanded and math.min(60, math.max(24, width - 40)) or nil, expanded)
   local title = { { text = label, hl = "ToolName", medium = true } }
   if what ~= "" then
     if name == "shell" then
@@ -747,7 +754,7 @@ local function summary_nodes(item, width)
   local text = md.text(spans, { size = md.small_size })
   text.shrink, text.wrap, text.text_overflow = 1, false, "ellipsis"
   local head = { direction = "row", align = "center", gap = 8, padding = PAD,
-    lead_slot(state_icon(running, failed > 0 and failed == #stretch)), text }
+    lead_slot(state_icon(running, failed > 0)), text }
   if #meta > 0 then
     local m = md.text(meta, { size = style.size.micro })
     m.wrap = false

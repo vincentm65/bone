@@ -110,22 +110,13 @@ local function ring(fraction)
   }
 end
 
-local wheel = 0
-local function model_wheel(dy)
-  local notch = 50 * ((bone.o and bone.o.wheel_speed) or 1)
-  wheel = wheel + (dy or 0)
-  if math.abs(wheel) < notch then return end
-  local step = wheel > 0 and -1 or 1
-  wheel = 0
-  require("bone.models").cycle(step)
-end
-
 local function toolbar(opts, running, empty, has_ghost)
   local session = opts.session
   local id = session and session.session_id
   local u = usage.of(id)
   local muted = (bone.hl.get("Muted") or {}).fg and "Muted" or "Dim"
   local narrow, compact = opts.width and opts.width < 420, opts.width and opts.width < 240
+  local tight = running and opts.width and opts.width < 590
   local bar = { direction = "row", align = "center", gap = 6, height = 30 }
   bar[#bar + 1] = widgets.icon_button("plus", "Attach files", function()
     if opts.on_focus then opts.on_focus() end
@@ -137,8 +128,7 @@ local function toolbar(opts, running, empty, has_ghost)
     local button = style.finish({
       direction = "row", align = "center", gap = 6, height = 28, padding = { 0, 8 }, radius = style.radius.md,
       shrink = 1, min_width = 56, id = not opts.chat and "composer-model" or nil,
-      tooltip = provider_prefix .. "Switch the model (/model); scroll or " .. keylabel.for_action("next_model") .. " for the next",
-      on_scroll = function(dy) if opts.on_focus then opts.on_focus() end model_wheel(dy) end,
+      tooltip = provider_prefix .. "Switch the model (/model); " .. keylabel.for_action("next_model") .. " for the next",
       icons.node("model", { size = 13, hl = "Dim" }),
       { text = u.model, size = style.size.small, hl = muted, wrap = false, text_overflow = "ellipsis", shrink = 1 },
       icons.node("chevron_down", { size = 12, hl = "Dim" }),
@@ -173,9 +163,9 @@ local function toolbar(opts, running, empty, has_ghost)
   end
   if (u.curr or 0) > 0 and not compact then
     local function k(n) return (bone.util.tokens(n):gsub("%.0([km])$", "%1")) end
-    local label = k(u.curr) .. (u.limit and u.limit > 0 and (" / " .. k(u.limit)) or "")
+    local label = k(u.curr) .. (u.limit and u.limit > 0 and not tight and (" / " .. k(u.limit)) or "")
     local used = (u.input or 0) + (u.output or 0)
-    local tip = bone.util.tokens(u.curr) .. " in context"
+    local tip = bone.util.tokens(u.curr) .. (u.limit and u.limit > 0 and (" of " .. bone.util.tokens(u.limit)) or "") .. " in context"
       .. (used > 0 and (" · " .. bone.util.tokens(used) .. " used") or "")
       .. ((u.input or 0) > 0 and string.format(" · %.0f%% cached", (u.cached or 0) / u.input * 100) or "")
     bar[#bar + 1] = {
@@ -190,21 +180,21 @@ local function toolbar(opts, running, empty, has_ghost)
   local ink = style.alpha("Normal", "ff", "bg", "#000000")
   if running then
     bar[#bar + 1] = widgets.press(style.finish({
-      width = 30, height = 30, radius = 15, bg = fill, justify = "center", align = "center",
-      tooltip = "Stop (ctrl+c)", hover = { opacity = 0.85 },
-      icons.node("stop", { size = 14, hl = ink, width = 2 }),
+      width = 30, height = 30, radius = 15, border = 1, border_color = "PromptBorder", shrink = 0,
+      justify = "center", align = "center", id = not opts.chat and "composer-stop" or nil,
+      tooltip = "Stop (ctrl+c)", hover = { bg = style.hover() },
+      icons.node("stop", { size = 14, hl = fg, width = 2 }),
     }), function() stop(session) end, nil, false)
-  else
-    bar[#bar + 1] = widgets.press(style.finish({
-      width = 30, height = 30, radius = 15, bg = fill, justify = "center", align = "center",
-      opacity = empty and 0.3 or 1, tooltip = "Send (enter)",
-      hover = not empty and { opacity = 0.85 } or nil,
-      icons.node("arrow_up", { size = 15, hl = ink, width = 2 }),
-    }), function()
-      if opts.chat then if opts.on_focus then opts.on_focus() end return end
-      if not empty then bone.action("submit") end
-    end, nil, false)
   end
+  bar[#bar + 1] = widgets.press(style.finish({
+    width = 30, height = 30, radius = 15, bg = fill, justify = "center", align = "center", shrink = 0,
+    opacity = empty and 0.3 or 1, tooltip = "Send (enter)", id = not opts.chat and "composer-send" or nil,
+    hover = not empty and { opacity = 0.85 } or nil,
+    icons.node("arrow_up", { size = 15, hl = ink, width = 2 }),
+  }), function()
+    if opts.chat then if opts.on_focus then opts.on_focus() end return end
+    if not empty then bone.action("submit") end
+  end, nil, false)
   return bar
 end
 

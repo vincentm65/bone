@@ -45,8 +45,10 @@ local function group(name, fallback)
   return (g and g.fg) and name or fallback
 end
 
-local function folder(cwd)
-  return (cwd or ""):gsub("/+$", ""):match("([^/]+)$") or "~"
+local folder = chats.folder
+
+local function under()
+  return overlaid and "InputBackground" or ((bone.hl.get("Sidebar") or {}).bg and "Sidebar" or "Panel")
 end
 
 local function sid(item)
@@ -103,7 +105,7 @@ local function compute_rows(fresh)
         rows[#rows + 1] = {
           kind = "card", item = i, id = id, pinned = chats.pinned[id], section = r.section,
           title = (r.session.title and r.session.title ~= "" and r.session.title) or "Untitled",
-          meta = table.concat(meta, " · "),
+          meta = table.concat(meta, " · "), folder = folder(r.session.cwd),
           at = r.at, status = chats.status(id, r.at),
         }
       end
@@ -568,18 +570,22 @@ local function row(i)
     if spans then title_node.spans = spans else title_node.text = r.title end
     title[#title + 1] = title_node
     local id = r.id
-    local actions = (id and not menu_open) and { position = "absolute", right = 0, top = 0, direction = "row", gap = 6,
-      opacity = 0, group_hover = { opacity = 1 },
-      action("pin", r.pinned and "Unpin" or "Pin", function() toggle_pin(id) end, id, r.pinned),
-      action("edit", "Rename", function() start_rename(id, r.title) end, id) }
-    if actions and chats.archivable(r.section) then
-      actions[#actions + 1] = action("archive", "Archive", function() archive_chat(id, r.title) end, id)
+    if id and st.query ~= "" and not spans then
+      title[#title + 1] = { text = r.folder, size = style.size.micro, hl = "Dim", wrap = false,
+        text_overflow = "ellipsis", max_width = 90, shrink = 0 }
     end
-    local n = id and (chats.archivable(r.section) and 3 or 2) or 0
-    local slot = { min_width = id and (n * 22 + (n - 1) * 6) or nil, height = 22, shrink = 0, direction = "row",
-      justify = "end", align = "center", status_node(status, id) }
-    if actions then slot[#slot + 1] = actions end
-    title[#title + 1] = slot
+    title[#title + 1] = { height = 22, shrink = 0, direction = "row", align = "center", status_node(status, id) }
+    if id and not menu_open then
+      local actions = { direction = "row", gap = 6, height = 22, padding = { 0, 0, 0, 8 },
+        bg = current and "Selection" or style.hover(),
+        action("pin", r.pinned and "Unpin" or "Pin", function() toggle_pin(id) end, id, r.pinned),
+        action("edit", "Rename", function() start_rename(id, r.title) end, id) }
+      if chats.archivable(r.section) then
+        actions[#actions + 1] = action("archive", "Archive", function() archive_chat(id, r.title) end, id)
+      end
+      title[#title + 1] = { position = "absolute", right = 0, top = 4, direction = "row",
+        bg = style.alpha(under(), "ff", "bg") or under(), opacity = 0, group_hover = { opacity = 1 }, actions }
+    end
   end
   local tip = TIPS[status.state]
   if r.meta and r.meta ~= "" then tip = tip and (tip .. " · " .. r.meta) or r.meta end
@@ -698,7 +704,7 @@ local function context_menu()
   item("edit", "Rename", function() start_rename(c.id, c.title) end)
   if chats.archivable(c.section) then
     item("archive", "Archive", function() archive_chat(c.id, c.title) end, true)
-  elseif c.section == 4 then
+  elseif chats.archived[c.id] then
     item("archive", "Unarchive", function() chats.unarchive(c.id) take_keys() end)
   end
   item("trash", c.confirm and "Delete for good?" or "Delete", function()
@@ -941,8 +947,7 @@ function M.content()
     end, { box = 28, size = 16, hl = muted, radius = style.radius.md, id = "sidebar-settings" }),
     { width = 4 },
   })
-  local under = overlaid and "InputBackground" or ((bone.hl.get("Sidebar") or {}).bg and "Sidebar" or "Panel")
-  local clear, solid = style.alpha(under, "00", "bg"), style.alpha(under, "ff", "bg")
+  local clear, solid = style.alpha(under(), "00", "bg"), style.alpha(under(), "ff", "bg")
   if clear and solid then
     out[#out + 1] = { position = "absolute", left = 0, right = 0, bottom = 48, height = 28, z = 1,
       gradient = { clear, solid }, radius = overlaid and { 0, 0, style.radius.round - 1, style.radius.round - 1 } or nil }

@@ -187,13 +187,58 @@ local function is_new(s)
   return (s.items or 0) == 0 and not s.loading and not s.running
 end
 
-M.suggestions = {
-  { label = "Review my unstaged changes", icon = "check", text = "Review my unstaged changes" },
-  { label = "Find where a function is used", icon = "search", text = "Find where this function is used: " },
-  { label = "Explain a failing test", icon = "terminal", text = "Explain why this test fails: " },
+local user = (os.getenv("USER") or os.getenv("USERNAME") or ""):gsub("^%l", string.upper)
+
+M.greetings = {
+  user ~= "" and "Welcome, " .. user or "Welcome",
+  "What’s next?",
+  "Where should we start?",
+  "What’s on your mind?",
+  "Ready when you are",
+  "What are we working on?",
+  "What can I help with?",
+  "Pick up where you left off?",
+  "Got something to fix?",
+  "Let’s build something",
+  "What needs doing?",
+  "Where to next?",
+  "Got an idea?",
+  "What should we tackle first?",
+  "Let’s get to it",
 }
 
-local function welcome(width, input, height)
+local greeting, greeted = 0, false
+
+local function lines_block(lines)
+  local block, group = { direction = "column", align = "center", gap = 12 }, {}
+  for i = 1, #lines + 1 do
+    if lines[i] and #lines[i] > 0 then
+      group[#group + 1] = lines[i]
+    elseif #group > 0 then
+      local node = nodes.lines_node(group)
+      node.line_height, node.selectable = 20, nil
+      block[#block + 1], group = node, {}
+    end
+  end
+  return block
+end
+
+local function plugin_blocks(width, height, cell)
+  local names, out = {}, {}
+  for name in pairs(bone.ui.new_chat) do names[#names + 1] = name end
+  table.sort(names)
+  local columns = math.floor(width / (cell and cell.w or 8))
+  for _, name in ipairs(names) do
+    local ok, r = pcall(bone.ui.new_chat[name], { width = columns, width_px = width })
+    if ok and type(r) == "table" and (r.node or #r > 0) then
+      local tall = r.node and (r.height or 0) or #r * 20
+      if tall <= height then out[#out + 1], height = r.node or lines_block(r), height - tall end
+    end
+  end
+  return out
+end
+
+local function welcome(width, input, height, cell)
   local unset = bone.settings.get("setup.skipped")
   local compact = width < 240
   local muted = (bone.hl.get("Muted") or {}).fg and "Muted" or "Dim"
@@ -202,32 +247,32 @@ local function welcome(width, input, height)
   local list = unset and {
     { label = "Connect a model", icon = "plus", cmd = "setup" },
     { label = "Check the setup", icon = "gear", cmd = "health" },
-  } or M.suggestions
+  } or {}
   for _, it in ipairs(list) do
     chips[#chips + 1] = widgets.press(style.finish({
       direction = "row", align = "center", gap = 8, height = 32, padding = { 0, 12 }, radius = 16,
       border = 1, border_color = "PromptBorder",
-      it.icon and icons.node(it.icon, { size = 14, hl = "Dim" }) or nil,
+      icons.node(it.icon, { size = 14, hl = "Dim" }),
       { text = it.label, size = style.size.body, hl = muted, wrap = false },
-    }), function()
-      if it.cmd then bone.cmd(it.cmd) return end
-      bone.prompt.set(it.text or it.label)
-      bone.gui.focus("composer-input")
-    end)
+    }), function() bone.cmd(it.cmd) end)
   end
   local hints = widgets.hints(keylabel.binding("sessions") .. " earlier chats · / commands", { 0, 0 })
   hints.justify = "center"
   local top_pad = compact and 16 or math.max(24, math.min(180, math.floor((height or 600) * 0.22)))
-  return {
+  local out = {
     grow = 1, direction = "column", align = "center", gap = compact and 12 or 22,
     padding = { top_pad, 0, compact and 8 or 24, 0 },
-    { text = unset and "Connect a model to start" or "What are we building?", hl = "Normal",
+    { text = unset and "Connect a model to start" or M.greetings[greeting] or M.greetings[1], hl = "Normal",
       size = compact and style.size.lead or style.size.display, medium = true, text_align = "center",
       letter_spacing = compact and 0 or -0.4 },
-    { width = width, direction = "column", input },
-    not compact and chips or nil,
-    not compact and hints or nil,
   }
+  if not compact then nodes.append(out, plugin_blocks(width, (height or 600) - top_pad - 300, cell)) end
+  out[#out + 1] = { width = width, direction = "column", input }
+  if not compact then
+    if unset then out[#out + 1] = chips end
+    out[#out + 1] = hints
+  end
+  return out
 end
 
 local function jump(gutter)
@@ -272,8 +317,46 @@ local function path_tail(path, max)
   return "…" .. (cut:match("[/\\].*$") or cut)
 end
 
+local RENAME = "header-rename"
+
+local function end_rename(r, text)
+  M.renaming = nil
+  if text ~= r.title then
+    bone.defer(0, function() require("bone.chats").rename(r.id, text) end)
+  end
+  bone.gui.invalidate()
+end
+
+local function rename_input(r)
+  return style.finish({
+    id = RENAME, width = 360, shrink = 1, size = style.size.body, hl = "Normal", bg = "Normal",
+    radius = style.radius.sm, padding = { 3, 8 }, border = 1, border_color = "PromptBorder",
+    on_key = function(k)
+      if k ~= "esc" then return false end
+      M.renaming = nil
+      bone.gui.focus(nil)
+      bone.gui.invalidate()
+      return true
+    end,
+    text_input = {
+      value = r.title, select = true,
+      on_submit = function(text)
+        end_rename(r, text)
+        bone.gui.focus(nil)
+      end,
+    },
+  })
+end
+
 function M.header(session, width)
   M.menu_nodes = nil
+  if M.renaming then
+    if bone.gui.focused() == RENAME then
+      M.renaming.focused = true
+    elseif M.renaming.focused then
+      end_rename(M.renaming, bone.gui.input_text(RENAME))
+    end
+  end
   local icons = require("bone.nodes.icons")
   local sidebar = require("bone.desktop.sidebar")
   local title = title_of(session)
@@ -306,7 +389,8 @@ function M.header(session, width)
     }
   end
   local drag = titlebar.merged and "drag" or nil
-  bar[#bar + 1] = { text = title or "New chat", size = style.size.body, medium = title ~= nil,
+  local renaming = M.renaming and session and M.renaming.id == session.session_id
+  bar[#bar + 1] = renaming and rename_input(M.renaming) or { text = title or "New chat", size = style.size.body, medium = title ~= nil,
     hl = title and "Normal" or muted, wrap = false, text_overflow = "ellipsis", shrink = 1, window_control = drag }
   if path and (width or math.huge) >= 420 then
     bar[#bar + 1] = widgets.press({
@@ -343,8 +427,9 @@ function M.header(session, width)
       z = 30, width = 200, padding = 4,
       shadow = style.shadow.menu,
       item("edit", "Rename", function()
-        bone.prompt.set("/rename " .. title)
-        bone.gui.focus("composer-input")
+        M.renaming = { id = session.session_id, title = title }
+        bone.gui.set_input_text(RENAME, title)
+        bone.gui.focus(RENAME)
       end),
       item("compress", "Compact", function() bone.cmd("compact") end),
       item("archive", "Archive", function() bone.cmd("archive") end, true),
@@ -372,6 +457,10 @@ function M.column(ctx, opts)
   local usable_width = content_width - scrollbar_inset
   local chat = { grow = 1, direction = "column", padding = { 0, gutter, 0, gutter } }
   local new = is_new(session)
+  if here then
+    if new and not greeted then greeting = greeting % #M.greetings + 1 end
+    greeted = new
+  end
   local top = here and slot("chat.top", ctx) or nil
   if not new then nodes.append(chat, top) end
   if not new and session and session.loading and (session.items or 0) == 0 then
@@ -408,7 +497,7 @@ function M.column(ctx, opts)
   if new then
     middle = { grow = 1, direction = "column", padding = { 0, gutter + scrollbar_inset, 0, gutter } }
     nodes.append(middle, top)
-    middle[#middle + 1] = welcome(usable_width, input, ctx.height)
+    middle[#middle + 1] = welcome(usable_width, input, ctx.height, ctx.cell)
   end
   local header = opts.header
   if header == nil then header = opts.on_focus == nil end
@@ -425,6 +514,7 @@ bone.on("mouse", function(ev)
   for _, info in ipairs(bone.ui.panel.list() or {}) do
     if inside(bone.gui.rect("dock:" .. info.id)) or inside(bone.gui.rect("panel:" .. info.id)) then return end
   end
+  if M.renaming and inside(bone.gui.rect(RENAME)) then return end
   if inside(bone.gui.rect("chat-column")) then
     if bone.ui.panel.focused() then bone.ui.panel.focus(nil) end
     bone.gui.focus(nil)

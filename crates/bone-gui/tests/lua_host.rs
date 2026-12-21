@@ -1517,3 +1517,138 @@ async fn the_menu_shows_arguments_without_a_slash() {
     assert!(has(&g, "project/"), "{:?}", g.painted);
     assert!(!has(&g, "/project/"));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_chat_menu_renames_in_the_header_and_keeps_the_draft() {
+    use bone_gui::{Key, Modifiers};
+    let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut g = gui(config.path(), work.path()).await;
+    g.frame();
+    g.gui
+        .run_lua(
+            "t",
+            r#"
+            bone.request("session/create", {}, function(info, err)
+              assert(not err, tostring(err))
+              bone.api.open_session(info.session_id)
+            end)
+            "#,
+        )
+        .unwrap();
+    g.wait_for(Duration::from_secs(5), |gui| {
+        gui.chats[gui.current].session_id().is_some()
+    })
+    .await
+    .unwrap();
+    g.gui.run_lua("t", "bone.cmd('/rename Old Name')").unwrap();
+    until(&mut g, |g| shows(g, "Old Name")).await;
+    g.gui.run_lua("t", "bone.prompt.set('my draft')").unwrap();
+    let focused = |g: &mut Headless| g.gui.eval("tostring(bone.gui.focused())").unwrap();
+    let more = g
+        .gui
+        .eval("(function() local r = bone.gui.rect('header-more') return (r.x + r.w / 2) .. ',' .. (r.y + r.h / 2) end)()")
+        .unwrap();
+    let (x, y) = more.split_once(',').unwrap();
+    let (x, y) = (x.parse().unwrap(), y.parse().unwrap());
+    for (typed, key, title) in [
+        ("New Name", Some(Key::Enter), "New Name"),
+        ("Dropped", Some(Key::Escape), "New Name"),
+        ("Clicked Away", None, "Clicked Away"),
+    ] {
+        g.click_at(x, y);
+        until(&mut g, |g| shows(g, "Rename")).await;
+        let item = g.painted.iter().find(|(t, _)| t == "Rename").unwrap().1;
+        g.click_at(item.center().x, item.center().y);
+        until(&mut g, |g| focused(g) == "header-rename").await;
+        assert_eq!(focused(&mut g), "header-rename");
+        g.text(typed);
+        g.frame();
+        match key {
+            Some(key) => g.key(key, Modifiers::NONE),
+            None => g.click_at(x - 200.0, y + 200.0),
+        }
+        g.wait_for(Duration::from_secs(5), |gui| gui.title() == title)
+            .await
+            .unwrap();
+        until(&mut g, |g| shows(g, title) && focused(g) != "header-rename").await;
+        assert!(shows(&g, title), "{title} is not in the header");
+    }
+    assert_eq!(g.gui.draft, "my draft");
+    assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn settings_text_is_edited_in_a_field_with_a_cursor() {
+    use bone_gui::{Key, Modifiers};
+    let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut g = gui(config.path(), work.path()).await;
+    g.frame();
+    g.gui
+        .run_lua(
+            "t",
+            "local pages = require('bone.settings_page')
+             local new = pages.new
+             pages.new = function(...) page = new(...) return page end
+             win = require('bone.config').open()
+             for i, r in ipairs(page.rows()) do if r.name == 'font_size' then page.st.sel = i at = i end end
+             bone.ui.update(win, {})",
+        )
+        .unwrap();
+    for _ in 0..3 {
+        g.frame();
+    }
+    g.key(Key::Enter, Modifiers::NONE);
+    until(&mut g, |g| {
+        let f = g.gui.eval("tostring(bone.gui.focused())").unwrap();
+        f.starts_with("settings-edit:")
+    })
+    .await;
+    g.text("8");
+    g.frame();
+    g.key(Key::ArrowLeft, Modifiers::NONE);
+    g.frame();
+    g.text("1");
+    g.frame();
+    assert_eq!(g.gui.eval("page.st.edit").unwrap(), "18");
+    g.key(Key::Enter, Modifiers::NONE);
+    until(&mut g, |g| {
+        g.gui.eval("tostring(bone.o.font_size)").unwrap() == "18"
+    })
+    .await;
+    assert_eq!(g.gui.eval("tostring(bone.o.font_size)").unwrap(), "18");
+    g.frame();
+    g.key(Key::ArrowDown, Modifiers::NONE);
+    g.frame();
+    assert_eq!(g.gui.eval("tostring(page.st.sel > at)").unwrap(), "true");
+    assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn chats_search_visible_names_and_commands_drop_a_leading_cd() {
+    let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut g = gui(config.path(), work.path()).await;
+    g.frame();
+    g.gui
+        .run_lua(
+            "t",
+            r#"
+            local chats = require("bone.chats")
+            chats.archived.kept = true
+            assert(chats.section("kept", os.time()) == 4, "archived")
+            assert(chats.section("aged", 0) == 4, "aged out")
+            local all = { { session_id = "aged", title = "fix it", cwd = "/home/me/proj" } }
+            local function found(q) return #chats.grouped(all, q, {}).items end
+            assert(found("FIX") == 1 and found("proj") == 1, "title and folder")
+            assert(found("/") == 0 and found("home") == 0, "the path is not searched")
+            local target = require("bone.desktop.tools").target
+            local function shown(command, full)
+              return target({ name = "shell", arguments = { command = command } }, nil, full)
+            end
+            assert(shown("cd ~/a && make test") == "make test")
+            assert(shown("cd ~/a 2>/dev/null; ls") == "ls")
+            assert(shown("cd ~/a") == "cd ~/a")
+            assert(shown("cd ~/a && make", true) == "cd ~/a && make")
+            "#,
+        )
+        .unwrap();
+}

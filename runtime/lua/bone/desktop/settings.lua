@@ -157,6 +157,7 @@ end
 
 function M.open(want, keep)
   local id, paste_event
+  local field, fields = nil, 0
   local page
   page = require("bone.settings_page").new(want, {
     scope = "gui",
@@ -175,7 +176,8 @@ function M.open(want, keep)
 
   local function on_click(i)
     return function()
-      st.sel = i
+      if st.edit and st.sel == i then return end
+      st.sel, st.edit = i, nil
       local r = page.rows()[i]
       if r and r.kind == "provider" then
         page.edit_provider(r.name)
@@ -187,7 +189,7 @@ function M.open(want, keep)
   end
   local function act(i, fn)
     return function()
-      st.sel = i
+      st.sel, st.edit = i, nil
       fn()
       refresh()
     end
@@ -203,11 +205,24 @@ function M.open(want, keep)
 
   local function value_node(r, i, on)
     if on and st.edit then
-      local typed = r.type == "secret" and string.rep("•", #st.edit) or st.edit
+      local function finish(key)
+        page.on_key(key)
+        bone.gui.focus(nil)
+        refresh()
+      end
       return {
-        width = VALUE, bg = "InputBackground", border = 1, border_color = "Accent",
-        radius = style.radius.sm, padding = { 2, 8 },
-        { text = typed .. "▏", hl = "Normal", size = CAPTION, wrap = false, text_overflow = "ellipsis" },
+        id = field, width = VALUE, bg = "InputBackground", border = 1, border_color = "Accent",
+        radius = style.radius.sm, padding = { 2, 8 }, hl = "Normal", size = CAPTION,
+        text_input = {
+          value = st.edit, password = r.type == "secret", focus = true, select = true,
+          on_change = function(typed) st.edit = typed refresh() end,
+          on_submit = function() finish("enter") end,
+        },
+        on_key = function(k)
+          if k ~= "esc" then return false end
+          finish("esc")
+          return true
+        end,
       }
     end
     if r.kind == "provider" then
@@ -334,6 +349,12 @@ function M.open(want, keep)
   end
 
   local function node()
+    if not st.edit then
+      field = nil
+    elseif not field then
+      fields = fields + 1
+      field = "settings-edit:" .. fields
+    end
     local t = st.tabs[st.tab]
     local legend = t.name == "plugins"
     local top = {
