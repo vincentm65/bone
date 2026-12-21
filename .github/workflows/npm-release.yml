@@ -115,6 +115,58 @@ jobs:
           name: ${{ matrix.artifact }}
           path: artifacts/${{ matrix.target }}/release/
 
+  github-release:
+    name: publish GitHub release
+    runs-on: ubuntu-latest
+    needs: build
+    if: ${{ github.event_name == 'push' }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: package archives
+        shell: bash
+        run: |
+          mkdir -p release
+          for dir in artifacts/bone-*; do
+            name="$(basename "$dir")"
+            stage="stage/$name"
+            mkdir -p "$stage"
+            cp "$dir"/* "$stage/"
+            case "$name" in
+              *win32*)
+                (cd "$stage" && zip -qr "$GITHUB_WORKSPACE/release/$name.zip" .)
+                continue ;;
+              *darwin*) icon=icon.icns ;;
+              *) icon=icon-512.png ;;
+            esac
+            mkdir -p "$stage/share"
+            cp "crates/bone-gui/assets/$icon" "$stage/share/"
+            chmod 755 "$stage/bone" "$stage/bone-gui"
+            tar -C "$stage" -czf "release/$name.tar.gz" .
+          done
+          (cd release && sha256sum * > SHA256SUMS)
+          ls -l release
+      - name: create the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prev="$(git describe --tags --abbrev=0 "$GITHUB_REF_NAME^" 2>/dev/null || true)"
+          {
+            echo "Install or update: https://github.com/${{ github.repository }}#install"
+            echo
+            git log -n 200 --format='- %s' "${prev:+$prev..}$GITHUB_REF_NAME"
+          } > notes.md
+          flags=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" release/* --title "bone ${GITHUB_REF_NAME#v}" --notes-file notes.md "${flags[@]}"
+
   publish:
     name: publish npm packages
     runs-on: ubuntu-latest
