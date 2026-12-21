@@ -120,9 +120,12 @@ function AddToPath {
 
 try {
   if ($Source) { Build } else { Download }
+  $exe = Join-Path $Dir "$Name.exe"
+  $installed = & $exe --version
+  if ($LASTEXITCODE -or -not $installed) { throw "$exe is installed but does not run here (exit code $LASTEXITCODE)" }
   if (-not $NoDesktop) { Shortcuts }
   AddToPath
-  Write-Host "installed $(& (Join-Path $Dir "$Name.exe") --version) as $(Join-Path $Dir "$Name.exe")"
+  Write-Host "installed $installed as $exe"
 } catch {
   Write-Host "bone install: $($_.Exception.Message)" -ForegroundColor Red
   if ($PSCommandPath -or $env:BONE_SCRIPT) { exit 1 }
