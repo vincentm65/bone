@@ -113,7 +113,7 @@ function Shortcuts {
 function AddToPath {
   $user = [Environment]::GetEnvironmentVariable('Path', 'User')
   if (($user -split ';') -contains $Dir) { return }
-  [Environment]::SetEnvironmentVariable('Path', $(if ($user) { "$user;$Dir" } else { $Dir }), 'User')
+  [Environment]::SetEnvironmentVariable('Path', $(if ($user) { "$($user.TrimEnd(';'));$Dir" } else { $Dir }), 'User')
   $env:Path = "$env:Path;$Dir"
   Write-Host "added $Dir to your PATH; open a new terminal to run bone there"
 }
