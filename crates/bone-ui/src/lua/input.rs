@@ -61,6 +61,15 @@ pub(super) fn dispatch<H: Host>(
             })
             .map(|b| run(h, Action::Builtin(b)))
             .and_then(|()| ret(lua, ())),
+        "restart" => args::<Option<Table>>(lua, a)
+            .and_then(|opts| {
+                let program: Option<String> = opt(&opts, "program")?;
+                let argv: Option<Vec<String>> = opt(&opts, "args")?;
+                bone_lua::sys::request_restart(program.map(Into::into), argv)
+                    .map_err(|e| err(format!("cannot restart: {e}")))
+            })
+            .map(|()| h.builtin_action(Builtin::Quit))
+            .and_then(|()| ret(lua, ())),
         _ => return Err(a),
     })
 }

@@ -457,6 +457,11 @@ function bone.action(name)
   api("action", name)
 end
 
+--- Quit, then start { program?, args? } in this app's place.
+function bone.restart(opts)
+  api("restart", opts)
+end
+
 bone.api = {
   --- The colorscheme loaded with bone.colorscheme, or nil.
   colors_name = function()

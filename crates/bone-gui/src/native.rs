@@ -981,6 +981,17 @@ fn open(gui: Gui, resident: bool) -> Result<(), String> {
             }
         })
         .detach();
+        cx.on_app_quit(|_| {
+            if let Some(restart) = bone_lua::sys::take_restart() {
+                #[cfg(unix)]
+                let _ = std::fs::remove_file(gui_socket_path());
+                if let Err(e) = restart.spawn() {
+                    eprintln!("bone: cannot restart: {e}");
+                }
+            }
+            async {}
+        })
+        .detach();
         #[cfg(target_os = "macos")]
         dock_icon();
         cx.activate(true);
@@ -1062,11 +1073,14 @@ fn show_window(cx: &mut App) -> String {
 
 type Ask = std::sync::mpsc::Sender<String>;
 
-struct Unlink(PathBuf);
+struct Unlink(PathBuf, Option<std::time::SystemTime>);
 
 impl Drop for Unlink {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        let made = std::fs::symlink_metadata(&self.0).and_then(|m| m.modified());
+        if made.ok() == self.1 {
+            let _ = std::fs::remove_file(&self.0);
+        }
     }
 }
 
@@ -1131,7 +1145,10 @@ fn start_resident(resident: bool) -> Option<(Unlink, tokio::sync::mpsc::Unbounde
         std::fs::set_permissions(gui_socket_path(), std::fs::Permissions::from_mode(0o600)).ok()?;
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         std::thread::spawn(move || serve_gui_socket(listener, tx));
-        return Some((Unlink(gui_socket_path()), rx));
+        let made = (std::fs::symlink_metadata(gui_socket_path()))
+            .and_then(|m| m.modified())
+            .ok();
+        return Some((Unlink(gui_socket_path(), made), rx));
     }
     let _ = resident;
     None

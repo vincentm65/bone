@@ -227,6 +227,72 @@ pub fn home_dir() -> Option<PathBuf> {
     std::env::home_dir().filter(|h| !h.as_os_str().is_empty())
 }
 
+pub fn current_exe() -> std::io::Result<PathBuf> {
+    let exe = std::env::current_exe()?;
+    if exe.exists() {
+        return Ok(exe);
+    }
+    let replaced = (exe.to_str())
+        .and_then(|p| p.strip_suffix(" (deleted)"))
+        .map(PathBuf::from);
+    Ok(replaced.filter(|p| p.exists()).unwrap_or(exe))
+}
+
+pub struct Restart {
+    program: PathBuf,
+    args: Vec<std::ffi::OsString>,
+}
+
+static RESTART: std::sync::Mutex<Option<Restart>> = std::sync::Mutex::new(None);
+
+pub fn request_restart(program: Option<PathBuf>, args: Option<Vec<String>>) -> std::io::Result<()> {
+    let program = match program {
+        Some(program) => program,
+        None => current_exe()?,
+    };
+    let args = match args {
+        Some(args) => args.into_iter().map(Into::into).collect(),
+        None => std::env::args_os().skip(1).collect(),
+    };
+    *RESTART.lock().unwrap_or_else(|e| e.into_inner()) = Some(Restart { program, args });
+    Ok(())
+}
+
+pub fn take_restart() -> Option<Restart> {
+    RESTART.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
+impl Restart {
+    fn command(&self) -> Command {
+        let mut cmd = Command::new(&self.program);
+        cmd.args(&self.args);
+        cmd
+    }
+
+    #[cfg(unix)]
+    pub fn replace(self) -> std::io::Error {
+        std::os::unix::process::CommandExt::exec(&mut self.command())
+    }
+
+    #[cfg(not(unix))]
+    pub fn replace(self) -> std::io::Error {
+        match self.command().status() {
+            Ok(status) => std::process::exit(status.code().unwrap_or(1)),
+            Err(e) => e,
+        }
+    }
+
+    pub fn spawn(self) -> std::io::Result<()> {
+        let mut cmd = self.command();
+        cmd.stdin(std::process::Stdio::null());
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0000_0208);
+        cmd.spawn().map(drop)
+    }
+}
+
 #[derive(Default)]
 pub struct Utf8Decoder {
     tail: Vec<u8>,

@@ -220,6 +220,10 @@ fn main() -> ExitCode {
     };
     bone_core::tools::kill_all_jobs();
     runtime.shutdown_background();
+    if let Some(restart) = bone_lua::sys::take_restart() {
+        eprintln!("bone: cannot restart: {}", restart.replace());
+        return ExitCode::FAILURE;
+    }
     code
 }
 
@@ -319,7 +323,7 @@ async fn wait_idle(mut count: tokio::sync::watch::Receiver<usize>, listener: &Li
 }
 
 async fn spawn_core(path: &Path) -> StartupResult<Connection> {
-    let exe = std::env::current_exe()
+    let exe = bone_lua::sys::current_exe()
         .map_err(|e| (1, format!("cannot find this bone to start the core: {e}")))?;
     let log = if cfg!(windows) {
         std::env::temp_dir().join("bone3-core.log")

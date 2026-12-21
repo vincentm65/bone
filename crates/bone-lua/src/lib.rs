@@ -137,6 +137,7 @@ static TUI_CAPABILITIES: &[&str] = &[
     "ui.elements",
     "ui.model",
     "ui.rpc",
+    "ui.restart",
 ];
 
 static GUI_CAPABILITIES: &[&str] = &[
@@ -167,6 +168,7 @@ static GUI_CAPABILITIES: &[&str] = &[
     "ui.elements",
     "ui.model",
     "ui.rpc",
+    "ui.restart",
     "jobs.streaming",
     "plugins.lifecycle",
     "gui.nodes",
@@ -369,6 +371,17 @@ pub fn new_state(side: Side, config_dir: Option<&Path>) -> mlua::Result<Lua> {
     let build = lua.create_table()?;
     build.set("commit", GIT_COMMIT)?;
     build.set("source", SOURCE_DIR)?;
+    build.set(
+        "exe",
+        (sys::current_exe().ok()).map(|p| p.to_string_lossy().into_owned()),
+    )?;
+    build.set(
+        "args",
+        std::env::args_os()
+            .skip(1)
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect::<Vec<_>>(),
+    )?;
     bone.set("build", build)?;
     bone.set("api_version", API_VERSION)?;
     bone.set("capabilities", capability_table(&lua, side)?)?;
