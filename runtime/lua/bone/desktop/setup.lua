@@ -202,6 +202,14 @@ function M.view(page)
     end
   end
   local function press(key) return function() page.on_key(key) end end
+  local function activate(i)
+    return function()
+      if st.edit and st.sel == i then return end
+      if st.edit then page.on_key("enter") end
+      st.sel = i
+      page.on_key("enter")
+    end
+  end
 
   local function node()
     local b = brand()
@@ -232,10 +240,10 @@ function M.view(page)
       if not done then
         if st.checking and st.reply then add(reply_card(st.reply, true)) end
       elseif st.failed then
-        local errors = require("bone.errors")
         local next_step = setup.next_step(st.failed, st.form)
+        local said = setup.server_said(st.failed, st.form)
         add({ height = 6 })
-        add(paragraph(errors.detail(st.failed, 240), "Dim"))
+        if said then add(paragraph(said, "Dim")) end
         if next_step then add(paragraph(next_step)) end
         buttons = { button("Close anyway", press("esc")), button("Go back and fix it", press("enter"), true) }
       else
@@ -340,7 +348,7 @@ function M.view(page)
         if r.group and r.group ~= (list[i - 1] or {}).group then add(section(r.group)) end
         if r.action then
           add({ direction = "row", margin = { 10, 0, 0, 0 }, padding = { 0, style.inset },
-            button(r.label, click(i), true, on) }, on)
+            button(r.label, activate(i), true, on) }, on)
         elseif r.package then
           local picked = st.picked[r.package.name]
           add(entry(on, { {
@@ -349,11 +357,11 @@ function M.view(page)
             { grow = 1, direction = "column",
               { text = r.label, hl = "Normal", size = style.size.body },
               { text = r.package.description or "", hl = "Dim", size = style.size.small, margin = { 2, 0, 0, 0 } } },
-          } }, click(i)), on)
+          } }, activate(i)), on)
         else
           local typed = r.key == "key" and string.rep("•", #(st.edit or "")) or st.edit
           add(field(r.label, on and st.edit and typed or r.value, {
-            on = on, editing = on and st.edit ~= nil, click = click(i), hint = r.hint,
+            on = on, editing = on and st.edit ~= nil, selected = on and st.edit_all, click = activate(i), hint = r.hint,
             empty = r.key == "key" and "none" or "empty",
           }), on)
         end

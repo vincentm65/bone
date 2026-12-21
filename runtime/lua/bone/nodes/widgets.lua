@@ -249,10 +249,10 @@ end
 
 function M.field(label, value, o)
   o = o or {}
-  local shown = o.editing and (value .. "▏") or (value ~= "" and value or (o.empty or ""))
+  local shown = o.editing and (value .. (o.selected and "" or "▏")) or (value ~= "" and value or (o.empty or ""))
   local box = style.finish({
     text = shown, size = style.size.body, hl = (value == "" and not o.editing) and "Dim" or "Normal",
-    bg = "InputBackground", radius = style.radius.lg, padding = { 6, 12 },
+    bg = o.selected and "TextSelection" or "InputBackground", radius = style.radius.lg, padding = { 6, 12 },
     border = 1, border_color = o.on and "Accent" or "PromptBorder", transition = style.motion.base,
   })
   return style.finish({
