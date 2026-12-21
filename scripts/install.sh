@@ -241,10 +241,11 @@ EOF
 }
 
 if [ "$source" = 1 ]; then build; else download; fi
+installed="$("$dir/$name" --version)" || die "$dir/$name is installed but does not run here (see the error above)"
 if [ "$desktop" = 1 ] && [ -n "$gui" ]; then
   if [ "$os" = Darwin ]; then mac_app; else linux_entry; fi
 fi
-say "installed $("$dir/$name" --version) as $dir/$name"
+say "installed $installed as $dir/$name"
 case ":$PATH:" in
   *":$dir:"*) ;;
   *) say "note: $dir is not on your PATH; add this line to ~/.bashrc or ~/.zshrc:"
