@@ -46,6 +46,9 @@ function M.next_step(message)
   if M.unreachable(message) then
     return "Is the server running, and is the URL right? It usually ends in /v1."
   end
+  if tostring(message or ""):lower():find("unknown option", 1, true) then
+    return "The CLI is older than bone needs: update it, then try again."
+  end
   local status = M.status(message)
   if status == 401 or status == 403 then
     return "Check the API key."

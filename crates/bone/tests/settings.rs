@@ -614,6 +614,118 @@ async fn the_catalog_installs_updates_and_removes_packages() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn setup_finds_what_is_ready_and_fails_fast() {
+    let src = tempfile::tempdir().unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    for (name, sh, cmd) in [
+        (
+            "claude",
+            "case $1 in --version) echo '9.9.9 (Claude Code)';; auth) echo '{\"loggedIn\": false}';; esac",
+            "@echo off\r\nif \"%1\"==\"--version\" echo 9.9.9 Claude Code\r\nif \"%1\"==\"auth\" echo {\"loggedIn\": false}",
+        ),
+        ("codex", "echo 'codex-cli 1.2.3'", "@echo codex-cli 1.2.3"),
+    ] {
+        let path = bin.path().join(if cfg!(windows) {
+            format!("{name}.cmd")
+        } else {
+            name.to_string()
+        });
+        let script = if cfg!(windows) {
+            format!("{cmd}\r\n")
+        } else {
+            format!("#!/bin/sh\n{sh}\n")
+        };
+        std::fs::write(&path, script).unwrap();
+        #[cfg(unix)]
+        std::fs::set_permissions(
+            &path,
+            <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o755),
+        )
+        .unwrap();
+    }
+    let status = if cfg!(windows) {
+        "& %s auth status"
+    } else {
+        "%s auth status"
+    };
+    std::fs::write(bin.path().join("auth.json"), "{}").unwrap();
+    let bone = Bone::setup()
+        .config_file(
+            "settings.json",
+            &json!({ "catalog": { "url": src.path() } }).to_string(),
+        )
+        .start()
+        .await;
+    let mut tui = bone.tui_sized(100, 40).await;
+    tui.wait_text("New session.").await;
+    tui.lua(&format!(
+        r#"local d = require('bone.detect')
+           d.dirs = {{ {bin:?} }}
+           d.clis = {{
+             {{ command = "claude", preset = "claude_code", status = {status:?} }},
+             {{ command = "codex", preset = "codex", auth = {bin:?} .. "/auth.json" }},
+           }}
+           d.servers = {{ {{ name = "mine", title = "My server", base_url = {url:?} }} }}
+           d.getenv = function(k) if k == "DEEPSEEK_API_KEY" then return "sk-x" end end
+           require('bone.setup').open()"#,
+        bin = bin.path().display().to_string(),
+        url = bone.model.url(),
+    ));
+    tui.wait_text("Ready on this machine").await;
+    let screen = tui.wait_gone("looking for CLIs").await;
+    let order = [
+        "Claude Code",
+        "● not signed in",
+        "Codex",
+        "● signed in",
+        "v9.9.9",
+        "‹ bone's agent loop ›",
+        "v1.2.3",
+        "My server",
+        "DeepSeek",
+        "● key found",
+        "$DEEPSEEK_API_KEY",
+        "On this machine",
+        "Hosted",
+        "OpenRouter",
+        "OpenAI",
+    ]
+    .map(|text| {
+        screen
+            .find(text)
+            .unwrap_or_else(|| panic!("{text}: {screen}"))
+    });
+    assert!(order.is_sorted(), "{screen}");
+    assert_eq!(screen.matches("DeepSeek").count(), 1, "{screen}");
+    assert_eq!(screen.matches("OpenRouter").count(), 1, "{screen}");
+
+    tui.press("enter");
+    tui.wait_text("not signed in. Run `claude auth login`")
+        .await;
+    tui.press("down right");
+    tui.wait_text("Codex's own loop").await;
+
+    tui.press("down enter");
+    let screen = tui.wait_text("› Model").await;
+    assert!(screen.contains(bone.model.url()), "{screen}");
+    tui.press("enter");
+    tui.type_text("m");
+    tui.press("enter up enter ctrl+u");
+    tui.type_text("http://127.0.0.1:1/v1");
+    tui.press("enter down down down down enter");
+    tui.wait_text("Continue again to save it").await;
+    tui.press("enter");
+    tui.wait_text("Finish (no plugins)").await;
+    tui.press("enter");
+    let screen = tui.wait_text("Not working yet").await;
+    assert!(
+        screen.contains("mine did not answer: nothing answered at 127.0.0.1:1"),
+        "{screen}"
+    );
+    assert!(bone.model.requests().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn setup_adds_a_provider_its_key_and_packages() {
     let src = tempfile::tempdir().unwrap();
     let bone = Bone::setup()
@@ -627,10 +739,23 @@ async fn setup_adds_a_provider_its_key_and_packages() {
     let mut tui = bone.tui_sized(100, 30).await;
     tui.wait_text("New session.").await;
     write_package(src.path(), "demo", "demo_loaded = true");
-    publish(&mut tui, src.path(), &["demo"]);
+    write_package(src.path(), "extra", "extra_loaded = true");
+    publish(&mut tui, src.path(), &["extra", "demo"]);
+    tui.lua(&format!(
+        r#"local path = {:?} .. "/catalog.json"
+           local f = io.open(path, "rb")
+           local index = bone.json.decode(f:read("*a"))
+           f:close()
+           index[2].recommended = true
+           bone.fs.write(path, bone.json.encode(index))"#,
+        src.path().display().to_string()
+    ));
+    tui.lua(
+        "local d = require('bone.detect') d.clis, d.servers, d.getenv = {}, {}, function() end",
+    );
     tui.lua("require('bone.setup').open()");
-    tui.wait_text("Welcome to bone").await;
-    tui.press("enter enter");
+    tui.wait_text("Choose a provider").await;
+    tui.press("enter");
     let screen = tui.wait_text("› Model").await;
     assert!(screen.contains("http://localhost:8080/v1"), "{screen}");
     tui.press("up enter ctrl+u");
@@ -650,21 +775,34 @@ async fn setup_adds_a_provider_its_key_and_packages() {
         "{screen}"
     );
     tui.press("down down enter");
-    tui.wait_text("Continue again to save it anyway").await;
+    tui.wait_text("Continue again to save it").await;
     assert!(saved(&bone)["providers"]["local"].is_null());
 
     tui.press("up up up up enter ctrl+u");
     tui.type_text(bone.model.url());
-    tui.press("enter down down down down down enter");
-    let screen = tui.wait_text("Optional: plugins to add now").await;
-    assert!(screen.contains("[ ] demo"), "{screen}");
-    tui.press("down space up enter");
-    let screen = tui.wait_text("Bone is ready.").await;
+    tui.press("enter down down down down enter");
+    let screen = tui.wait_text("the recommended plugins are checked").await;
+    let order = [
+        "Install 1 and finish",
+        "Recommended",
+        "[✓] demo",
+        "More",
+        "[ ] extra",
+    ]
+    .map(|text| {
+        screen
+            .find(text)
+            .unwrap_or_else(|| panic!("{text}: {screen}"))
+    });
+    assert!(order.is_sorted(), "{screen}");
+    tui.press("down space down space up up enter");
+    let screen = tui.wait_text("You're all set").await;
     assert!(
-        screen.contains("local answered") && screen.contains("installed demo"),
+        screen.contains("local · fake") && screen.contains("Plugins    extra"),
         "{screen}"
     );
-    assert!(bone.config_path("plugins/demo/tui.lua").is_file());
+    assert!(bone.config_path("plugins/extra/tui.lua").is_file());
+    assert!(!bone.config_path("plugins/demo").exists());
     let settings = saved(&bone);
     assert_eq!(settings["provider"], "local");
     assert_eq!(
@@ -678,6 +816,6 @@ async fn setup_adds_a_provider_its_key_and_packages() {
     assert_eq!(checks[0]["model"], "fake");
 
     tui.press("enter");
-    tui.wait_gone("Bone is ready.").await;
+    tui.wait_gone("You're all set").await;
     assert_eq!(tui.prompt_text(), "Explain this project");
 }

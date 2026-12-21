@@ -189,6 +189,16 @@ JSON bodies bone sent, and `model.left()` counts the replies not used yet.
 `eventually(what, check)` waits for any condition outside the screen, such
 as a file appearing.
 
+## Trying the first run by hand
+
+`scripts/fresh.sh [tui|gui|both]` builds bone (debug) and opens it as a new
+user sees it: an empty config and sessions folder in a throwaway directory, its
+own core on its own socket, so it never touches `~/.bone` or a running bone.
+Your home, PATH and API key variables stay, so CLIs you are logged in to and
+keys you have show up as they would for that user. `CATALOG=~/projects/bone-catalog`
+uses a local catalog, `BONE_BIN=path` runs another build, and `KEEP=1` keeps
+the directory afterwards.
+
 ## Other tests
 
 - `crates/bone-tui/src/tests.rs`: table tests of the file watcher (which

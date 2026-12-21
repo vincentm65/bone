@@ -142,6 +142,9 @@ async fn first_run_setup_adds_a_provider() {
             "settings.json",
             r#"{ "catalog": { "url": "/nonexistent/catalog" } }"#,
         )
+        .tui_lua(
+            "local d = require('bone.detect') d.clis, d.servers, d.getenv = {}, {}, function() end",
+        )
         .reply(Reply::text("ok"))
         .reply(Reply::text("hello from fake"))
         .start()
@@ -149,7 +152,7 @@ async fn first_run_setup_adds_a_provider() {
 
     let mut tui = bone.tui().await;
     tui.wait_text("Welcome to bone").await;
-    tui.press("enter enter");
+    tui.press("enter");
     tui.wait_text("› Model").await;
     tui.press("up enter ctrl+u");
     tui.type_text(bone.model.url());
@@ -161,7 +164,7 @@ async fn first_run_setup_adds_a_provider() {
     tui.wait_text("not reachable").await;
     tui.press("enter");
     tui.wait_until("setup to finish", |s| {
-        s.contains("Bone is ready.") && s.contains("local answered")
+        s.contains("You're all set") && s.contains("replied in")
     })
     .await;
     tui.press("enter");

@@ -85,7 +85,7 @@ The model can also use `read_file` to view PNG, JPEG and WebP files on the core 
 | `/help {topic}` | the matching section of these docs in a scrollable window (`/help hooks`, `/help windows`, `/help lua` for a whole file) |
 | `/md [relative path]` | **md plugin:** browse the working directory's Markdown files in a large popup, or open a listed document directly |
 | `/health`, `/checkhealth` | check the setup: provider address and key, sessions folder, terminal, mouse, clipboard route, Lua errors, plus plugins' own checks |
-| `/setup` | add a model provider: kind, URL, model and key (kept in `~/.bone/secrets.json`), and catalog plugins; opens by itself on a first run with no provider |
+| `/setup` | add a model provider, full screen: what is ready on this machine comes first (the Claude Code, Codex and Grok CLIs with their version and sign-in, servers on ports 8080, 11434, 1234 and 8000, API key variables), and for Claude Code or Codex ←→ picks who runs the agent loop (bone, or the CLI itself through native-agents); then kind, URL, model and key (kept in `~/.bone/secrets.json`), and catalog plugins (the catalog's recommended ones start checked); opens by itself on a first run with no provider |
 | `/catalog` | browse the plugin catalog: install, update and remove packages (each file checked against the catalog's hashes); packages you installed by hand that the catalog does not list show as Local, and `x` moves them aside |
 | `/config`, `/settings` | the settings page: TUI options, which provider and model to use, plugins on and off, tools on and off, every hook and where it was added, and plugins' own settings; everything is saved in `~/.bone/settings.json` |
 | `/paste` | paste a screenshot or text from the local clipboard |

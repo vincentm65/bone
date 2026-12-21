@@ -13,6 +13,8 @@ M.PRESETS = {
     model = "",
     group = "on this machine",
   },
+  { title = "OpenRouter", name = "openrouter", base_url = "https://openrouter.ai/api/v1", model = "",
+    key_env = "OPENROUTER_API_KEY", group = "hosted" },
   { title = "OpenAI", name = "openai", base_url = "https://api.openai.com/v1", model = "", key_env = "OPENAI_API_KEY",
     group = "hosted" },
   {
@@ -23,16 +25,44 @@ M.PRESETS = {
     key_env = "ANTHROPIC_API_KEY",
     group = "hosted",
   },
+  { title = "Google Gemini", name = "gemini", base_url = "https://generativelanguage.googleapis.com/v1beta/openai",
+    model = "", key_env = "GEMINI_API_KEY", group = "hosted" },
   { title = "DeepSeek", name = "deepseek", base_url = "https://api.deepseek.com/v1", model = "", key_env = "DEEPSEEK_API_KEY",
     group = "hosted" },
-  { title = "OpenRouter", name = "openrouter", base_url = "https://openrouter.ai/api/v1", model = "",
-    key_env = "OPENROUTER_API_KEY", group = "hosted" },
+  { title = "xAI", name = "xai", base_url = "https://api.x.ai/v1", model = "", key_env = "XAI_API_KEY", group = "hosted" },
+  { title = "Mistral", name = "mistral", base_url = "https://api.mistral.ai/v1", model = "", key_env = "MISTRAL_API_KEY",
+    group = "hosted" },
+  { title = "Groq", name = "groq", base_url = "https://api.groq.com/openai/v1", model = "", key_env = "GROQ_API_KEY",
+    group = "hosted" },
+  { title = "Together AI", name = "together", base_url = "https://api.together.xyz/v1", model = "",
+    key_env = "TOGETHER_API_KEY", group = "hosted" },
+  { title = "Fireworks AI", name = "fireworks", base_url = "https://api.fireworks.ai/inference/v1", model = "",
+    key_env = "FIREWORKS_API_KEY", group = "hosted" },
+  { title = "Cerebras", name = "cerebras", base_url = "https://api.cerebras.ai/v1", model = "", key_env = "CEREBRAS_API_KEY",
+    group = "hosted" },
+  { title = "Moonshot AI Kimi", name = "moonshot", base_url = "https://api.moonshot.ai/v1", model = "",
+    key_env = "MOONSHOT_API_KEY", group = "hosted" },
+  { title = "Z.ai GLM", name = "zai", base_url = "https://api.z.ai/api/paas/v4", model = "", key_env = "ZAI_API_KEY",
+    group = "hosted" },
+  { title = "MiniMax", name = "minimax", base_url = "https://api.minimax.io/v1", model = "", key_env = "MINIMAX_API_KEY",
+    group = "hosted" },
+  { title = "Alibaba Cloud Qwen", name = "qwen", base_url = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+    model = "", key_env = "DASHSCOPE_API_KEY", group = "hosted" },
+  { title = "Hugging Face", name = "huggingface", base_url = "https://router.huggingface.co/v1", model = "",
+    key_env = "HF_TOKEN", group = "hosted" },
   { title = "Codex (your ChatGPT plan, through the Codex CLI's login)", name = "codex", plugin = "codex",
-    login = "codex login", group = "a plan you already pay for" },
+    native = "codex_native", login = "codex login", group = "a plan you already pay for" },
   { title = "Claude Code (your Claude plan, through the Claude Code CLI's login)", name = "claude_code",
-    plugin = "claude-code", login = "claude auth login", group = "a plan you already pay for" },
+    plugin = "claude-code", native = "claude_native", login = "claude auth login", group = "a plan you already pay for" },
   { title = "Grok (your SuperGrok or X plan, through the Grok Build CLI's login)", name = "grok", plugin = "grok",
     login = "grok login", group = "a plan you already pay for" },
+  { title = "GLM Coding Plan (your Z.ai plan, with its API key)", name = "glm_plan",
+    base_url = "https://api.z.ai/api/coding/paas/v4", model = "", key_env = "ZAI_API_KEY",
+    group = "a plan you already pay for" },
+  { title = "Kimi Code (your Kimi plan, with its API key)", name = "kimi_code", base_url = "https://api.kimi.com/coding/v1",
+    model = "", key_env = "KIMI_API_KEY", group = "a plan you already pay for" },
+  { title = "Ollama Cloud (your Ollama plan, with its API key)", name = "ollama_cloud", base_url = "https://ollama.com/v1",
+    model = "", key_env = "OLLAMA_API_KEY", group = "a plan you already pay for" },
   { title = "Another OpenAI-compatible service", name = "", base_url = "", model = "", group = "other" },
 }
 
@@ -42,11 +72,82 @@ function M.preset_parts(p)
   return p.title, p.base_url ~= "" and p.base_url:match("^%w+://([^/]+)") or "you enter the address yourself"
 end
 
+local function preset_index(name)
+  for i, p in ipairs(M.PRESETS) do
+    if p.name == name then return i end
+  end
+end
+
+local function found_parts(f)
+  if f.kind == "server" then
+    local host = f.base_url:match("^%w+://([^/]+)") or f.base_url
+    local n = #(f.models or {})
+    return f.title, host .. (n == 1 and (" · " .. f.models[1]) or n > 1 and (" · " .. n .. " models") or "")
+  end
+  local name = M.preset_parts(M.PRESETS[preset_index(f.preset)])
+  if f.kind == "key" then
+    return name, "$" .. f.key_env
+  end
+  return name, "v" .. f.version
+end
+
+function M.found_status(f)
+  if f.kind == "server" then return "running", "Success" end
+  if f.kind == "key" then return "key found", "Success" end
+  if f.logged_in == true then return "signed in", "Success" end
+  if f.logged_in == false then return "not signed in", "WarningMsg" end
+  return "installed", "Dim"
+end
+
+function M.summary(st)
+  local f, names = st.form or {}, st.installed or {}
+  return {
+    { "Provider", (f.name or "") .. ((f.model or "") ~= "" and (" · " .. f.model) or "") },
+    { "Plugins", #names == 0 and "none added" or #names <= 3 and table.concat(names, ", ")
+      or (#names .. " added · " .. table.concat(names, ", ")) },
+  }
+end
+
+function M.took(ms)
+  return ms < 1000 and (math.max(math.floor(ms + 0.5), 1) .. " ms") or ("%.1f s"):format(ms / 1000)
+end
+
+local GREETING = "Greet the person who just set you up in bone in one short, friendly sentence, "
+  .. "and say you're ready to help with their code."
+
 function M.row_parts(r)
-  if r.preset then
+  if r.found then
+    return found_parts(r.found)
+  elseif r.preset then
     return M.preset_parts(M.PRESETS[r.preset])
   end
   return "Edit " .. r.label, r.aside or ""
+end
+
+function M.loop_parts(st, r)
+  if not r.loop then return nil end
+  local name = M.preset_parts(M.PRESETS[preset_index(r.loop)])
+  if st.loop[r.loop] == "own" then
+    return name .. "'s own loop", "own"
+  end
+  return "bone's agent loop", "bone"
+end
+
+function M.loop_hint(st, r)
+  local label, which = M.loop_parts(st, r)
+  if not label then return nil end
+  local name = M.preset_parts(M.PRESETS[preset_index(r.loop)])
+  if which == "own" then
+    return name .. " works with its own tools and permissions, and bone shows the chat (the native-agents plugin)."
+  end
+  return "Bone runs the tools, approvals and history, and " .. name .. " only answers (the "
+    .. M.PRESETS[preset_index(r.loop)].plugin .. " plugin). ←→ to let " .. name .. " run its own loop instead."
+end
+
+function M.next_step(failed, form)
+  local step = errors.next_step(failed)
+  if step or not (form and form.login) then return step end
+  return "Is " .. (form.subscription or "the CLI") .. " signed in? Run `" .. form.login .. "` in a terminal."
 end
 
 local function said(tui_text, gui_text)
@@ -141,14 +242,18 @@ end
 function M.page(opts, hooks)
   local catalog = require("bone.catalog")
   local st = {
-    step = "welcome",
+    step = "provider",
     sel = 1,
+    loop = {},
+    found = {},
+    detecting = true,
     edit = nil,
     note = nil,
     form = nil,
     packages = nil,
     packages_err = nil,
     picked = {},
+    installed = {},
     log = {},
     models = nil,
     models_err = nil,
@@ -180,14 +285,22 @@ function M.page(opts, hooks)
 
   local function rows()
     if st.step == "provider" then
-      local out = {}
+      local out, ready = {}, {}
+      for _, f in ipairs(st.found) do
+        local i = f.preset and preset_index(f.preset)
+        ready[f.preset or f.name] = true
+        out[#out + 1] = { found = f, preset = i, group = "ready on this machine",
+          loop = i and M.PRESETS[i].native and f.preset or nil }
+      end
       for _, s in ipairs(saved_providers()) do
         local host = s.base_url:match("^%w+://([^/]+)") or s.base_url
         out[#out + 1] = { label = s.name, saved = s, group = "already set up",
           aside = (s.model ~= "" and (s.model .. " · ") or "") .. host }
       end
       for i, p in ipairs(M.PRESETS) do
-        out[#out + 1] = { label = p.title, preset = i, group = p.group }
+        if not ready[p.name] then
+          out[#out + 1] = { label = p.title, preset = i, group = p.group, loop = p.native and p.name or nil }
+        end
       end
       return out
     elseif st.step == "details" then
@@ -196,7 +309,7 @@ function M.page(opts, hooks)
         { label = "Name", key = "name", value = f.name, hint = "how settings and /config call it" },
         { label = "URL", key = "base_url", value = f.base_url, hint = "the OpenAI-compatible endpoint, ending in /v1" },
         { label = "Model", key = "model", value = f.model, hint = st.models and #st.models > 0
-          and ("enter, then ↑↓ to pick one of the server's %d models, or type a name"):format(#st.models)
+          and ("enter, then ↑↓ to pick from the server's models (%d), or type a name"):format(#st.models)
           or st.models_err and ("the model name the server knows (cannot list them: " .. st.models_err .. ")")
           or "the model name the server knows" },
         {
@@ -222,6 +335,7 @@ function M.page(opts, hooks)
             label = catalog.label(e),
             value = (st.picked[e.name] and "[x] " or "[ ] ") .. (e.description or ""),
             package = e,
+            group = st.recommended and (e.recommended and "recommended" or "more") or nil,
           }
         end
       end
@@ -231,6 +345,8 @@ function M.page(opts, hooks)
     end
     return {}
   end
+
+  local probe_problem
 
   local function apply()
     st.step = "applying"
@@ -256,8 +372,9 @@ function M.page(opts, hooks)
       end
     end
     local function finished()
-      st.step, st.sel = "done", 1
+      st.step, st.sel, st.done_at = "done", 1, bone.now()
       redraw()
+      bone.defer(1700, redraw)
     end
     local function install()
       if #queue == 0 then
@@ -268,6 +385,7 @@ function M.page(opts, hooks)
         local line = say("installing " .. catalog.label(e) .. "…", "active")
         catalog.install(e, function(ok, err)
           if ok then
+            st.installed[#st.installed + 1] = catalog.label(e)
             finish(line, "installed " .. catalog.label(e))
           else
             finish(line, "error: " .. catalog.label(e) .. ": " .. M.plain_error(err), "error")
@@ -291,16 +409,33 @@ function M.page(opts, hooks)
         finish(line, text, state)
         install()
       end
-      st.skip_check = function() settle("skipped the check", "done") end
-      local h = bone.model.complete({ provider = f.name, prompt = "Reply with the single word: ok" }, nil,
-        function(res, err)
-          if err or not res then
-            local msg = M.plain_error(err or "no answer")
-            settle(f.name .. " did not answer: " .. (errors.explain(msg, f.name) or msg), "error", msg)
-          else
-            settle(f.name .. " answered", "done")
-          end
-        end)
+      st.skip_check = function()
+        st.reply = nil
+        settle("skipped the check", "done")
+      end
+      local unreachable = not f.subscription and st.probe and st.probe.err and probe_problem()
+      if unreachable then
+        return settle(f.name .. " did not answer: " .. unreachable, "error", unreachable)
+      end
+      local started = bone.now()
+      st.reply = { who = f.name, model = f.model, text = "" }
+      local h = bone.model.complete({ provider = f.name, prompt = GREETING }, function(d)
+        if not over and type(d) == "table" and type(d.text) == "string" then
+          st.reply.text = st.reply.text .. d.text
+          redraw()
+        end
+      end, function(res, err)
+        if over then return end
+        if err or not res then
+          st.reply = nil
+          local msg = M.plain_error(err or "no answer")
+          settle(f.name .. " did not answer: " .. (errors.explain(msg, f.name) or msg), "error", msg)
+        else
+          if st.reply.text == "" and type(res.content) == "string" then st.reply.text = res.content end
+          st.reply.ms = bone.now() - started
+          settle(f.name .. " answered in " .. M.took(st.reply.ms), "done")
+        end
+      end)
       if not over then
         st.checking = h or true
       end
@@ -350,10 +485,18 @@ function M.page(opts, hooks)
     end
     catalog.index(function(entries, err)
       st.packages, st.packages_err = {}, err
+      local more = {}
       for _, e in ipairs(entries or {}) do
         if e.kind ~= "tui" then
-          st.packages[#st.packages + 1] = e
+          local list = e.recommended and st.packages or more
+          list[#list + 1] = e
+          if e.recommended and e.state == "available" then
+            st.picked[e.name], st.recommended = true, true
+          end
         end
+      end
+      for _, e in ipairs(more) do
+        st.packages[#st.packages + 1] = e
       end
       redraw()
     end)
@@ -412,7 +555,7 @@ function M.page(opts, hooks)
     end)
   end
 
-  local function probe_problem()
+  function probe_problem()
     local f, p = st.form, st.probe
     if not p then
       return nil
@@ -436,7 +579,7 @@ function M.page(opts, hooks)
           return nil
         end
       end
-      return f.model .. " is not one of the server's " .. #st.models .. " models (enter on Model, then ↑↓ to pick)"
+      return f.model .. " is not among the server's models (enter on Model, then ↑↓ to pick)"
     end
     return nil
   end
@@ -444,6 +587,7 @@ function M.page(opts, hooks)
   local function subscribe(p)
     local label = p.title:match("^(.-)%s*%(") or p.title
     local function use()
+      st.packages = nil
       bone.model.list(function(list)
         st.busy = false
         for _, m in ipairs(list or {}) do
@@ -496,7 +640,7 @@ function M.page(opts, hooks)
       return "the URL is needed"
     elseif f.model == "" then
       return probe_problem() or (st.models
-        and ("the model is needed: enter on Model, then ↑↓ to pick one of the server's %d"):format(#st.models)
+        and "the model is needed: enter on Model, then ↑↓ to pick from the server's models"
         or "the model is needed: the name the server gives it")
     elseif not key_of(f) and not f.existing and not is_local(f.base_url) and not st.keyless_ok then
       st.keyless_ok = true
@@ -504,6 +648,13 @@ function M.page(opts, hooks)
         and ("no API key: type one above, or set " .. f.key_env .. " (Continue again to go on without one)")
         or "no API key: type one above (Continue again to go on without one)"
     end
+  end
+
+  local function step_sel(k, n)
+    if k == "up" then return st.sel > 1 and st.sel - 1 or n end
+    if k == "down" then return st.sel < n and st.sel + 1 or 1 end
+    if k == "wheelup" then return math.max(1, st.sel - 1) end
+    return math.min(n, st.sel + 1)
   end
 
   local function on_key(k)
@@ -529,32 +680,22 @@ function M.page(opts, hooks)
           st.step = "details"
           st.sel = (status == 401 or status == 403) and 4 or status == 404 and 3 or 2
         end
-        st.note = { (errors.explain(why, f.name) or errors.detail(why, 160))
-          .. (f.login and (". Is the CLI installed and logged in? Run `" .. f.login .. "` in a terminal.") or ""), true }
+        local step = M.next_step(why, f)
+        st.note = { (errors.explain(why, f.name) or errors.detail(why, 160)) .. (step and (". " .. step) or ""), true }
       elseif k == "esc" or k == "q" then
         close(false)
       end
       return true
     end
     if st.step == "done" then
-      if k == "up" or k == "wheelup" then
-        st.sel = math.max(1, st.sel - 1)
-      elseif k == "down" or k == "wheeldown" then
-        st.sel = math.min(#st.first_prompts, st.sel + 1)
+      if k == "up" or k == "down" or k == "wheelup" or k == "wheeldown" then
+        st.sel = step_sel(k, #st.first_prompts)
       elseif k == "enter" then
         local prompt = st.first_prompts[st.sel]
         close(false)
         bone.prompt.set(prompt)
       elseif k == "esc" or k == "q" then
         close(false)
-      end
-      return true
-    end
-    if st.step == "welcome" then
-      if k == "enter" then
-        st.step, st.sel = "provider", 1
-      elseif k == "esc" or k == "ctrl+c" then
-        close(true)
       end
       return true
     end
@@ -609,14 +750,39 @@ function M.page(opts, hooks)
       elseif st.step == "packages" then
         st.step, st.sel = st.form.subscription and "provider" or "details", 1
       end
-    elseif k == "up" or k == "wheelup" then
-      st.sel = math.max(1, st.sel - 1)
-    elseif k == "down" or k == "wheeldown" then
-      st.sel = math.min(math.max(#list, 1), st.sel + 1)
+    elseif k == "up" or k == "down" or k == "wheelup" or k == "wheeldown" then
+      st.sel, st.moved = step_sel(k, math.max(#list, 1)), true
+    elseif st.step == "provider" and row and row.loop and (k == "left" or k == "right" or k == "space") then
+      st.loop[row.loop] = st.loop[row.loop] ~= "own" and "own" or nil
     elseif st.step == "provider" and k == "enter" and row then
+      local found = row.found
+      if found and found.kind == "server" then
+        local models = found.models or {}
+        st.form = { name = found.name, base_url = found.base_url, model = #models == 1 and models[1] or "", key = "",
+          key_env = "", existing = saved_named(found.name) ~= nil }
+        st.probe, st.models, st.models_err, st.keyless_ok, st.forced = nil, nil, nil, false, nil
+        if st.form.model ~= "" then
+          st.step, st.sel = "packages", 1
+          load_packages()
+        else
+          st.step, st.sel = "details", 3
+          fetch_models()
+        end
+        return true
+      end
       local p = row.saved or M.PRESETS[row.preset]
+      if found and found.kind == "cli" and found.logged_in == false then
+        local name = M.preset_parts(p)
+        st.note = { ("%s is installed but not signed in. Run `%s` in a terminal, then choose it again.")
+          :format(name, p.login), true }
+        return true
+      end
       if p.plugin then
-        subscribe(p)
+        if row.loop and st.loop[row.loop] == "own" then
+          subscribe({ title = p.title, name = p.native, plugin = "native-agents", login = p.login })
+        else
+          subscribe(p)
+        end
         return true
       end
       local s = row.saved or saved_named(p.name)
@@ -667,10 +833,29 @@ function M.page(opts, hooks)
     return true
   end
 
+  local function row_key(r)
+    if r.found then return "found:" .. (r.found.preset or r.found.name) .. ":" .. r.found.kind end
+    if r.saved then return "saved:" .. r.saved.name end
+    return "preset:" .. tostring(r.preset)
+  end
+
+  require("bone.detect").run(M.PRESETS, function(list)
+    local cur = st.step == "provider" and st.moved and rows()[st.sel]
+    local key = cur and row_key(cur)
+    st.found = list
+    if key then
+      for i, r in ipairs(rows()) do
+        if row_key(r) == key then st.sel = i end
+      end
+    end
+    redraw()
+  end, function(list)
+    st.found, st.detecting = list, false
+    redraw()
+  end)
+
   local function hint()
-    if st.step == "welcome" then
-      return "enter start · esc " .. (opts.first_run and "not now (/setup later)" or "close")
-    elseif st.step == "applying" then
+    if st.step == "applying" then
       return st.checking and "esc skip the check" or "working…"
     elseif st.step == "done" and st.failed then
       return "enter go back and fix it · esc close anyway"
@@ -683,7 +868,9 @@ function M.page(opts, hooks)
     elseif st.busy then
       return "working…"
     elseif st.step == "provider" then
-      return "↑↓ move · enter choose · esc close"
+      local cur = rows()[st.sel]
+      return "↑↓ move" .. (cur and cur.loop and " · ←→ who runs the loop" or "") .. " · enter connect · esc "
+        .. (opts.first_run and "not now (/setup later)" or "close")
     elseif st.step == "details" then
       return "↑↓ move · enter edit · esc back"
     end
@@ -705,8 +892,30 @@ function M.page(opts, hooks)
 end
 
 local STEPS = { provider = 1, details = 2, packages = 3 }
-local STEP_NAMES = { "Provider", "Details", "Packages" }
+local STEP_NAMES = { "Provider", "Details", "Plugins" }
 local SPIN = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" }
+
+M.BRAND = { cream = "#efe5d2", sand = "#c9bfae", slate = "#5f7590", sky = "#9db0c8", ink = "#17110c" }
+
+function M.brand_colors()
+  local r, g, b = tostring((bone.hl.get("Normal") or {}).bg or ""):match("^#(%x%x)(%x%x)(%x%x)$")
+  local light = r and 0.299 * tonumber(r, 16) + 0.587 * tonumber(g, 16) + 0.114 * tonumber(b, 16) >= 128
+  local B = M.BRAND
+  local groups = {
+    SetupBrand = { fg = light and B.ink or B.cream, bold = true, default = true },
+    SetupSoft = { fg = light and B.slate or B.sand, default = true },
+    SetupSky = { fg = light and B.slate or B.sky, default = true },
+    SetupWindow = { fg = B.sand, bg = B.slate, default = true },
+  }
+  for name, spec in pairs(groups) do bone.hl.set(name, spec) end
+end
+
+local MARK = {
+  { { "██     ", "SetupBrand" } },
+  { { "██████▄", "SetupBrand" } },
+  { { "██", "SetupBrand" }, { "╲╲╲", "SetupWindow" }, { "██", "SetupBrand" } },
+  { { "██████▀", "SetupBrand" } },
+}
 
 local function hint_line(text)
   local line = { { "   " } }
@@ -718,7 +927,7 @@ local function hint_line(text)
     first = false
     local key, what = part:match("^(%S+)%s+(.*)$")
     if key and not key:find("…") then
-      line[#line + 1] = { key, "Accent" }
+      line[#line + 1] = { key, "SetupSky" }
       line[#line + 1] = { " " .. what, "Dim" }
     else
       line[#line + 1] = { part, "Dim" }
@@ -727,181 +936,324 @@ local function hint_line(text)
   return line
 end
 
-local function render(page, ctx)
-  local st, opts, rows = page.st, page.opts, page.rows
-  local w = math.max(ctx.width, 30)
-  local spin = SPIN[math.floor(bone.now() / 100) % #SPIN + 1]
-  local out = { { { fill = "─", hl = "WinSeparator" } } }
-  local title = { { " Setup", "Accent" } }
+local function width_of(line)
+  local n = 0
+  for _, s in ipairs(line) do
+    if type(s) == "table" and s[1] then n = n + bone.text.width(s[1]) end
+  end
+  return n
+end
+
+local function pad_to(line, width, hl)
+  local n = width_of(line)
+  if n < width then line[#line + 1] = { string.rep(" ", width - n), hl } end
+  return line
+end
+
+local function append(line, spans)
+  for _, s in ipairs(spans) do line[#line + 1] = s end
+  return line
+end
+
+local function header(page, tw, now)
+  local st, opts = page.st, page.opts
+  local f = st.form or {}
+  local name = (f.name or "") ~= "" and f.name or "your provider"
+  local title, sub, tone = nil, nil, "SetupBrand"
+  if st.step == "applying" then
+    title, sub = "Setting things up", "Saving " .. name .. " and checking that it answers."
+  elseif st.step == "done" and st.failed then
+    title, sub, tone = "Not working yet", "bone could not talk to " .. name .. " yet; here is what happened.", "ErrorMsg"
+  elseif st.step == "done" then
+    title, sub = "You're all set", "bone is connected to " .. name .. ". Ask it anything."
+  elseif st.step == "provider" then
+    title = opts.first_run and "Welcome to bone" or "Choose a provider"
+    sub = "Pick the model bone talks to. /setup brings this back to add or switch one any time."
+  elseif st.step == "details" then
+    title, sub = "Connect " .. ((f.name or "") ~= "" and f.name or "a provider"), "Check the details, then Continue."
+  else
+    title = "Add plugins"
+    sub = st.packages_err and ("The catalog is not reachable (" .. st.packages_err .. "); /catalog later.")
+      or not st.packages and "Loading the catalog…"
+      or "Optional: the recommended plugins are checked; space changes one, /catalog has them all later."
+  end
+  local lines = {}
+  for k = 1, 4 do lines[k] = append({ { "   " } }, MARK[k]) end
+  append(lines[2], { { "   " }, { title, tone } })
+  local subs = bone.text.wrap({ { sub, "Dim" } }, math.max(tw - 10, 10))
+  for k = 1, math.min(#subs, 2) do append(append(lines[k + 2], { { "   " } }), subs[k]) end
+  local animate = false
   local at = STEPS[st.step]
   if at then
-    title[#title + 1] = { "   " }
-    for i, name in ipairs(STEP_NAMES) do
-      if i > 1 then
-        title[#title + 1] = { " ─ ", "Dim" }
-      end
-      if i < at then
-        title[#title + 1] = { "✓ " .. name, "Success" }
+    local right = {}
+    for i, n in ipairs(STEP_NAMES) do
+      if i > 1 then right[#right + 1] = { " ── ", "WinSeparator" } end
+      right[#right + 1] = i < at and { "✓ " .. n, "Success" } or i == at and { "● " .. n, "SetupBrand" }
+        or { "○ " .. n, "Dim" }
+    end
+    local room = tw - 7 - width_of(right)
+    if room >= 2 then append(append(lines[1], { { string.rep(" ", room) } }), right) end
+  elseif st.step == "done" and not st.failed and now - (st.done_at or 0) < 1600 then
+    animate = true
+    local age = now - st.done_at
+    local frame, width = math.floor(age / 80), math.max(tw - 10, 10)
+    local cells = {}
+    for k = 1, 9 do
+      local x = (k * 53 + frame * (k % 3 + 1)) % width + 1
+      cells[x] = { ({ "✦", "✧", "·" })[(k + frame) % 3 + 1],
+        age < 800 and (k % 2 == 0 and "SetupBrand" or "SetupSky") or "SetupSoft" }
+    end
+    local gap = 3
+    for x = 1, width do
+      if cells[x] then
+        append(lines[1], { { string.rep(" ", gap) }, cells[x] })
+        gap = 0
       else
-        title[#title + 1] = { i .. " " .. name, i == at and "Accent" or "Dim" }
+        gap = gap + 1
       end
     end
   end
-  out[#out + 1] = title
-  out[#out + 1] = ""
-  if st.step == "welcome" then
-    out[#out + 1] = { { "   Welcome to bone", "MdHeading" } }
-    out[#out + 1] = { { "   Connect a model and start talking.", "Dim" } }
-    out[#out + 1] = ""
-    local function para(text, hl, lead)
-      for _, l in ipairs(bone.text.wrap({ { text, hl } }, w - 1, { first = { { lead or "   " } },
-        rest = { { lead and "     " or "   " } } })) do
-        out[#out + 1] = l
-      end
+  lines[5] = { { "   " }, { string.rep("─", tw), "WinSeparator" } }
+  lines[6] = ""
+  table.insert(lines, 1, "")
+  return lines, animate
+end
+
+local function ready_card(st, r, on, cw)
+  local name, detail = M.row_parts(r)
+  local status, tone = M.found_status(r.found)
+  local loop = M.loop_parts(st, r)
+  local edge = on and "SetupBrand" or "WinSeparator"
+  local inner = cw - 4
+  local rw = bone.text.width(status) + 2
+  local loop_text = loop and (on and ("‹ " .. loop .. " ›") or loop) or nil
+  local lw = loop_text and math.min(bone.text.width(loop_text) + 1, inner - 6) or 0
+  local second = { { "│ ", edge }, { pad(detail, inner - lw), "Dim" } }
+  if loop_text then second[#second + 1] = { pad(" " .. loop_text, lw), on and "SetupSky" or "Dim" } end
+  second[#second + 1] = { " │", edge }
+  return {
+    { { "╭" .. string.rep("─", cw - 2) .. "╮", edge } },
+    { { "│ ", edge }, { pad(name, math.max(inner - rw - 1, 1)), on and "SetupBrand" or "Normal" }, { " " },
+      { "●", tone }, { " " .. status, on and "Normal" or "Dim" }, { " │", edge } },
+    second,
+    { { "╰" .. string.rep("─", cw - 2) .. "╯", edge } },
+  }
+end
+
+local function reply_box(r, cw, streaming)
+  local label = bone.text.truncate(" " .. r.who .. ((r.model or "") ~= "" and (" · " .. r.model) or "") .. " ", cw - 6)
+  local out = { { { "╭─", "WinSeparator" }, { label, "SetupSoft" },
+    { string.rep("─", math.max(cw - 3 - bone.text.width(label), 0)) .. "╮", "WinSeparator" } } }
+  local spans = { { (r.text:gsub("%s+", " "):gsub("^ ", "")), "Normal" } }
+  if streaming then spans[2] = { "▍", "SetupSky" } end
+  local wrapped = bone.text.wrap(spans, cw - 4)
+  if #wrapped == 0 then wrapped = { {} } end
+  for k = 1, math.min(#wrapped, 4) do
+    out[#out + 1] = append(pad_to(append({ { "│ ", "WinSeparator" } }, wrapped[k]), cw - 2), { { " │", "WinSeparator" } })
+  end
+  local foot = r.ms and (" replied in " .. M.took(r.ms) .. " ") or ""
+  out[#out + 1] = { { "╰" .. string.rep("─", math.max(cw - 3 - bone.text.width(foot), 0)), "WinSeparator" },
+    { foot, "Dim" }, { "─╯", "WinSeparator" } }
+  return out
+end
+
+local function list_row(st, r, on, w, label_w)
+  local body, quiet = on and "Selection" or "Normal", on and "Selection" or "Dim"
+  local line = { { on and " › " or "   ", on and "SetupBrand" or nil } }
+  local rest = w - 3 - label_w
+  if r.preset or r.saved then
+    local name, aside = M.row_parts(r)
+    local loop = M.loop_parts(st, r)
+    line[#line + 1] = { pad(name, label_w), body }
+    if loop then
+      line[#line + 1] = { pad(aside, math.max(rest - bone.text.width(loop) - 4, 1)), quiet }
+      line[#line + 1] = { on and ("‹ " .. loop .. " ›") or ("  " .. loop), on and "Selection" or "SetupSky" }
+    else
+      line[#line + 1] = { bone.text.truncate(aside, math.max(rest, 1)), quiet }
     end
-    para("Bone needs a model to talk to. Any of these works:", "Normal")
-    para("a server on this machine: Ollama, llama.cpp, LM Studio (free, runs locally)", "Normal", "   • ")
-    para("a hosted service with an API key: OpenAI, Anthropic, OpenRouter, DeepSeek", "Normal", "   • ")
-    para("a Claude or ChatGPT plan you already pay for, through its CLI", "Normal", "   • ")
-    out[#out + 1] = ""
-    para("It takes a minute, and /setup brings this back any time.", "Dim")
-    for _, p in ipairs(st.broken or {}) do
-      out[#out + 1] = ""
-      local wrapped = bone.text.wrap({ { "plugin " .. p.name .. " was not loaded: " .. M.plain_error(p.error), "ErrorMsg" } }, w,
-        { first = { { "   " } } })
-      for i = 1, math.min(#wrapped, 3) do
-        out[#out + 1] = wrapped[i]
-      end
+  elseif r.package then
+    local picked = st.picked[r.package.name]
+    line[#line + 1] = { "[", quiet }
+    line[#line + 1] = { picked and "✓" or " ", on and body or "Success" }
+    line[#line + 1] = { "] ", quiet }
+    line[#line + 1] = { pad(r.label, label_w), body }
+    line[#line + 1] = { bone.text.truncate(r.package.description or "", math.max(rest - 4, 1)), quiet }
+  elseif r.action then
+    line[#line + 1] = { r.label, on and body or "SetupBrand" }
+  else
+    local editing = on and st.edit
+    local shown = editing and ((r.key == "key" and string.rep("•", #st.edit) or st.edit) .. "▏")
+      or (r.value ~= "" and r.value or "(empty)")
+    line[#line + 1] = { pad(r.label, label_w), quiet }
+    line[#line + 1] = { bone.text.truncate(shown, math.max(rest, 1)), (r.value == "" and not editing) and quiet or body }
+  end
+  return on and pad_to(line, w, "Selection") or line
+end
+
+local function render(page, ctx)
+  local st, rows = page.st, page.rows
+  local full_w, full_h = math.max(ctx.width, 30), math.max(ctx.height or 24, 12)
+  local w = math.min(full_w - 2, 100)
+  local tw = w - 3
+  local left = math.max(0, math.floor((full_w - w) / 2))
+  local now = bone.now()
+  local spin = SPIN[math.floor(now / 100) % #SPIN + 1]
+  local out, animate = header(page, tw, now)
+  local body, span, foot = {}, {}, {}
+  local function emit(line, a, b)
+    body[#body + 1] = line
+    for _, item in ipairs({ a, b }) do
+      local s = span[item]
+      if s then s[2] = #body else span[item] = { #body, #body } end
     end
-  elseif st.step == "applying" or st.step == "done" then
+  end
+  local function para(text, hl, max)
+    local wrapped = bone.text.wrap({ { text, hl } }, tw)
+    for i = 1, math.min(#wrapped, max) do emit(append({ { "   " } }, wrapped[i])) end
+  end
+  local function note(text, hl, max)
+    local wrapped = bone.text.wrap({ { text, hl } }, tw)
+    for i = 1, math.min(#wrapped, max) do foot[#foot + 1] = append({ { "   " } }, wrapped[i]) end
+  end
+  if st.step == "applying" or st.step == "done" then
+    local ok = st.step == "done" and not st.failed
     for _, e in ipairs(st.log) do
-      local mark = e.state == "active" and { spin .. " ", "Accent" }
-        or e.state == "error" and { "✗ ", "ErrorMsg" } or { "✓ ", "Success" }
-      local hl = e.state == "active" and "Normal" or e.state == "error" and "ErrorMsg" or "Dim"
-      if e.state == "error" then
-        local wrapped = bone.text.wrap({ { e.text, hl } }, w - 1, { first = { { "   " }, mark }, rest = { { "     " } } })
-        for i = 1, math.min(#wrapped, 3) do
-          out[#out + 1] = wrapped[i]
-        end
-      else
-        out[#out + 1] = { { "   " }, mark, { bone.text.truncate(e.text, w - 5), hl } }
+      if not ok or e.state == "error" then
+        local mark = e.state == "active" and { spin .. " ", "SetupSky" }
+          or e.state == "error" and { "✗ ", "ErrorMsg" } or { "✓ ", "Success" }
+        local hl = e.state == "active" and "Normal" or e.state == "error" and "ErrorMsg" or "Dim"
+        local wrapped = bone.text.wrap({ { e.text, hl } }, tw, { first = { mark }, rest = { { "  " } } })
+        for i = 1, math.min(#wrapped, e.state == "error" and 3 or 1) do emit(append({ { "   " } }, wrapped[i])) end
       end
     end
-    if st.step == "done" and st.failed then
-      out[#out + 1] = ""
-      out[#out + 1] = { { "   " }, { "Not working yet.", "MdHeading" } }
-      local said = errors.detail(st.failed, 240)
-      local next_step = errors.next_step(st.failed)
-      if st.form and st.form.login then
-        next_step = "Is the CLI installed and logged in? Run `" .. st.form.login .. "` in a terminal."
-      end
-      for _, text in ipairs({ said, next_step }) do
-        for i, l in ipairs(bone.text.wrap({ { text, "Dim" } }, w - 1, { first = { { "   " } } })) do
-          if i <= 3 then out[#out + 1] = l end
+    if st.step == "applying" then
+      animate = true
+      if st.checking and st.reply then
+        emit("")
+        if st.reply.text == "" then
+          local pos = math.floor(now / 60) % 28 - 4
+          local line = { { "     " } }
+          for x = 1, 20 do
+            local hot = math.abs(x - pos) <= 1
+            line[#line + 1] = { hot and "━" or "─", hot and "SetupSky" or "WinSeparator" }
+          end
+          line[#line + 1] = { "  waiting for " .. ((st.reply.model or "") ~= "" and st.reply.model or st.reply.who), "Dim" }
+          emit(line)
+        else
+          for _, l in ipairs(reply_box(st.reply, math.min(tw, 72), true)) do emit(append({ { "   " } }, l)) end
         end
       end
-      out[#out + 1] = ""
-    elseif st.step == "done" then
-      out[#out + 1] = ""
-      out[#out + 1] = { { "   " }, { "✓ ", "Success" }, { "Bone is ready.", "MdHeading" } }
-      out[#out + 1] = { { "   Try asking", "Dim" } }
+    elseif st.failed then
+      emit("")
+      para(errors.detail(st.failed, 240), "Dim", 3)
+      local next_step = M.next_step(st.failed, st.form)
+      if next_step then para(next_step, "Normal", 3) end
+    else
+      if st.reply and st.reply.text ~= "" then
+        for _, l in ipairs(reply_box(st.reply, math.min(tw, 72))) do emit(append({ { "   " } }, l)) end
+        emit("")
+      end
+      for _, kv in ipairs(M.summary(st)) do
+        emit({ { "   " }, { pad(kv[1], 11), "Dim" }, { bone.text.truncate(kv[2], math.max(tw - 11, 1)), "Normal" } })
+      end
+      emit("")
+      emit({ { "   Try asking", "Dim" } })
       for i, prompt in ipairs(st.first_prompts) do
         local on = i == st.sel
-        out[#out + 1] = {
-          { on and " › " or "   ", on and "Accent" or nil },
-          { bone.text.truncate(prompt, w - 3), on and "Selection" or "Normal" },
-          on and { fill = " ", hl = "Selection" } or nil,
-        }
+        emit(pad_to({ { on and " › " or "   ", on and "SetupBrand" or nil },
+          { bone.text.truncate(prompt, tw), on and "Selection" or "Normal" } }, on and w or 0, "Selection"), i)
       end
-      out[#out + 1] = ""
-    else
-      bone.ui.refresh_in(100)
     end
   else
     local list = rows()
     st.sel = math.max(1, math.min(st.sel, math.max(#list, 1)))
-    if st.step == "packages" then
-      if st.packages_err then
-        out[#out + 1] = { { "   the catalog is not reachable (" .. st.packages_err .. "); /catalog later", "Dim" } }
-      elseif not st.packages then
-        out[#out + 1] = { { "   loading the catalog…", "Dim" } }
-      else
-        out[#out + 1] = { { "   Optional: plugins to add now. Finish skips them; /catalog has them later.", "Dim" } }
-      end
+    if st.step == "provider" and st.detecting then
+      emit({ { "   " }, { spin .. " ", "SetupSky" }, { "looking for CLIs, API keys and servers on this machine…", "Dim" } })
+      emit("")
+      animate = true
     end
     local label_w = 0
     for _, r in ipairs(list) do
-      local label = (r.preset or r.saved) and M.row_parts(r) or r.package and r.label
+      local label = (r.preset or r.saved) and not r.found and M.row_parts(r) or r.package and r.label
         or r.value ~= nil and r.label
-      if label then
-        label_w = math.max(label_w, bone.text.width(label))
-      end
+      if label then label_w = math.max(label_w, bone.text.width(label)) end
     end
-    label_w = label_w + 3
-    local room = math.max(math.min(14, (ctx.height or 24) - 9 - (st.step == "packages" and 2 or 0)), 3)
-    local first = math.max(1, st.sel - room + 1)
-    for i = first, math.min(#list, first + room - 1) do
+    label_w = math.min(label_w + 3, math.floor(w * 0.45))
+    local i = 1
+    while i <= #list do
       local r = list[i]
-      local on = i == st.sel
-      local body, quiet = on and "Selection" or "Normal", on and "Selection" or "Dim"
-      if r.group and (i == first or list[i - 1].group ~= r.group) then
-        out[#out + 1] = { { "   " .. r.group, "Dim" } }
+      if r.group and (i == 1 or list[i - 1].group ~= r.group) then
+        if i > 1 then emit("") end
+        local label = r.group:sub(1, 1):upper() .. r.group:sub(2)
+        emit({ { "   " }, { label, "Dim" },
+          { " " .. string.rep("─", math.max(tw - bone.text.width(label) - 1, 0)), "WinSeparator" } }, i)
       end
-      if r.action and i > 1 then
-        out[#out + 1] = ""
-      end
-      local line = { { on and " › " or "   ", on and "Accent" or nil } }
-      local rest = w - 3 - label_w
-      if r.preset or r.saved then
-        local name, aside = M.row_parts(r)
-        line[#line + 1] = { pad(name, label_w), body }
-        line[#line + 1] = { bone.text.truncate(aside, math.max(rest, 1)), quiet }
-      elseif r.package then
-        local picked = st.picked[r.package.name]
-        line[#line + 1] = { "[", quiet }
-        line[#line + 1] = { picked and "✓" or " ", on and body or "Success" }
-        line[#line + 1] = { "] ", quiet }
-        line[#line + 1] = { pad(r.label, label_w), body }
-        line[#line + 1] = { bone.text.truncate(r.package.description or "", math.max(rest - 4, 1)), quiet }
-      elseif r.action then
-        line[#line + 1] = { r.label, on and body or "Accent" }
+      if r.found then
+        local two = tw >= 64 and list[i + 1] and list[i + 1].found and true or false
+        local cw = tw >= 64 and math.floor((tw - 2) / 2) or math.min(tw, 48)
+        local a = ready_card(st, r, i == st.sel, cw)
+        local b = two and ready_card(st, list[i + 1], i + 1 == st.sel, cw)
+        for k = 1, #a do
+          local line = append({ { "   " } }, a[k])
+          if b then append(append(line, { { "  " } }), b[k]) end
+          emit(line, i, b and i + 1 or nil)
+        end
+        i = i + (b and 2 or 1)
       else
-        local editing = on and st.edit
-        local shown = editing and ((r.key == "key" and string.rep("•", #st.edit) or st.edit) .. "▏")
-          or (r.value ~= "" and r.value or "(empty)")
-        line[#line + 1] = { pad(r.label, label_w), quiet }
-        line[#line + 1] = { bone.text.truncate(shown, math.max(rest, 1)), (r.value == "" and not editing) and quiet or body }
-      end
-      if on then
-        line[#line + 1] = { fill = " ", hl = "Selection" }
-      end
-      out[#out + 1] = line
-      if r.action and i == 1 and #list > 1 then
-        out[#out + 1] = ""
+        if r.action and i > 1 then emit("") end
+        emit(list_row(st, r, i == st.sel, w, label_w), i)
+        if r.action and i == 1 and #list > 1 then emit("") end
+        i = i + 1
       end
     end
-    out[#out + 1] = ""
     local cur = list[st.sel]
-    local about = cur and cur.package and cur.package.description
-    local note = st.note and ((st.note[2] and "error: " or "") .. st.note[1]) or about or (cur and cur.hint) or ""
-    local wrapped = bone.text.wrap({ { note, st.note and st.note[2] and "ErrorMsg" or "Dim" } }, w,
-      { first = { { "   " } } })
-    for i = 1, math.min(#wrapped, 3) do
-      out[#out + 1] = wrapped[i]
+    local text = st.note and st.note[1] or cur and cur.package and cur.package.description or cur and cur.hint
+      or cur and M.loop_hint(st, cur)
+    if text then note(text, st.note and st.note[2] and "ErrorMsg" or "Dim", 3) end
+    if st.step == "provider" then
+      for _, p in ipairs(st.broken or {}) do
+        note("plugin " .. p.name .. " was not loaded: " .. M.plain_error(p.error), "ErrorMsg", 2)
+      end
     end
   end
+  foot[#foot + 1] = ""
   if st.step == "applying" or st.busy then
-    out[#out + 1] = { { "   " }, { spin, "Accent" }, { " working…", "Dim" },
+    foot[#foot + 1] = { { "   " }, { spin, "SetupSky" }, { " working…", "Dim" },
       st.checking and { " · esc skips the check", "Dim" } or nil }
-    bone.ui.refresh_in(100)
+    animate = true
   else
-    out[#out + 1] = hint_line(page.hint())
+    foot[#foot + 1] = hint_line(page.hint())
+  end
+  local avail = math.max(full_h - #out - #foot - 1, 3)
+  if st.scroll_step ~= st.step then st.scroll, st.scroll_step = 0, st.step end
+  local top, s = st.scroll or 0, span[st.sel]
+  if s then
+    if s[1] - 1 < top then top = s[1] - 1 end
+    if s[2] > top + avail then top = s[2] - avail end
+  end
+  top = math.max(0, math.min(top, math.max(#body - avail, 0)))
+  st.scroll = top
+  for k = top + 1, math.min(#body, top + avail) do out[#out + 1] = body[k] end
+  while #out < full_h - #foot do out[#out + 1] = "" end
+  append(out, foot)
+  while #out > full_h do table.remove(out, #out - #foot) end
+  if animate then bone.ui.refresh_in(80) end
+  local margin = string.rep(" ", left)
+  for i, l in ipairs(out) do
+    if type(l) == "string" then
+      out[i] = { { margin .. l } }
+    else
+      table.insert(l, 1, { margin })
+    end
   end
   return out
 end
 
+local FULL = 10000
+
 function M.open(opts)
   opts = opts or {}
+  M.brand_colors()
   local id, paste_event
   local page = M.page(opts, {
     changed = function() if id then bone.ui.update(id, {}) end end,
@@ -920,7 +1272,10 @@ function M.open(opts)
     end,
   })
   local view = bone.ui.windows.setup
-  local spec = view and view(page) or { lines = function(ctx) return render(page, ctx) end, anchor = "prompt" }
+  local spec = view and view(page) or { lines = function(ctx) return render(page, ctx) end }
+  if not spec.anchor then
+    spec.anchor, spec.row, spec.col, spec.width, spec.height = "screen", 0, 0, FULL, FULL
+  end
   spec.on_key = page.on_key
   id = bone.ui.popup(spec)
   paste_event = bone.on("paste", function(ev)

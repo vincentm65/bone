@@ -78,7 +78,9 @@ docs are. [docs/customizing.md](docs/customizing.md) walks through each part.
 
 `/catalog` installs, updates and removes plugins from the
 [bone catalog](https://github.com/vincentm65/bone-catalog), checking every
-file against the catalog's hashes. Nothing is installed by default. A plugin
+file against the catalog's hashes. On a first run, `/setup` offers the
+catalog's recommended plugins, checked for you to keep or skip; nothing else
+is installed by default. A plugin
 is just a folder of Lua in `~/.bone/plugins/`, so writing one is no harder
 than writing your config.
 
