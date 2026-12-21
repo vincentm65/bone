@@ -105,7 +105,7 @@ local function queue_rows()
   local steer = gui and "joins this turn" or "steers this turn"
   local after = gui and "next turn" or "runs next"
   for _, q in ipairs(rows) do
-    q.key = s.session_id .. ":" .. q.id
+    q.key = s.session_id .. ":" .. q.key
     q.status, q.time, q.title = q.mode, "", q.text:gsub("%s+", " ")
     q.detail = s.queue_paused and "paused · r resume" or (q.mode == "steer" and steer or after)
   end
