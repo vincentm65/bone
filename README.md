@@ -86,6 +86,22 @@ than writing your config.
 
 ## Install
 
+Linux and macOS (x64, arm64):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/vincentm65/bone/main/scripts/install.sh | bash
+```
+
+Windows (x64), in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/vincentm65/bone/main/scripts/install.ps1 | iex
+```
+
+This puts the newest release in `~/.local/bin` (`%LOCALAPPDATA%\bone\bin` on
+Windows) and adds Bone to your app menu; `/update` installs new releases the
+same way. Or install with npm:
+
 ```sh
 npm install -g bone-agent   # Linux, macOS (x64, arm64) and Windows (x64)
 bone update                 # later, to update

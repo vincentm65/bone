@@ -7,7 +7,11 @@ end
 local M = {}
 
 local PACKAGE = "bone-agent"
-local COMPARE = "https://api.github.com/repos/vincentm65/bone/compare/v%s...v%s"
+local REPO = "vincentm65/bone"
+local COMPARE = "https://api.github.com/repos/" .. REPO .. "/compare/v%s...v%s"
+local RELEASE = "https://api.github.com/repos/" .. REPO .. "/releases/latest"
+local SCRIPT = "https://raw.githubusercontent.com/" .. REPO .. "/v%s/scripts/%s"
+local GITHUB = { ["Accept"] = "application/vnd.github+json", ["User-Agent"] = "bone" }
 local WINDOWS = package.config:sub(1, 1) == "\\"
 local NPM = WINDOWS and "npm.cmd" or "npm"
 local SPIN = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" }
@@ -16,6 +20,12 @@ local installing = false
 
 local function from_npm()
   return os.getenv("BONE_INSTALL_KIND") == "npm"
+end
+
+local function from_source()
+  local f = io.open((bone.build.source or "") .. "/Cargo.toml", "rb")
+  if f then f:close() end
+  return f ~= nil
 end
 
 local function trim(s)
@@ -51,7 +61,7 @@ local function run(argv, opts, cb)
     if opts.on_line then opts.on_line(l) end
   end
   local ok, err = pcall(bone.job.start, argv, {
-    name = "update", cwd = opts.cwd, lines = true, timeout = opts.timeout or 60 * 60 * 1000,
+    name = "update", cwd = opts.cwd, env = opts.env, lines = true, timeout = opts.timeout or 60 * 60 * 1000,
     on_stdout = line, on_stderr = line,
     on_exit = function(r)
       local out = table.concat(tail, "\n")
@@ -74,19 +84,20 @@ local function each(cmds, cwd, cb)
   step(1)
 end
 
-local function npm_latest(cb)
-  local url = "https://registry.npmjs.org/" .. PACKAGE .. "/latest"
-  bone.http({ url = url, timeout = 10000 }, function(res)
+local function latest_version(cb)
+  local npm = from_npm()
+  local req = npm and { url = "https://registry.npmjs.org/" .. PACKAGE .. "/latest" } or { url = RELEASE, headers = GITHUB }
+  req.timeout = 10000
+  bone.http(req, function(res)
     local ok, v = pcall(bone.json.decode, res and res.status == 200 and res.body or "")
-    local latest = ok and type(v) == "table" and type(v.version) == "string"
-      and v.version:match("^%d+%.%d+%.%d+[%w%.%-+]*$") or nil
+    local tag = ok and type(v) == "table" and (npm and v.version or v.tag_name)
+    local latest = type(tag) == "string" and tag:gsub("^v", ""):match("^%d+%.%d+%.%d+[%w%.%-+]*$") or nil
     cb(latest and not catalog().at_least(bone.version, latest) and latest or nil)
   end)
 end
 
-local function npm_changes(latest, cb)
-  bone.http({ url = COMPARE:format(bone.version, latest), timeout = 10000,
-    headers = { ["Accept"] = "application/vnd.github+json", ["User-Agent"] = "bone" } }, function(res)
+local function release_changes(latest, cb)
+  bone.http({ url = COMPARE:format(bone.version, latest), timeout = 10000, headers = GITHUB }, function(res)
     local ok, v = pcall(bone.json.decode, res and res.status == 200 and res.body or "")
     local changes = {}
     for _, c in ipairs(ok and type(v) == "table" and v.commits or {}) do
@@ -144,16 +155,15 @@ local function find(cb)
       end
     end
     local found = { plugins = plugins, changes = {}, err = not entries and tostring(err or "no answer") or nil }
-    if from_npm() then
-      found.npm = true
-      return npm_latest(function(latest)
+    if from_npm() or not from_source() then
+      return latest_version(function(latest)
         if latest and latest == bone.settings.get("update.installed") then
           found.pending = latest
           return cb(found)
         end
         found.latest = latest
         if not latest then return cb(found) end
-        npm_changes(latest, function(changes)
+        release_changes(latest, function(changes)
           found.changes = changes
           cb(found)
         end)
@@ -253,16 +263,23 @@ local function npm_steps(latest, st)
   }
 end
 
-local function copy_file(from, to)
-  local src, err = io.open(from, "rb")
-  if not src then return false, err end
-  local data = src:read("a")
-  src:close()
-  local dst, werr = io.open(to, "wb")
-  if not dst then return false, werr end
-  dst:write(data)
-  dst:close()
-  return true
+local function release_steps(latest, st)
+  local exe = bone.build.exe or ""
+  local dir, file = exe:match("^(.*)[\\/]([^\\/]+)$")
+  st.program = dir and exe or nil
+  local argv = WINDOWS and { "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
+    "& ([scriptblock]::Create((Invoke-RestMethod $env:BONE_SCRIPT))) -Version $env:BONE_VERSION -Dir $env:BONE_DIR -Name $env:BONE_NAME -NoDesktop" }
+    or { "bash", "-c", "set -o pipefail; curl -fsSL \"$BONE_SCRIPT\" | bash -s -- --version \"$BONE_VERSION\" --dir \"$BONE_DIR\" --name \"$BONE_NAME\" --no-desktop" }
+  local env = { BONE_SCRIPT = SCRIPT:format(latest, WINDOWS and "install.ps1" or "install.sh"),
+    BONE_VERSION = latest, BONE_DIR = dir, BONE_NAME = file and (file:gsub("%.exe$", "")) }
+  return {
+    { text = "Downloading and installing bone " .. latest, fn = function(done, detail)
+      if not dir then return done(false, "bone cannot tell where it is installed; run the install script again") end
+      run(argv, { env = env, on_line = detail }, function(ok, out)
+        done(ok, not ok and (last_lines(out, 4) ~= "" and last_lines(out, 4) or "the install script failed") or nil)
+      end)
+    end },
+  }
 end
 
 local function git_steps(g, st)
@@ -279,7 +296,7 @@ local function git_steps(g, st)
       end },
   }
   local aside
-  if WINDOWS and exe ~= "" then
+  if WINDOWS and in_tree then
     steps[#steps + 1] = { text = "Moving the running bone aside", fn = function(done)
       aside = exe .. ".old"
       os.remove(aside)
@@ -292,8 +309,10 @@ local function git_steps(g, st)
   local name, dir = exe:match("^(.*)[\\/]([^\\/]+)$")
   name, dir = dir, name
   local build = { "cargo", "build", "--release", "--locked", "-p", "bone" }
-  local install = (WINDOWS or in_tree or not name) and build
-    or { g.dir .. "/scripts/install.sh", "--name", name, "--dir", dir }
+  local install = (in_tree or not name) and build
+    or WINDOWS and { "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", g.dir .. "\\scripts\\install.ps1",
+      "-Name", (name:gsub("%.exe$", "")), "-Dir", dir, "-NoDesktop" }
+    or { g.dir .. "/scripts/install.sh", "--name", name, "--dir", dir, "--no-desktop" }
   steps[#steps + 1] = { text = install == build and "Building bone (this takes a few minutes)"
       or "Building and installing bone as " .. home_short(exe),
     fn = function(done, detail)
@@ -301,10 +320,6 @@ local function git_steps(g, st)
         if not ok then
           if aside then os.rename(aside, exe) end
           return done(false, last_lines(out, 4))
-        end
-        if WINDOWS and not in_tree and exe ~= "" then
-          local copied, err = copy_file(g.dir .. "\\target\\release\\bone.exe", exe)
-          if not copied then return done(false, "built, but cannot copy it to " .. exe .. ": " .. tostring(err)) end
         end
         done(true)
       end)
@@ -410,7 +425,7 @@ function M.page(opts, hooks)
     local f = st.found
     local core = st.core and not st.blocked
     if core then
-      steps = f.latest and npm_steps(f.latest, st) or git_steps(f.git, st)
+      steps = f.latest and (from_npm() and npm_steps or release_steps)(f.latest, st) or git_steps(f.git, st)
     end
     local core_steps = #steps
     for _, e in ipairs(f.plugins) do
@@ -532,7 +547,8 @@ end
 function M.title(st)
   local f = st.found or {}
   if st.step == "checking" then
-    return "Checking for updates", "Looking at " .. (from_npm() and "npm" or "git") .. " and the plugin catalog."
+    return "Checking for updates", "Looking at " .. (from_npm() and "npm" or from_source() and "git" or "GitHub releases")
+      .. " and the plugin catalog."
   elseif st.step == "none" then
     if f.pending then
       return "Restart to finish", "A newer bone is installed. Restart now to use it; your chat comes back."
@@ -721,7 +737,7 @@ function M.check()
     if found.pending then
       said[1] = "A newer bone is installed · /update to restart into it"
     end
-    if found.latest and bone.settings.get("update.auto") == true then
+    if found.latest and from_npm() and bone.settings.get("update.auto") == true then
       auto_install(found)
       found.latest, found.changes = nil, {}
     end

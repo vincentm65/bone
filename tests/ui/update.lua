@@ -1,9 +1,9 @@
 local catalog, update = require("bone.catalog"), require("bone.update")
 local index, http, getenv, get = catalog.index, bone.http, os.getenv, bone.settings.get
-local latest, installed = "99.0.0; echo no", nil
+local latest, installed, kind, source = "99.0.0; echo no", nil, "npm", bone.build.source
 catalog.index = function(cb) cb({}) end
 os.getenv = function(name)
-  if name == "BONE_INSTALL_KIND" then return "npm" end
+  if name == "BONE_INSTALL_KIND" then return kind end
   return getenv(name)
 end
 bone.settings.get = function(path)
@@ -13,6 +13,9 @@ end
 bone.http = function(req, cb)
   if req.url:find("registry.npmjs.org", 1, true) then
     return cb({ status = 200, body = bone.json.encode({ version = latest }) })
+  end
+  if req.url:find("/releases/latest", 1, true) then
+    return cb({ status = 200, body = bone.json.encode({ tag_name = "v" .. latest }) })
   end
   cb({ status = 200, body = bone.json.encode({ commits = {
     { commit = { message = "Faster startup\n\nwhy" } },
@@ -43,4 +46,11 @@ eq(p.st.step, "none", "installed but not restarted: not offered again")
 eq((update.title(p.st)), "Restart to finish", "restart title")
 eq(p.rows()[1].label, "Restart now", "restart offered")
 
-catalog.index, bone.http, os.getenv, bone.settings.get = index, http, getenv, get
+kind, installed, latest, bone.build.source = nil, nil, "98.0.0", "/nonexistent/bone"
+eq(select(2, update.title({ step = "checking" })), "Looking at GitHub releases and the plugin catalog.", "a release install checks GitHub releases")
+p = page()
+eq(p.st.step, "ready", "a newer GitHub release is offered")
+eq((update.title(p.st)), "bone 98.0.0 is out", "release offer title, v stripped")
+eq(p.st.found.changes[1], "A new /update page", "release changes")
+
+catalog.index, bone.http, os.getenv, bone.settings.get, bone.build.source = index, http, getenv, get, source
