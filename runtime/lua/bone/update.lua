@@ -604,7 +604,10 @@ local function render(page, ctx)
   local body, foot, at = {}, {}, {}
   local function emit(line) body[#body + 1] = line end
   local function para(text, hl, max)
-    local wrapped = bone.text.wrap({ { text, hl } }, tw)
+    local wrapped = {}
+    for _, l in ipairs(lines_of(text)) do
+      for _, row in ipairs(bone.text.wrap({ { l, hl } }, tw)) do wrapped[#wrapped + 1] = row end
+    end
     for i = 1, math.min(#wrapped, max or 4) do emit(append({ { "   " } }, wrapped[i])) end
   end
   local function section(label)
