@@ -58,9 +58,33 @@ try {
   process.exit(1);
 }
 
+function shadow(from, version) {
+  const base = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'bone-agent', 'node_modules');
+  const dir = path.join(base, version);
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    for (const name of fs.readdirSync(from)) {
+      const src = path.join(from, name);
+      const dest = path.join(dir, name);
+      if (fs.existsSync(dest) && fs.statSync(dest).size === fs.statSync(src).size) continue;
+      fs.copyFileSync(src, `${dest}.part`);
+      fs.renameSync(`${dest}.part`, dest);
+    }
+  } catch {
+    return from;
+  }
+  for (const old of fs.readdirSync(base)) {
+    if (old !== version) fs.rm(path.join(base, old), { recursive: true, force: true }, () => {});
+  }
+  return dir;
+}
+
 const nativeDir = path.dirname(packageJson);
+const binDir = process.platform === 'win32'
+  ? shadow(path.join(nativeDir, 'bin'), require(packageJson).version)
+  : path.join(nativeDir, 'bin');
 const guiExe = process.platform === 'win32' ? 'bone-gui.exe' : 'bone-gui';
-const guiBin = path.join(nativeDir, 'bin', guiExe);
+const guiBin = path.join(binDir, guiExe);
 const gui = args.includes('--gui') || args[0] === 'desktop';
 if (gui && !fs.existsSync(guiBin)) {
   console.error(`This bone-agent install has no desktop GUI (${guiBin}). Try reinstalling bone-agent.`);
@@ -70,6 +94,7 @@ if (gui && !fs.existsSync(guiBin)) {
 if (args[0] === 'desktop') {
   const desktop = require('./desktop');
   const remove = args.includes('--remove');
+  if (args.includes('--refresh') && !desktop.installed()) process.exit(0);
   try {
     console.log(desktop.run(guiBin, path.join(nativeDir, 'share'), require('../package.json').version, remove, args.includes('--refresh')));
   } catch (e) {
@@ -111,7 +136,7 @@ if (gui) {
 }
 
 const exe = process.platform === 'win32' ? 'bone.exe' : 'bone';
-const bin = path.join(nativeDir, 'bin', exe);
+const bin = path.join(binDir, exe);
 const result = spawnSync(bin, args, {
   stdio: 'inherit',
   env: { ...process.env, BONE_INSTALL_KIND: 'npm' }
