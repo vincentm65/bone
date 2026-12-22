@@ -1605,6 +1605,13 @@ local function md_table(b, width, indent)
   return out
 end
 
+for group, link in pairs({
+  MdCodeKeyword = "ShellFlag", MdCodeString = "ShellString", MdCodeNumber = "WarningMsg",
+  MdCodeComment = "ShellComment", MdCodeType = "ShellPath", MdCodeFunction = "Normal",
+}) do
+  bone.hl.set(group, { default = true, link = link })
+end
+
 --- Markdown text to lines, every row prefixed with `indent`.
 function bone.ui.markdown(text, width, indent)
   indent = indent or ""
@@ -1632,9 +1639,10 @@ function bone.ui.markdown(text, width, indent)
       append(out, bone.text.wrap(md_spans(b.spans, "Normal"), width, { first = first, rest = rest, copy = copy }))
     elseif b.kind == "code" then
       local p = { { indent, "Normal" }, { "▎ ", "ToolGutter" } }
-      for _, l in ipairs(b.spans) do
-        local line = {}
-        for _, s in ipairs(l) do
+      local colored = require("bone.code").highlight(b.lang, b.lines)
+      for n, l in ipairs(b.spans) do
+        local line = colored and colored[n] or {}
+        for _, s in ipairs(colored and {} or l) do
           line[#line + 1] = { s.text, "MdCodeBlock" .. (s.color or "") }
         end
         if #line == 0 then

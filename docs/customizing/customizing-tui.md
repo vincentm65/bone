@@ -132,7 +132,8 @@ UserMessage InputBackground InputText InputPrompt InputAdded InputRemoved
 Reasoning ToolName ToolArgs ToolPath ToolSummary ToolOutput
 ToolGutter ToolRunning ToolError DiffAdd DiffDelete ShellProgram ShellPath
 ShellFlag ShellString ShellVariable ShellComment ShellOperator MdHeading
-MdBold MdItalic MdCode MdCodeBlock MdQuote MdBullet MdLink Notice ErrorMsg
+MdBold MdItalic MdCode MdCodeBlock MdCodeKeyword MdCodeString MdCodeNumber
+MdCodeComment MdCodeType MdCodeFunction MdQuote MdBullet MdLink Notice ErrorMsg
 WarningMsg WinSeparator StatusLine StatusLineDim Selection Placeholder
 PopupBorder PopupTitle PanelTitle PanelTitleFocus`. Colorschemes are
 `colors/<name>.lua` in `~/.bone/` or a plugin.

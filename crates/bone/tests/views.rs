@@ -665,3 +665,48 @@ async fn reload_starts_a_fresh_lua_state() {
         "true"
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn code_blocks_are_colored_by_their_language() {
+    let bone = Bone::start().await;
+    let mut tui = bone.tui().await;
+    tui.lua(
+        r#"function groups(lang, code)
+          local out = {}
+          for _, row in ipairs(bone.ui.markdown('```' .. lang .. '\n' .. code .. '\n```', 80)) do
+            for i = 3, #row do
+              if row[i][2] ~= 'MdCodeBlock' then out[#out + 1] = row[i][2]:gsub('MdCode', '') .. '=' .. row[i][1] end
+            end
+          end
+          return table.concat(out, ' ')
+        end"#,
+    );
+    for (lang, code, want) in [
+        (
+            "rust",
+            "fn f<'a>(x: &'a str) { 'c' } // hi",
+            "Keyword=fn String='c' Comment=// hi",
+        ),
+        (
+            "c",
+            "/* one\\ntwo */ return 42;",
+            "Comment=/* one Comment=two */ Keyword=return Number=42",
+        ),
+        (
+            "python",
+            "x = \\\"\\\"\\\"a\\nb\\\"\\\"\\\"\\nprint(x)",
+            "String=\"\"\"a String=b\"\"\" Function=print",
+        ),
+        ("json", "{ \\\"a\\\": true }", "Type=\"a\" Keyword=true"),
+        ("diff", "+new\\n-old", "DiffAdd=+new DiffDelete=-old"),
+        ("bash", "ls -l", "ShellProgram=ls ShellFlag=-l"),
+        ("nope", "return 42", ""),
+        ("", "return 42", ""),
+    ] {
+        assert_eq!(
+            tui.eval(&format!("groups(\"{lang}\", \"{code}\")")),
+            want,
+            "{lang}"
+        );
+    }
+}

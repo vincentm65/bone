@@ -15,7 +15,7 @@ Out of the box the screen is the runtime's standard UI (`runtime/lua/bone/ui/`).
  session title          1.2k in · 40 out │ ~/project   ← statusline
 ```
 
-By default, stretches of tool calls collapse to a summary (for example, "Read 3 files, ran 2 shell commands"); edits and failures stay visible. While a command runs, the summary shows it with its time ("Running 1 shell command · cargo test · 12s"). Press `ctrl+t` for rows or full detail. Individual calls show `◌` while running, `✕` on failure, nothing when done. Shell rows show `$ command`, a non-zero `exit N`, and an output preview. Edits show a short `-`/`+` diff; reads and writes are one line.
+By default, stretches of tool calls collapse to a summary (for example, "Read 3 files, ran 2 shell commands"); edits and failures stay visible. While a command runs, the summary shows it with its time ("Running 1 shell command · cargo test · 12s"). Press `ctrl+t` for rows or full detail. Individual calls show `◌` while running, `✕` on failure, nothing when done. Shell rows show `$ command`, a non-zero `exit N`, and an output preview. Edits show a short `-`/`+` diff; reads and writes are one line. Code blocks that name their language are colored.
 
 There are no editing modes: normally you type into the prompt; focused popups, panels and terminals receive their own keys. Type `/` for commands; a list of matches appears as you type.
 
