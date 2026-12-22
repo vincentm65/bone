@@ -174,7 +174,7 @@ The install scripts add the shortcut themselves; run the script again to put it 
 
 ## Building from source
 
-You need Rust 1.95+ for the default build (1.88+ with `--no-default-features`, which leaves out the desktop app) and a C toolchain (LuaJIT is built from source and compiled into the binary). The install script checks for these first and says how to install whatever is missing.
+You need Rust 1.95+ for the default build (1.88+ with `--no-default-features`, which leaves out the desktop app) and a C toolchain (LuaJIT is built from source and compiled into the binary). The install script checks for these first and says how to install whatever is missing. On Linux the desktop app also needs the libxkbcommon, libxkbcommon-x11 and libxcb libraries, but not their `-dev` packages; without the libraries the install script builds bone without the desktop app and says so.
 
 ```sh
 scripts/install.sh              # builds this checkout, installs ~/.local/bin/bone

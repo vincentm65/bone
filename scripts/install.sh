@@ -118,7 +118,16 @@ download() {
 }
 
 needs() {
-  local missing=""
+  local missing="" lib
+  if [ "$os" = Linux ] && [ "$tui_only" = 0 ] && have cc; then
+    for lib in libxkbcommon.so.0 libxkbcommon-x11.so.0 libxcb.so.1; do
+      case "$(cc -print-file-name="$lib")" in
+        /*) ;;
+        *) tui_only=1 ;;
+      esac
+    done
+    [ "$tui_only" = 0 ] || say "building bone without the desktop app: this machine has no libxkbcommon-x11 (install it and run this again to add the app)"
+  fi
   [ -n "$checkout" ] || have git || missing="$missing
   git: install it with your package manager"
   if ! have cargo; then
@@ -136,10 +145,6 @@ needs() {
   else
     { have cc || have gcc || have clang; } && have make || missing="$missing
   a C compiler and make: sudo apt install build-essential, sudo dnf install gcc make, or sudo pacman -S base-devel"
-    if [ "$tui_only" = 0 ] && ! compgen -G '/usr/lib*/libxkbcommon-x11.so' >/dev/null && ! compgen -G '/usr/lib/*/libxkbcommon-x11.so' >/dev/null; then
-      missing="$missing
-  the desktop app's libraries: sudo apt install libxkbcommon-dev libxkbcommon-x11-dev, sudo dnf install libxkbcommon-devel libxkbcommon-x11-devel, or sudo pacman -S libxkbcommon-x11 (or use --tui-only)"
-    fi
   fi
   [ -z "$missing" ] || die "building bone needs:$missing
 Install them, then run this again. Or leave out --source to download a ready-made bone."
