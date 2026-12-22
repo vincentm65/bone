@@ -11,6 +11,9 @@ b7212e5d fixed most of the High and Medium items; they are listed under
 [Fixed](#fixed) below. What remains was checked by reading the code, not by
 driving the TUI again, so items marked *unverified* need a fresh run.
 
+**Update (2026-12-21):** items 5, 6 and 12 and the Low list were checked again
+in the running TUI.
+
 Most fixes go in the `dev` library (`~/.bone/libraries/dev`); paths below are
 relative to its `lua/bone/`. Line numbers will drift.
 
@@ -36,17 +39,6 @@ went missing from Installed while "Updates: 0" still showed and Settings still
 listed it as on. Refresh the list after an install or update. **dev**
 (`catalog.lua`)
 
-### 6. Slash menu: Tab completes a different row from the one shown first, and Down moves up
-
-The menu is drawn bottom-up, with the closest match next to the prompt and
-the highlight starting there; Tab completes the highlighted row, and Down
-moves it up the screen (`menu.lua`). The selected row (#2a2a2a on #222) is
-almost invisible, so it's hard to tell which row Tab will complete.
-
-Either draw the menu top-down with Down moving down, or keep it bottom-up
-with Down moving down the screen. Make the selected row clearly visible.
-**dev**
-
 ### 8. Relaunch: the resumed turn's state (Rust part)
 
 The TUI side is fixed (see below). *Unverified:* whether a turn interrupted
@@ -64,15 +56,13 @@ adding an unknown model, or mark it "unverified". Strip the `success:` prefix
 and rewrite the hint as "/model to choose another". **dev** (`models.lua`)
 and **Rust** (the claude-code error text)
 
-### 12. Popups overflow at 80x24 and below (unverified)
+### 12. Popups overflow in very small terminals (partly fixed)
 
-At 80x24 the `/?` box was misdrawn: its lower rows shifted by two columns,
-the prompt's `›` and the change counter showed through, and chat text leaked
-past its right border (60x20, 40x15). The `/model` popup's bottom border sat
-on the hint and status rows, hiding "Edit providers…". Several hint bars were
-cut without an ellipsis and lost "esc close": catalog, Providers and settings
-at 40 columns. **dev** (popup placement) and possibly **Rust** (clearing
-under a popup)
+Fixed: `/?`, `/model` and `/settings` fit at 80x24 and 50x18. *Unverified:*
+at 40x15 chat text leaked past the right border of `/?`, and at 40 columns
+the hint bars of catalog, Providers and settings were cut without an ellipsis
+and lost "esc close". **dev** (popup placement) and possibly **Rust**
+(clearing under a popup)
 
 ### 13. Ghost suggestions look like typed text
 
@@ -123,8 +113,6 @@ desktop app's `views.lua` still says "joins this turn". **dev** (`gui`)
 
 ### Low
 
-- **/jobs and /agents are unknown commands**; the tray opens with Down or
-  ctrl+b.
 - **The status line label `cache` is unexplained** (`curr` and `total` are
   now `ctx` and `session`).
 - *Unverified, from the first run:*
@@ -142,11 +130,7 @@ desktop app's `views.lua` still says "joins this turn". **dev** (`gui`)
   - A fork has the same title as its parent; only the ↳ differs.
   - /cd only gives a status line; the folder isn't shown on the chat.
   - /todo with no list prints nothing.
-  - The footer says "thinking" while a shell tool runs, and the running tool
-    row shows no command or timer.
-  - Code blocks have no syntax highlighting, and their `▎` bar (#333) is
-    nearly invisible. Headings are only bold, and long URLs aren't styled and
-    are wrapped mid-word.
+  - Headings are only bold.
   - Low contrast: dim text #666 on #222 (about 2.8:1) is used for hints,
     descriptions, "off" values and the ghost suggestion.
   - Wide characters in the sidebar search push its right border about four
@@ -170,7 +154,10 @@ Fixed in 8491787b and b7212e5d, checked in the code:
   below 50 columns (`ui/sessions.lua`).
 - **5. Esc didn't close the sidebar.** The footer names the keys; esc clears
   the search, then returns to the prompt, and closes a floating sidebar;
-  ctrl+o closes it when focused.
+  ctrl+o closes it, wherever the keys are.
+- **6. The slash menu ran bottom-up with a faint highlight.** It runs top-down,
+  Down moves down, and the selected row has a `›` and a lighter background
+  (`menu.lua`).
 - **7. Aliases as separate slash rows, unsorted.** One ranked row per command,
   aliases dimmed after it (`menu.lua`).
 - **8. Relaunch opened a blank chat (TUI side).** Enter on an empty prompt
@@ -185,10 +172,12 @@ Fixed in 8491787b and b7212e5d, checked in the code:
   `d`/`del` deletes after a y/n.
 - **21. Queued messages turned into one batch (TUI).** Each queued message
   says "steers this turn" or "runs next", and can be switched.
-- **Low:** the End key, M-b/M-f by word, ctrl+u on a multi-line draft, the
-  update popup's stray cursor, the catalog's "Available" heading, `/exit` (an
-  alias of `/quit`), and probably ctrl+b opening the tray and the failure mark
-  on a collapsed failed card.
+- **Low:** `/jobs` and `/agents`, the command and time on a running tool row,
+  code colors, a visible code bar, links that open on a click, the End key,
+  M-b/M-f by word, ctrl+u on a multi-line draft, the update popup's stray
+  cursor, the catalog's "Available" heading, `/exit` (an alias of `/quit`), and
+  probably ctrl+b opening the tray and the failure mark on a collapsed failed
+  card.
 
 ## Works
 
