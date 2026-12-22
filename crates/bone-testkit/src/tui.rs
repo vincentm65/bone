@@ -154,7 +154,11 @@ impl Tui {
     }
 
     pub async fn settle(&mut self) {
-        self.ui.settle(Duration::from_millis(20)).await;
+        self.settle_for(Duration::from_millis(20)).await;
+    }
+
+    pub async fn settle_for(&mut self, quiet: Duration) {
+        self.ui.settle(quiet).await;
     }
 
     pub async fn wait_until(&mut self, what: &str, pred: impl Fn(&str) -> bool) -> String {

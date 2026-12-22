@@ -230,12 +230,12 @@ async fn streamed_draws(tui_lua: &str) -> (i64, i64, i64) {
     let deltas = 40;
     for n in 1..=deltas {
         feed.text(&format!("token-{n} "));
-        tui.settle().await;
+        tui.settle_for(std::time::Duration::from_millis(2)).await;
         tui.screen();
     }
     tui.wait_text(&format!("token-{deltas}")).await;
     let renders = tui.eval("RENDERS").parse::<i64>().unwrap() - before;
-    let windows = 3 + started.elapsed().as_millis() as i64 / 50;
+    let windows = 3 + started.elapsed().as_millis() as i64 / 16;
     feed.finish();
     (renders, windows, deltas)
 }

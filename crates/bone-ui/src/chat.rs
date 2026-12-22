@@ -153,7 +153,7 @@ pub struct ChatBuffer<L> {
 }
 
 const LIVE_MAX: usize = 64 * 1024;
-const STREAM_EVERY: std::time::Duration = std::time::Duration::from_millis(50);
+const STREAM_EVERY: std::time::Duration = std::time::Duration::from_millis(16);
 
 #[derive(Debug, Default, Clone)]
 struct ToolMeta {
