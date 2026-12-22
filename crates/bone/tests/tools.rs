@@ -405,7 +405,7 @@ end }
     let mut tui = bone.tui_sized(60, 30).await;
     let state = |screen: &str, text: &str| -> Option<&'static str> {
         screen.lines().find_map(|l| {
-            if l == format!("  ◌ {text}") || l == format!("  · {text}") {
+            if l.starts_with(&format!("  ◌ {text}")) || l.starts_with(&format!("  · {text}")) {
                 Some("running")
             } else if l == format!("    {text}") {
                 Some("done")
@@ -417,13 +417,15 @@ end }
 
     tui.send("go");
     tui.wait_until("a running read", |s| {
-        state(s, "Read 1 file") == Some("running")
+        state(s, "Reading 1 file") == Some("running")
     })
     .await;
     release(&bone, "g0");
     let both = "Read 1 file, ran 1 shell command";
-    tui.wait_until("a running shell", |s| state(s, both) == Some("running"))
-        .await;
+    tui.wait_until("a running shell", |s| {
+        state(s, "Read 1 file, running 1 shell command · ") == Some("running")
+    })
+    .await;
     release(&bone, "g1");
     tui.wait_until("a finished group", |s| {
         state(s, both) == Some("done") && s.contains("First done.")
@@ -432,8 +434,8 @@ end }
 
     tui.send("more");
     let three = "Ran 3 shell commands";
-    tui.wait_until("three running shells", |s| {
-        state(s, three) == Some("running")
+    tui.wait_until("the first of three shells", |s| {
+        state(s, "Running 1 shell command · ") == Some("running")
     })
     .await;
     let finished = "(function() local n = 0 for _, i in ipairs(bone.chat.items({ kind = 'tool' })) do if i.done then n = n + 1 end end return n end)()";
@@ -441,8 +443,9 @@ end }
     for (gate, done) in [("gc", 3), ("gd", 4)] {
         release(&bone, gate);
         tui.wait_lua(&format!("{finished} == {done}")).await;
-        let screen = tui.screen();
-        assert_eq!(state(&screen, three), Some("running"), "{screen}");
+        let running = format!("Running 1 shell command, ran {} · ", done - 2);
+        tui.wait_until(&running, |s| state(s, &running) == Some("running"))
+            .await;
     }
     release(&bone, "ge");
     tui.wait_until("three finished shells", |s| {
@@ -908,14 +911,18 @@ async fn the_summary_types_out_on_the_clock_and_finishes_without_retyping() {
     assert_eq!(summary_row(&tui.screen()), "R");
     let scheduled = tui.eval("table.concat(refreshes, ',')");
     assert!(scheduled.split(',').any(|ms| ms == "12"), "{scheduled}");
-    assert_eq!(advance(&mut tui, 24).await, "Ran");
-    assert_eq!(advance(&mut tui, 1000).await, "Ran 1 shell command");
+    assert_eq!(advance(&mut tui, 24).await, "Run");
+    let row = advance(&mut tui, 1000).await;
+    assert!(row.starts_with("Running 1 shell command · "), "{row}");
 
     release(&bone, "g1");
     tui.wait_lua("#bone.chat.items({ kind = 'tool' }) == 2")
         .await;
-    assert_eq!(advance(&mut tui, 0).await, "Ran 2");
-    assert_eq!(advance(&mut tui, 1000).await, "Ran 2 shell commands");
+    let row = advance(&mut tui, 1000).await;
+    assert!(
+        row.starts_with("Running 1 shell command, ran 1 · "),
+        "{row}"
+    );
 
     release(&bone, "g2");
     tui.wait_text("Done.").await;

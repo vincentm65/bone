@@ -254,7 +254,7 @@ async fn lua_popups_take_the_keyboard() {
     assert!(!tui.screen().contains("BR"));
 
     tui.send("go");
-    tui.wait_text("Ran 1 shell command").await;
+    tui.wait_text("Running 1 shell command").await;
     tui.lua("bone.ui.popup({ lines = { 'busy' }, keys = {} })");
     assert_eq!(tui.context(), "popup");
     tui.press("ctrl+c");

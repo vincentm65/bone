@@ -1019,9 +1019,16 @@ local function own_phrase(t, width)
   return s, type(many) == "string" and many:find("%d", 1, true) and many or nil
 end
 
+local function live(t, ctx)
+  local job = t.done and jobs.of(t)
+  return (not t.done and not halted(t, ctx)) or (job and jobs.state(job) == "running") or false
+end
+
 local function summary(calls, ctx)
   local width = ctx.width
   local order, seen = {}, {}
+  local running
+  local shells = 0
   local function bump(key, phrase, unique)
     local s = seen[key]
     if not s then
@@ -1030,6 +1037,7 @@ local function summary(calls, ctx)
       order[#order + 1] = s
     end
     s.calls = s.calls + 1
+    s.running = s.running or running
     if unique then
       if not s.unique[unique] then
         s.unique[unique] = true
@@ -1040,6 +1048,7 @@ local function summary(calls, ctx)
     end
   end
   for _, t in ipairs(calls) do
+    running = live(t, ctx)
     local own, many = own_phrase(t, width)
     if own then
       bump(many and "many:" .. many or "own:" .. own, function(n, calls)
@@ -1047,13 +1056,13 @@ local function summary(calls, ctx)
         return own .. (calls > 1 and " " .. calls .. " times" or "")
       end, many and own or nil)
     elseif t.name == "read_file" then
-      bump("read", function(n) return "read " .. td.plural(n, "file") end, arg(t, "path") or t.id)
+      bump("read", function(n, _, on) return (on and "reading " or "read ") .. td.plural(n, "file") end, arg(t, "path") or t.id)
     elseif t.name == "write_file" then
-      bump("write", function(n) return "wrote " .. td.plural(n, "file") end, arg(t, "path") or t.id)
+      bump("write", function(n, _, on) return (on and "writing " or "wrote ") .. td.plural(n, "file") end, arg(t, "path") or t.id)
     elseif t.name == "edit_file" then
-      bump("edit", function(n)
+      bump("edit", function(n, _, on)
         local path = arg(t, "path")
-        return "edited " .. (n == 1 and path and bone.util.short_path(path, 48) or td.plural(n, "file"))
+        return (on and "editing " or "edited ") .. (n == 1 and path and bone.util.short_path(path, 48) or td.plural(n, "file"))
       end, arg(t, "path") or t.id)
       local s = seen.edit
       if not s.counted then
@@ -1067,7 +1076,11 @@ local function summary(calls, ctx)
         end
       end
     elseif t.name == "shell" then
-      bump("shell", function(n) return "ran " .. td.plural(n, "shell command") end)
+      if running then shells = shells + 1 end
+      bump("shell", function(n)
+        if shells == 0 then return "ran " .. td.plural(n, "shell command") end
+        return "running " .. td.plural(shells, "shell command") .. (n > shells and ", ran " .. n - shells or "")
+      end)
     else
       bump("tool:" .. t.name, function(n)
         return td.phrase(t.name, t.arguments, n, not t.done and not halted(t, ctx), #order > 1)
@@ -1077,12 +1090,12 @@ local function summary(calls, ctx)
   local parts, tail = {}, {}
   for _, s in ipairs(order) do
     if s ~= seen.edit then
-      parts[#parts + 1] = s.phrase(s.n, s.calls)
+      parts[#parts + 1] = s.phrase(s.n, s.calls, s.running)
     end
   end
   local edit = seen.edit
   if edit and edit.n > 0 then
-    parts[#parts + 1] = edit.phrase(edit.n)
+    parts[#parts + 1] = edit.phrase(edit.n, edit.calls, edit.running)
     if edit.plus + edit.minus > 0 then
       tail = amounts(edit.plus, edit.minus)
       tail.plain = " (+" .. edit.plus .. " −" .. edit.minus .. ")"
@@ -1129,6 +1142,7 @@ local function typed(id, text, running)
   local now = bone.now()
   local st = typing[id] or { shown = running and "" or text, at = now }
   typing[id] = st
+  if not running then st.shown = text end
   if st.shown ~= text then
     local want, have = chars(text), chars(st.shown)
     local keep = 0
@@ -1167,18 +1181,22 @@ local function summary_view(item, ctx)
       stretch[#stretch + 1] = t
     end
   end
-  local running = {}
+  local running, started, oldest = {}, {}, nil
   for _, t in ipairs(stretch) do
-    local job = t.done and jobs.of(t)
-    if (not t.done and not halted(t, ctx)) or (job and jobs.state(job) == "running") then
+    local on = live(t, ctx)
+    if not on or t.done or t.started_at or not oldest then started[#started + 1] = t end
+    if on then
       running[#running + 1] = t
+      oldest = oldest or not t.done and t
     end
   end
   local out = starts("tool", ctx)
-  local all = summary(stretch, ctx)
+  local all = summary(started, ctx)
   local text = {}
   for i, sp in ipairs(all) do text[i] = sp[1] end
-  local left = #typed(tool_key(item), table.concat(text), #running > 0)
+  text = table.concat(text)
+  local left = #typed(tool_key(item), text, #running > 0)
+  local current = left == #text and (oldest or running[1])
   local spans = {}
   for _, sp in ipairs(all) do
     if left <= 0 then break end
@@ -1186,6 +1204,16 @@ local function summary_view(item, ctx)
     left = left - #sp[1]
   end
   if #spans == 0 then spans[1] = { "", "ToolArgs" } end
+  if current then
+    local command = current.name == "shell" and (arg(current, "command") or td.shell_action(current.arguments))
+    local time = elapsed(current)
+    time = time and " · " .. time or ""
+    local room = ctx.width - 7 - spans_width(spans) - bone.text.width(time)
+    if command and room >= 8 then
+      spans[#spans + 1] = { " · " .. bone.text.truncate(trim(command):gsub("%s+", " "), room), "Dim" }
+    end
+    if time ~= "" then spans[#spans + 1] = { time, "Dim" } end
+  end
   local mark = #running > 0 and { "  " .. running_mark(item) .. " ", "ToolRunning" } or { "    ", "Normal" }
   append(out, wrap(spans, ctx.width, { first = { mark }, rest = { { "    ", "Normal" } } }))
   if toggled[tool_key(item)] then
