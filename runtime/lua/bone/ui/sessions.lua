@@ -853,7 +853,6 @@ end
 
 function M.open()
   if panel and panel:is_open() then
-    if not state.parked and not has_keys() then return panel:focus() end
     local parked = state.parked
     panel:close()
     if not parked then return end

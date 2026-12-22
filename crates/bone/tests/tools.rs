@@ -1206,7 +1206,7 @@ async fn the_standard_ui_shows_what_waits_for_you() {
     assert_eq!(state(&mut tui, &first), "unread");
     assert_eq!(state(&mut tui, &second), "nil");
 
-    tui.press("ctrl+o");
+    tui.press("ctrl+o ctrl+o");
     tui.wait_lua("bone.ui.panel.focused() == 'sessions'").await;
     let screen = tui
         .wait_until("the first chat marked Done", |s| {

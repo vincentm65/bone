@@ -332,12 +332,13 @@ async fn sidebar_search_opens_a_chat_and_keeps_its_state() {
 
     b.send("/new");
     b.wait_lua("bone.chat.session().new == true").await;
-    b.press("ctrl+o");
+    b.click("panel:sessions");
     b.wait_lua("bone.ui.panel.focused() == 'sessions'").await;
     b.click("prompt");
     b.wait_lua("bone.ui.panel.focused() == nil").await;
     assert_eq!(b.context(), "main");
-    b.press("ctrl+o tab tab");
+    b.click("panel:sessions");
+    b.press("tab tab");
     b.click("prompt");
     b.wait_lua("bone.ui.panel.focused() == nil").await;
     assert!(
@@ -346,7 +347,10 @@ async fn sidebar_search_opens_a_chat_and_keeps_its_state() {
         b.screen()
     );
 
-    b.press("ctrl+o ctrl+o ctrl+o");
+    b.press("ctrl+o");
+    b.wait_lua("bone.ui.panel.get('sessions') == nil").await;
+    assert_eq!(b.context(), "main");
+    b.press("ctrl+o");
     let side = wait_sidebar(&mut b, "a fresh sidebar", |s| {
         s.contains("second chat") && s.contains("⌕ search")
     })
@@ -573,7 +577,7 @@ async fn sidebar_background_fills_both_tabs() {
         assert_sidebar_painted(&mut tui, "chats, focused").await;
         tui.press("escape");
         assert_sidebar_painted(&mut tui, "chats, unfocused").await;
-        tui.press("ctrl+o tab");
+        tui.press("ctrl+o ctrl+o tab");
         tui.wait_text("nothing running in the background").await;
         assert_sidebar_painted(&mut tui, "processes, focused").await;
         tui.press("escape");
