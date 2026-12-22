@@ -710,3 +710,33 @@ async fn code_blocks_are_colored_by_their_language() {
         );
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn clicking_a_link_opens_all_of_it() {
+    let long =
+        "https://example.com/a/very/long/path/that/keeps/going/until/it/wraps/at/the/edge.html";
+    let bone = Bone::setup()
+        .reply(Reply::text(&format!(
+            "See {long}. Or [the guide](https://example.com/guide) now."
+        )))
+        .start()
+        .await;
+    let mut tui = bone.tui_sized(60, 20).await;
+    tui.lua(
+        "os.getenv = function() end
+         bone.job.start = function(cmd) opened = cmd[#cmd] end",
+    );
+    tui.send("go");
+    tui.wait_text("Worked for").await;
+    for (text, want) in [
+        ("example.com/a/very", long),
+        ("edge.html", long),
+        ("the guide", "https://example.com/guide"),
+        ("See", "nil"),
+    ] {
+        tui.lua("opened = nil");
+        tui.click_text(text);
+        tui.settle().await;
+        assert_eq!(tui.eval("tostring(opened)"), want, "{}", tui.screen());
+    }
+}

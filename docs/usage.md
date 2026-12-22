@@ -48,6 +48,7 @@ These come from `runtime/tui/defaults.lua`; change them in `~/.bone/tui.lua`.
 | `pageup` / `pagedown`, `shift+up` / `shift+down`, mouse wheel | scroll the session |
 | `ctrl+home` / `ctrl+end` | top / bottom (bottom keeps following new output) |
 | mouse drag | highlight text; releasing copies it to the clipboard (through tmux when inside it, else OSC 52, plus `pbcopy` on macOS and `wl-copy`/`xclip` locally). In the chat, the copy is the text alone: no gutters, quote and code bars or indents, bullets as `- `, and lines the screen wrapped joined again. `bone.o.mouse = false` in `tui.lua` hands the mouse back to the terminal |
+| click a link in a reply | open it in the browser, the whole address even when it wraps; over SSH, or when no browser opens, it is copied instead |
 | `ctrl+left` / `ctrl+right`, `alt+left` / `alt+right` | move by word |
 | `ctrl+a` / `ctrl+e`, `home` / `end` | start / end of line |
 | `ctrl+w`, `alt+backspace` | delete the word before the cursor |

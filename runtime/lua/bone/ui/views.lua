@@ -86,6 +86,14 @@ bone.hl.set("MdCodeBar", { default = true, link = "Dim" })
 local URL = "https?://[^%s<>\"'`]+"
 local CHAR = "[%z\1-\127\194-\244][\128-\191]*"
 
+local function clean_url(url)
+  while url:find("[%.,;:!%?%]]$")
+    or url:sub(-1) == ")" and select(2, url:gsub("%)", "")) > select(2, url:gsub("%(", "")) do
+    url = url:sub(1, -2)
+  end
+  return url
+end
+
 local function link_urls(spans)
   local out = {}
   for _, sp in ipairs(spans) do
@@ -94,11 +102,7 @@ local function link_urls(spans)
       while true do
         local from, to = text:find(URL, at)
         if not from then break end
-        local url = text:sub(from, to)
-        while url:find("[%.,;:!%?%]]$")
-          or url:sub(-1) == ")" and select(2, url:gsub("%)", "")) > select(2, url:gsub("%(", "")) do
-          url = url:sub(1, -2)
-        end
+        local url = clean_url(text:sub(from, to))
         if from > at then out[#out + 1] = { text:sub(at, from - 1), group } end
         out[#out + 1] = { url, "MdLink" }
         at = from + #url
@@ -296,7 +300,10 @@ function views.reasoning(item, ctx)
   end))
 end
 
+local chat_width
+
 function views.assistant(item, ctx)
+  if ctx.region == "chat" then chat_width = ctx.width end
   local out = starts("assistant", ctx)
   local text = trim(item.text)
   if text == "" then
@@ -1311,6 +1318,62 @@ function views.tool(item, ctx)
   return render_tool(item, ctx, full)
 end
 
+local function link_at(item, index, line, col)
+  local rows = views.assistant(item, { width = chat_width or 80, prev = index > 1 })
+  if not rows[line] then return nil end
+  local first = line
+  while first > 1 and rows[first].copy and rows[first].copy.join do first = first - 1 end
+  local text, at, group = "", nil, nil
+  for n = first, #rows do
+    local copy = rows[n].copy or {}
+    if n > first then
+      if not copy.join then break end
+      text = text .. copy.join
+    end
+    local x, skip = 0, copy.skip or 0
+    for _, sp in ipairs(rows[n]) do
+      for c in sp[1]:gmatch(CHAR) do
+        local w = bone.text.width(c)
+        if x >= skip then
+          if n == line and col > x and col <= x + w then at, group = #text + 1, sp[2] end
+          text = text .. c
+        end
+        x = x + w
+      end
+    end
+  end
+  if not at then return nil end
+  local from, to = text:find(URL)
+  while from do
+    local url = clean_url(text:sub(from, to))
+    if at >= from and at < from + #url then
+      local _, last = item.text:find(url, 1, true)
+      local after = last and item.text:sub(last + 1):gsub("^[%.,;:!%?%)%]%*_]+", "")
+      return after and (after == "" or after:find("^[%s<>\"'`|%(]")) and url or nil
+    end
+    from, to = text:find(URL, to + 1)
+  end
+  return group == "MdLink" and text:match("^[^<>]*<(https?://[^>]+)>", at) or nil
+end
+
+local function open_url(url)
+  local function copy(why)
+    bone.clipboard.copy(url)
+    bone.notify(why .. "link copied")
+  end
+  if os.getenv("SSH_CONNECTION") then return copy("") end
+  local system = require("bone.keylabel").os()
+  local command = system == "macos" and { "open", url }
+    or system == "windows" and { "rundll32", "url.dll,FileProtocolHandler", url }
+    or { "setsid", "--fork", "--wait", "xdg-open", url }
+  bone.job.start(command, {
+    name = "open link",
+    on_exit = function(r)
+      if r.error or r.code and r.code ~= 0 then copy("could not open a browser · ") end
+    end,
+  })
+end
+
 local press
 bone.on("mouse", function(ev)
   local down = press
@@ -1321,6 +1384,11 @@ bone.on("mouse", function(ev)
     return
   end
   local item = bone.chat.item(ev.index)
+  if item and item.kind == "assistant" and ev.region == "chat" then
+    local url = link_at(item, ev.index, ev.line, ev.col)
+    if url then open_url(url) end
+    return
+  end
   if not item or not (item.kind == "tool" or item.kind == "user" and item.source) then return end
   if item.kind == "tool" and (ev.line or 1) <= 2 and require("bone.agents").for_call(item.id) then
     return

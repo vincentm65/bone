@@ -132,6 +132,7 @@ M.KEYS = {
       return keylabel.binding("zoom_in") .. " / " .. keylabel.binding("zoom_out") .. " / " .. keylabel.binding("zoom_reset")
     end },
   { "mouse drag", "select text; release to copy to the clipboard", "Reading", tui_only = true },
+  { "click a link", "open it in the browser (over SSH, copy it)", "Reading", tui_only = true },
   { "ctrl+c", "copy selected text", "Reading", action = "copy", gui_only = true },
   { "down", "focus queued messages, sub-agents and shell jobs", "Tray", context = "on an empty prompt" },
   { "up", "edit the last queued message", "Tray", context = "on an empty prompt" },
