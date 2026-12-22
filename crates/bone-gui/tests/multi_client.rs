@@ -95,6 +95,30 @@ async fn both_clients_drive_one_session() {
     assert!(second.contains("hello from tui"), "{second}");
 }
 
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_running_command_shows_what_it_is_for() {
+    let bone = base()
+        .reply(Reply::call(
+            "shell",
+            json!({
+                "command": "until [ -e gate ]; do sleep 0.02; done",
+                "description": "Checking all files",
+            }),
+        ))
+        .reply(Reply::text("all done"))
+        .start()
+        .await;
+    let mut gui = bone.gui().await;
+    gui.send("go");
+    let screen = gui.wait_text("Checking all files").await;
+    assert!(!screen.contains("until ["), "{screen}");
+    std::fs::write(bone.work_path("gate"), "").unwrap();
+    let screen = gui.wait_text("until [").await;
+    assert!(!screen.contains("Checking all files"), "{screen}");
+    finished(&mut gui, "all done").await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn events_arrive_in_order() {
     let bone = base()

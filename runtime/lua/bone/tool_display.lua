@@ -298,6 +298,11 @@ function M.shell_action(args)
   return type(action) == "string" and action ~= "run" and action .. (args.id and " " .. tostring(args.id) or "") or nil
 end
 
+function M.shell_goal(args)
+  local goal = type(args) == "table" and args.description
+  return type(goal) == "string" and goal:find("%S") and oneline(goal) or nil
+end
+
 function M.plural(n, noun)
   return n .. " " .. noun .. (n == 1 and "" or "s")
 end

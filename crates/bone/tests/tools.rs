@@ -456,6 +456,48 @@ end }
     assert_eq!(state(&screen, both), Some("done"), "{screen}");
 }
 
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_running_command_shows_what_it_is_for() {
+    let bone = Bone::setup()
+        .reply(
+            Reply::call(
+                "shell",
+                json!({"command": hold("g1"), "description": "Checking all\nfiles"}),
+            )
+            .and_call(
+                "shell",
+                json!({"command": hold("g2"), "description": "Slicing the video ".repeat(9)}),
+            )
+            .and_call("shell", json!({"command": hold("g3"), "description": " "})),
+        )
+        .reply(Reply::text("All done."))
+        .start()
+        .await;
+    let mut tui = bone.tui_sized(60, 20).await;
+    tui.send("go");
+    let screen = tui.wait_text(" Checking all files").await;
+    assert!(!screen.contains("until ["), "{screen}");
+    assert!(!screen.contains("shell command"), "{screen}");
+    release(&bone, "g1");
+    let screen = tui
+        .wait_until("the second goal, cut to one row", |s| {
+            s.contains(" Slicing the video Slicing the video") && s.contains('…')
+        })
+        .await;
+    assert_eq!(
+        screen.lines().filter(|l| l.contains("Slicing")).count(),
+        1,
+        "{screen}"
+    );
+    release(&bone, "g2");
+    tui.wait_text("Running 1 shell command, ran 2 · until [")
+        .await;
+    release(&bone, "g3");
+    tui.wait_text("All done.").await;
+    tui.wait_text("Ran 3 shell commands").await;
+}
+
 fn item_json(tui: &mut Tui, full: bool) -> serde_json::Value {
     let text = tui.eval(&format!(
         "bone.json.encode(bone.chat.items({{ kind = 'tool', full = {full} }})[1])"

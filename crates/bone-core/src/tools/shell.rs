@@ -60,6 +60,7 @@ impl Shell {
                 "properties": {
                     "action": { "type": "string", "enum": ["run", "start", "list", "status", "read", "wait", "kill", "write", "close_stdin"], "description": "run (default), start, or a job-management action." },
                     "command": { "type": "string", "description": format!("The {} command for run or start.", bone_lua::sys::shell_name()) },
+                    "description": { "type": "string", "description": "What the command is for, in a few plain words the user sees while it runs, such as \"Running the tests\" or \"Checking all files in the project\"." },
                     "mode": { "type": "string", "enum": ["wait", "start"], "description": "wait (default) for a foreground command, or start and return a job id immediately." },
                     "background": { "type": "boolean", "description": "Compatibility alias for mode=start." },
                     "id": { "type": "string", "description": "Job id for status, read, wait, kill, write, or close_stdin." },

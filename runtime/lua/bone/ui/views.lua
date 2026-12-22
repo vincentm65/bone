@@ -1198,7 +1198,8 @@ local function summary_view(item, ctx)
     end
   end
   local out = starts("tool", ctx)
-  local all = summary(started, ctx)
+  local goal = oldest and oldest.name == "shell" and td.shell_goal(oldest.arguments)
+  local all = goal and { { bone.text.truncate(goal, math.max(ctx.width - 17, 8)), "ToolArgs" } } or summary(started, ctx)
   local text = {}
   for i, sp in ipairs(all) do text[i] = sp[1] end
   text = table.concat(text)
@@ -1212,7 +1213,7 @@ local function summary_view(item, ctx)
   end
   if #spans == 0 then spans[1] = { "", "ToolArgs" } end
   if current then
-    local command = current.name == "shell" and (arg(current, "command") or td.shell_action(current.arguments))
+    local command = not goal and current.name == "shell" and (arg(current, "command") or td.shell_action(current.arguments))
     local time = elapsed(current)
     time = time and " · " .. time or ""
     local room = ctx.width - 7 - spans_width(spans) - bone.text.width(time)

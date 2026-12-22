@@ -726,7 +726,7 @@ local function summary_nodes(item, width)
       stretch[#stretch + 1] = t
     end
   end
-  local running, ms, live = false, 0, 0
+  local running, ms, live, current = false, 0, 0, nil
   for _, t in ipairs(stretch) do
     local job = t.done and jobs.of(t)
     if job and jobs.state(job) == "running" then
@@ -737,6 +737,7 @@ local function summary_nodes(item, width)
       started[tool_key(t)] = nil
     else
       running = true
+      current = current or t
       live = math.max(live, running_for(t, item))
     end
   end
@@ -744,6 +745,11 @@ local function summary_nodes(item, width)
   local open = toggled[run_key(item)]
   local meta = {}
   local secs = running and math.floor(ms / 1000 + live) or ms / 1000
+  local goal = current and current.name == "shell" and td.shell_goal(args_of(current))
+  if goal then
+    spans, failed = { { text = goal, hl = "ToolArgs" } }, 0
+    secs = math.floor(running_for(current, item))
+  end
   if (running and secs >= 1) or (not running and ms >= 100) then
     meta[#meta + 1] = { text = bone.util.duration(secs), hl = "Dim", font = "mono" }
   end
