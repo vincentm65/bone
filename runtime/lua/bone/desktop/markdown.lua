@@ -209,10 +209,11 @@ local function paragraphs(text, group, id, width, redraw, images)
       add({ spans = M.spans(b.spans, "MdQuote"), indent = 14, gap = 4, prose = true })
     elseif k == "code" then
       local body = {}
+      local colored = require("bone.code").highlight(b.lang, b.lines or {})
       for n, l in ipairs(b.spans or {}) do
         if n > 1 then body[#body + 1] = { text = "\n", hl = "MdCodeBlock" } end
-        for _, s in ipairs(l) do
-          body[#body + 1] = { text = s.text, hl = "MdCodeBlock", color = s.color }
+        for _, s in ipairs(colored and colored[n] or l) do
+          body[#body + 1] = { text = s.text or s[1], hl = s[2] or "MdCodeBlock", color = s.color }
         end
       end
       if #body == 0 then body[1] = { text = "", hl = "MdCodeBlock" } end

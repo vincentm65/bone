@@ -585,6 +585,45 @@ async fn a_view_node_is_wrapped_rich_text() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn code_blocks_are_colored_by_their_language() {
+    let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut g = gui(config.path(), work.path()).await;
+    g.frame();
+    g.gui
+        .run_lua(
+            "t",
+            r#"function groups(lang, code)
+              local out = {}
+              local text = "```" .. lang .. "\n" .. code .. "\n```"
+              for _, s in ipairs(require("bone.desktop.markdown").nodes(text)[1][1].spans) do
+                out[#out + 1] = s.hl:gsub("MdCode", "") .. "=" .. s.text:gsub("\n", "/")
+              end
+              return table.concat(out, "|")
+            end"#,
+        )
+        .unwrap();
+    for (lang, want) in [
+        (
+            "lua",
+            "Keyword=return|Block= |Number=42|Block= |Comment=-- hi|Block=/|Function=f|Block=()",
+        ),
+        ("nope", "Block=return 42 -- hi|Block=/|Block=f()"),
+        ("", "Block=return 42 -- hi|Block=/|Block=f()"),
+    ] {
+        let got = g
+            .gui
+            .eval(&format!("groups('{lang}', 'return 42 -- hi\\nf()')"))
+            .unwrap();
+        assert_eq!(got, want, "{lang}");
+    }
+    let (keyword, plain) = (
+        g.gui.eval("bone.hl.get('MdCodeKeyword').fg").unwrap(),
+        g.gui.eval("bone.hl.get('MdCodeBlock').fg").unwrap(),
+    );
+    assert_ne!(keyword, plain, "a keyword stands out");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_standard_library() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     std::fs::write(config.path().join("gui-library"), "").unwrap();

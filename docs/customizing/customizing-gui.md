@@ -344,7 +344,9 @@ standard library's views are built with `require("bone.desktop.markdown")`:
 `nodes(text, group, opts)` lays Markdown out as nodes, `text(spans, opts)` is
 selectable text and `band(spans, opts)` text on a band (a code block, a diff
 row). A span is `{ text = …, hl = … }` or, as a TUI line's are written,
-`{ "text", "Group" }`.
+`{ "text", "Group" }`. A code block that names its language is colored with
+`MdCodeKeyword MdCodeString MdCodeNumber MdCodeComment MdCodeType
+MdCodeFunction`, and the rest is `MdCodeBlock`.
 
 ```lua
 bone.ui.views.build = function(item)
