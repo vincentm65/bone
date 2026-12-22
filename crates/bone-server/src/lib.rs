@@ -12,7 +12,7 @@ use bone_proto::methods::{
 };
 use bone_proto::{Connection, Message, Method, PROTOCOL_VERSION, RequestId, RpcError, transport};
 use serde_json::{Value, json};
-use tokio::sync::{broadcast, watch};
+use tokio::sync::{broadcast, mpsc, watch};
 
 #[cfg(windows)]
 pub use pipe::Listener;
@@ -59,6 +59,16 @@ impl Server {
         let Connection { tx, mut rx } = conn;
         let mut events: Option<broadcast::Receiver<Event>> = None;
         let mut client: Option<String> = None;
+        let (ordered, mut ordered_rx) =
+            mpsc::unbounded_channel::<(RequestId, String, Option<Value>)>();
+        let core = self.core.clone();
+        let worker_tx = tx.clone();
+        tokio::spawn(async move {
+            while let Some((id, method, params)) = ordered_rx.recv().await {
+                let result = core.handle(&method, params).await;
+                let _ = respond(&worker_tx, id, result).await;
+            }
+        });
 
         loop {
             let msg = tokio::select! {
@@ -120,11 +130,14 @@ impl Server {
                 }
                 _ => {
                     let mut params = params;
-                    if let (Some(Value::Object(p)), Some(name)) = (&mut params, &client)
-                        && [TurnStart::METHOD, TurnSteer::METHOD, QueueAdd::METHOD]
-                            .contains(&method.as_str())
+                    if [TurnStart::METHOD, TurnSteer::METHOD, QueueAdd::METHOD]
+                        .contains(&method.as_str())
                     {
-                        p.insert("client".into(), Value::String(name.clone()));
+                        if let (Some(Value::Object(p)), Some(name)) = (&mut params, &client) {
+                            p.insert("client".into(), Value::String(name.clone()));
+                        }
+                        let _ = ordered.send((id, method, params));
+                        continue;
                     }
                     let core = self.core.clone();
                     let tx = tx.clone();

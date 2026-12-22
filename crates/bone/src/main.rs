@@ -93,7 +93,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Option<Mode>, St
                 return Ok(None);
             }
             "desktop" => {
-                return Err("bone desktop needs the npm install (bone-agent); this bone binary has no desktop launcher".into());
+                return Err("bone desktop is for the npm install (bone-agent); the install script adds the app menu entry itself, so run it again to put the entry back".into());
             }
             other => return Err(format!("unknown argument {other:?}")),
         }
@@ -196,6 +196,12 @@ fn main() -> ExitCode {
         && bone_gui::request_window()
     {
         return ExitCode::SUCCESS;
+    }
+    #[cfg(not(feature = "gui"))]
+    if let Mode::Gui { .. } = &mode
+        && let Some(code) = gui_beside()
+    {
+        return code;
     }
     let config_dir = bone_lua::config_dir();
     if let Err(e) = bone_lua::write_docs(&config_dir) {
@@ -508,6 +514,25 @@ async fn gui(a: Attached, config_dir: PathBuf, resident: bool) -> StartupResult<
     bone_gui::run_with(a.conn, opts, resident)
         .await
         .map_err(|why| (1, why))
+}
+
+#[cfg(not(feature = "gui"))]
+fn gui_beside() -> Option<ExitCode> {
+    let exe = bone_lua::sys::current_exe().ok()?;
+    let gui = exe.with_file_name(format!("bone-gui{}", std::env::consts::EXE_SUFFIX));
+    if !gui.is_file() {
+        return None;
+    }
+    let status = std::process::Command::new(&gui)
+        .args(std::env::args_os().skip(1))
+        .status();
+    Some(match status {
+        Ok(s) => ExitCode::from(s.code().unwrap_or(1) as u8),
+        Err(e) => {
+            eprintln!("bone: cannot start {}: {e}", gui.display());
+            ExitCode::FAILURE
+        }
+    })
 }
 
 #[cfg(not(feature = "gui"))]

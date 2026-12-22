@@ -696,7 +696,7 @@ impl<L> ChatBuffer<L> {
         let mut d = self.item_fields(item, index, full);
         d["key"] = json!(match item.part {
             Part::Lua => d["id"].as_str().unwrap_or_default().to_owned(),
-            Part::Queued => format!("q{}", d["id"].as_str().unwrap_or_default()),
+            Part::Queued => format!("q{}", d["id"]),
             _ => format!("e{}", item.entry),
         });
         d

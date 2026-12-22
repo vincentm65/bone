@@ -1,6 +1,7 @@
 #!/bin/sh
 set -e
 cd "$(git rev-parse --show-toplevel)"
+unset $(git rev-parse --local-env-vars)
 echo "pre-push: the gate (git push --no-verify skips it)"
 cargo fmt --check
 scripts/check-test-sleeps.sh
