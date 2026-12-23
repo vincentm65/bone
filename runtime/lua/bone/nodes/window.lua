@@ -292,7 +292,7 @@ end
 
 M.chat_fade = 32
 
-M.chat_fade_top = 14
+M.chat_fade_top = 20
 
 local function chat_fade(gutter, top)
   local clear, solid = style.alpha("Normal", "00", "bg"), style.alpha("Normal", "ff", "bg")
@@ -303,7 +303,7 @@ local function chat_fade(gutter, top)
   }
 end
 
-M.header_height = 48
+M.header_height = 22
 
 local function title_of(session)
   local t = session and session.title
@@ -329,8 +329,8 @@ end
 
 local function rename_input(r)
   return style.finish({
-    id = RENAME, width = 360, shrink = 1, size = style.size.body, hl = "Normal", bg = "Normal",
-    radius = style.radius.sm, padding = { 3, 8 }, border = 1, border_color = "PromptBorder",
+    id = RENAME, width = 360, shrink = 1, size = style.size.small, hl = "Normal", bg = "Normal",
+    radius = style.radius.sm, padding = { 0, 7 }, border = 1, border_color = "PromptBorder",
     on_key = function(k)
       if k ~= "esc" then return false end
       M.renaming = nil
@@ -366,10 +366,20 @@ function M.header(session, width)
   if path == "~" then path = "~/" end
   local titlebar = require("bone.nodes.titlebar")
   local bar = {
-    height = M.header_height, shrink = 0, direction = "row", align = "center", gap = 10,
-    padding = { 0, 16, 0, sidebar.is_open() and 20 or 12 },
+    height = M.header_height, shrink = 0, direction = "row", align = "center",
+    padding = { 0, 4, 0, sidebar.is_open() and 0 or 4 },
   }
   if titlebar.merged then titlebar.frame(bar, sidebar.is_docked()) end
+  local line = style.alpha("PromptBorder", "ff", "fg", "PromptBorder")
+  local function rule(node)
+    node.height = bar.height
+    node.canvas = { draw = function(ctx)
+      local y = math.floor(ctx.height / 2) + 0.5
+      return { bone.gui.draw.line({ x1 = 0, y1 = y, x2 = ctx.width, y2 = y, color = line, width = 1 }) }
+    end }
+    return node
+  end
+  local box = M.header_height - 4
   if not sidebar.is_open() then
     local other = require("bone.chats").elsewhere()
     local state = (other.waiting > 0 and "waiting") or (other.unread > 0 and "unread") or nil
@@ -381,37 +391,36 @@ function M.header(session, width)
       tip = tip .. " · " .. table.concat(parts, ", ")
     end
     bar[#bar + 1] = {
-      shrink = 0,
+      shrink = 0, margin = { 0, 4, 0, 0 },
       widgets.icon_button("sidebar", tip, function() sidebar.open() end,
-        { box = 28, size = 16, hl = muted, radius = style.radius.md, id = "header-sidebar" }),
-      state and { position = "absolute", right = 3, top = 3, width = 6, height = 6, id = "header-attention",
+        { box = box, size = 14, hl = muted, id = "header-sidebar" }),
+      state and { position = "absolute", right = 0, top = 0, width = 6, height = 6, id = "header-attention",
         widgets.status_dot(state, { size = 6, tooltip = false }) } or nil,
     }
   end
   local drag = titlebar.merged and "drag" or nil
   local renaming = M.renaming and session and M.renaming.id == session.session_id
-  bar[#bar + 1] = renaming and rename_input(M.renaming) or { text = title or "New chat", size = style.size.body, medium = title ~= nil,
-    hl = title and "Normal" or muted, wrap = false, text_overflow = "ellipsis", shrink = 1, window_control = drag }
+  bar[#bar + 1] = rule({ width = 12, shrink = 0 })
+  bar[#bar + 1] = renaming and rename_input(M.renaming) or { text = title or "New chat", size = style.size.small, medium = true, hl = "Accent",
+    wrap = false, text_overflow = "ellipsis", shrink = 1, padding = { 0, 8 }, window_control = drag }
+  bar[#bar + 1] = rule({ grow = 1, window_control = drag })
   if path and (width or math.huge) >= 420 then
     bar[#bar + 1] = widgets.press({
-      direction = "row", align = "center", gap = 6, height = 24, padding = { 0, 9, 0, 8 }, shrink = 0, max_width = 220,
-      radius = 12, border = 1, border_color = "PromptBorder", id = "header-folder",
+      direction = "row", align = "center", height = box, padding = { 0, 6 }, margin = { 0, 2 }, shrink = 0,
+      max_width = 220, radius = style.radius.sm, id = "header-folder",
       tooltip = folder .. (session and session.cwd and " · click to move this chat to another folder (/cd)"
         or " · click to choose where new chats start (/cd)"),
-      icons.node("folder", { size = 13, hl = "Dim" }),
       { text = path_tail(path, 30), size = style.size.small, hl = muted, wrap = false, text_overflow = "ellipsis", shrink = 1 },
     }, function() bone.cmd("/cd") end)
+    bar[#bar + 1] = rule({ width = 12, shrink = 0 })
   end
-  bar[#bar + 1] = { grow = 1, height = bar.height, window_control = drag }
   if title then
     bar[#bar + 1] = widgets.icon_button("more", "Chat actions", function()
       M.chat_menu = not M.chat_menu
       if M.chat_menu then bone.gui.focus(nil) end
       bone.gui.invalidate()
-    end, { box = 28, size = 16, hl = muted, radius = style.radius.md, id = "header-more" })
+    end, { box = box, size = 14, hl = muted, id = "header-more", margin = { 0, 0, 0, 4 } })
   end
-  bar[#bar + 1] = { position = "absolute", left = 0, right = 0, bottom = 0, height = 1,
-    bg = style.alpha("WinSeparator", "ff", "fg", "PromptBorder") }
   if M.chat_menu and title then
     local function item(icon, label, run, danger)
       return widgets.press(style.finish({
@@ -422,8 +431,8 @@ function M.header(session, width)
     end
     local menu = widgets.surface({
       id = "chat-menu", transition = style.appear(-6),
-      position = "absolute", right = bar.padding[2] - 4,
-      top = bar.height - 4 + (bone.gui.window_info().titlebar and not titlebar.merged and titlebar.height or 0),
+      position = "absolute", right = bar.padding[2],
+      top = bar.height + (bone.gui.window_info().titlebar and not titlebar.merged and titlebar.height or 0),
       z = 30, width = 200, padding = 4,
       shadow = style.shadow.menu,
       item("edit", "Rename", function()

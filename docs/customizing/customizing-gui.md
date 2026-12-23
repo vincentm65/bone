@@ -613,6 +613,9 @@ not bone's.
 
 ## The title bar
 
+The chat's header is one thin line in the `PromptBorder` color with the chat's
+name set into it in the `Accent` color, and its folder and the chat menu at the
+end.
 On macOS and Windows the window hides the system's title bar, and the chat's
 header takes its place (`bone.nodes.titlebar`): its empty space drags the
 window. On macOS the traffic lights stay at its left; on Windows it draws its
