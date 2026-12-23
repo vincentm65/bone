@@ -170,6 +170,38 @@ async fn a_command_that_exits_non_zero_counts_as_failed() {
     }
 }
 
+#[cfg(unix)]
+fn shows_whole_seconds(screen: &str, label: &str) -> bool {
+    screen
+        .split_once(label)
+        .and_then(|(_, rest)| rest.lines().nth(1)?.strip_suffix('s'))
+        .is_some_and(|secs| secs.parse::<u64>().is_ok())
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_background_command_keeps_its_time_when_it_ends() {
+    let bone = base()
+        .reply(Reply::call(
+            "shell",
+            json!({ "mode": "start", "command": "until [ -e gate ]; do sleep 0.02; done" }),
+        ))
+        .reply(Reply::text("started"))
+        .reply(Reply::text("it ended"))
+        .start()
+        .await;
+    let mut gui = bone.gui().await;
+    gui.send("go");
+    gui.wait_until("the time of the running command", |s| {
+        shows_whole_seconds(s, "Running until")
+    })
+    .await;
+    std::fs::write(bone.work_path("gate"), "").unwrap();
+    finished(&mut gui, "it ended").await;
+    let screen = gui.wait_text("Ran until").await;
+    assert!(shows_whole_seconds(&screen, "Ran until"), "{screen}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn events_arrive_in_order() {
     let bone = base()

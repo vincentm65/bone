@@ -734,7 +734,8 @@ local function summary_nodes(item, width)
   local now = td.activity(stretch, live)
   local ms = 0
   for _, t in ipairs(now.finished) do
-    ms = ms + (t.duration_ms or 0)
+    local job = jobs.of(t)
+    ms = ms + (job and job.elapsed_ms or t.duration_ms or 0)
     started[tool_key(t)] = nil
   end
   local spans, failed = summary(now.finished, width)
