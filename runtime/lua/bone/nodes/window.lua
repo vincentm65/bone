@@ -304,6 +304,7 @@ local function chat_fade(gutter, top)
 end
 
 M.header_height = 22
+M.header_top = 4
 
 local function title_of(session)
   local t = session and session.title
@@ -365,14 +366,15 @@ function M.header(session, width)
   local path = folder and folder ~= "" and bone.util.short_dir(folder) or nil
   if path == "~" then path = "~/" end
   local titlebar = require("bone.nodes.titlebar")
+  local top = titlebar.merged and 0 or M.header_top
   local bar = {
-    height = M.header_height, shrink = 0, direction = "row", align = "center",
-    padding = { 0, 4, 0, sidebar.is_open() and 0 or 4 },
+    height = M.header_height + top, shrink = 0, direction = "row", align = "center",
+    padding = { top, 4, 0, sidebar.is_open() and 0 or 4 },
   }
   if titlebar.merged then titlebar.frame(bar, sidebar.is_docked()) end
   local line = style.alpha("PromptBorder", "ff", "fg", "PromptBorder")
   local function rule(node)
-    node.height = bar.height
+    node.height = bar.height - top
     node.canvas = { draw = function(ctx)
       local y = math.floor(ctx.height / 2) + 0.5
       return { bone.gui.draw.line({ x1 = 0, y1 = y, x2 = ctx.width, y2 = y, color = line, width = 1 }) }
