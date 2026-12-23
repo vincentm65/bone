@@ -156,11 +156,11 @@ async fn a_command_that_exits_non_zero_counts_as_failed() {
     next.open();
     finished(&mut gui, "all done").await;
     gui.wait_text("Ran 2 shell commands, 1 failed").await;
-    assert_eq!(gui.eval("marks()"), "close");
+    assert_eq!(gui.eval("marks()"), "check");
 
     gui.click_text("Ran 2 shell commands");
     gui.wait_text("exit 3").await;
-    assert_eq!(gui.eval("marks()"), "close close check");
+    assert_eq!(gui.eval("marks()"), "check close check");
 
     for detail in ["rows", "full"] {
         gui.lua(&format!("bone.o.tool_detail = '{detail}'"));
@@ -168,6 +168,29 @@ async fn a_command_that_exits_non_zero_counts_as_failed() {
         assert!(screen.contains("exit 3"), "{detail}: {screen}");
         assert_eq!(gui.eval("marks()"), "close check", "{detail}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_summary_where_every_command_failed_has_a_cross() {
+    let bone = base()
+        .reply(shell("echo broken; exit 3"))
+        .reply(Reply::text("one failed"))
+        .reply(shell("exit 4"))
+        .reply(shell("exit 5"))
+        .reply(Reply::text("both failed"))
+        .start()
+        .await;
+    let mut gui = bone.gui().await;
+    gui.lua(MARKS);
+    gui.send("go");
+    finished(&mut gui, "one failed").await;
+    gui.wait_text("Ran echo broken; exit 3, 1 failed").await;
+    assert_eq!(gui.eval("marks()"), "close");
+
+    gui.send("again");
+    finished(&mut gui, "both failed").await;
+    gui.wait_text("Ran 2 shell commands, 2 failed").await;
+    assert_eq!(gui.eval("marks()"), "close close");
 }
 
 #[cfg(unix)]

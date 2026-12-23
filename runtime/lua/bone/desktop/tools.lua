@@ -745,7 +745,7 @@ local function summary_nodes(item, width)
   end
   local open = toggled[run_key(item)]
   local head = { direction = "row", align = "center", gap = 8, padding = PAD,
-    lead_slot(state_icon(now.open, failed > 0)) }
+    lead_slot(state_icon(now.open, failed == #now.finished)) }
   local function say(s)
     local text = md.text(s, { size = md.small_size })
     text.shrink, text.wrap, text.text_overflow = 1, false, "ellipsis"
