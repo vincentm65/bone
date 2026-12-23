@@ -313,7 +313,7 @@ local function state_icon(running, failed)
 end
 
 local function dot(item)
-  return lead_slot(state_icon(not item.done, item.is_error))
+  return lead_slot(state_icon(not item.done, td.outcome(item)))
 end
 
 local started = {}
@@ -710,7 +710,7 @@ local function summary(calls, width)
   local failed = 0
   for _, t in ipairs(calls) do
     local job = jobs.of(t)
-    if (t.done and t.is_error) or (job and jobs.state(job) == "failed") then failed = failed + 1 end
+    if td.outcome(t) or (job and jobs.state(job) == "failed") then failed = failed + 1 end
   end
   return spans, failed
 end

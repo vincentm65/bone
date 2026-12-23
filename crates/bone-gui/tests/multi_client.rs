@@ -126,6 +126,50 @@ async fn a_running_command_shows_what_it_is_for() {
     assert_eq!(gui.eval(open), "false");
 }
 
+const MARKS: &str = r#"
+function marks()
+  local icons, tools = require("bone.nodes.icons"), require("bone.desktop.tools")
+  local real, seen = icons.node, {}
+  icons.node = function(name, o)
+    if name == "close" or name == "check" then seen[#seen + 1] = name end
+    return real(name, o)
+  end
+  for _, t in ipairs(bone.chat.items({ kind = "tool", full = true })) do tools.view(t, { width = 800 }) end
+  icons.node = real
+  return table.concat(seen, " ")
+end
+"#;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_that_exits_non_zero_counts_as_failed() {
+    let next = Gate::new();
+    let bone = base()
+        .reply(shell("echo broken; exit 3"))
+        .reply(shell("echo fine").held_by(&next))
+        .reply(Reply::text("all done"))
+        .start()
+        .await;
+    let mut gui = bone.gui().await;
+    gui.lua(MARKS);
+    gui.send("go");
+    gui.wait_text("Ran echo broken; exit 3, 1 failed").await;
+    next.open();
+    finished(&mut gui, "all done").await;
+    gui.wait_text("Ran 2 shell commands, 1 failed").await;
+    assert_eq!(gui.eval("marks()"), "close");
+
+    gui.click_text("Ran 2 shell commands");
+    gui.wait_text("exit 3").await;
+    assert_eq!(gui.eval("marks()"), "close close check");
+
+    for detail in ["rows", "full"] {
+        gui.lua(&format!("bone.o.tool_detail = '{detail}'"));
+        let screen = gui.wait_gone("1 failed").await;
+        assert!(screen.contains("exit 3"), "{detail}: {screen}");
+        assert_eq!(gui.eval("marks()"), "close check", "{detail}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn events_arrive_in_order() {
     let bone = base()

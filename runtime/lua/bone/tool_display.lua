@@ -343,6 +343,37 @@ function M.split_exit_code(text)
   return body, tonumber(code)
 end
 
+local STOPPED = {
+  ["Cancelled by the user before this tool call ran."] = true,
+  ["Cancelled by the user while running."] = true,
+}
+
+local ended = {}
+
+function M.outcome(t)
+  if not t.done or not (t.is_error or t.name == "shell") then return nil end
+  local s = bone.chat.session()
+  local key = (s and s.session_id or "") .. ":" .. tostring(t.key) .. ":" .. tostring(t.id)
+  local how = ended[key]
+  if how == nil then
+    local out = t.output
+    if out == nil and t.index then out = (bone.chat.item(t.index, { full = true }) or {}).output end
+    out = (out or ""):gsub("%s+$", "")
+    how = false
+    if t.is_error then
+      how = (STOPPED[out] or out:find("%[cancelled; process killed%]$")) and "stopped" or "failed"
+    else
+      local action = type(t.arguments) == "table" and t.arguments.action or "run"
+      local _, code = M.split_exit_code(out)
+      if action == "run" and (code and code ~= 0 or out:find("%[killed by signal %d+%]$")) then
+        how = "failed"
+      end
+    end
+    ended[key] = how
+  end
+  return how or nil
+end
+
 function M.read_summary(rows, sep)
   local first, last, n = nil, nil, 0
   for _, r in ipairs(rows) do

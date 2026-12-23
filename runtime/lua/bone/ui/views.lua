@@ -438,36 +438,7 @@ local function running_mark(item)
   return math.floor((now - start) / 300) % 2 == 0 and "◌" or "·"
 end
 
-local STOPPED = {
-  ["Cancelled by the user before this tool call ran."] = true,
-  ["Cancelled by the user while running."] = true,
-}
-
-local ended = {}
-
-local function outcome(t)
-  if not t.done or not (t.is_error or t.name == "shell") then return nil end
-  local s = bone.chat.session()
-  local key = (s and s.session_id or "") .. ":" .. tostring(t.key) .. ":" .. tostring(t.id)
-  local how = ended[key]
-  if how == nil then
-    local out = t.output
-    if out == nil and t.index then out = (bone.chat.item(t.index, { full = true }) or {}).output end
-    out = (out or ""):gsub("%s+$", "")
-    how = false
-    if t.is_error then
-      how = (STOPPED[out] or out:find("%[cancelled; process killed%]$")) and "stopped" or "failed"
-    else
-      local action = type(t.arguments) == "table" and t.arguments.action or "run"
-      local code = out:match("%[exit code: (%-?%d+)%]$")
-      if action == "run" and (code and tonumber(code) ~= 0 or out:find("%[killed by signal %d+%]$")) then
-        how = "failed"
-      end
-    end
-    ended[key] = how
-  end
-  return how or nil
-end
+local outcome = td.outcome
 
 local function halted(t, ctx)
   if t.done or not t.index or (ctx and ctx.region and ctx.region ~= "chat") then return nil end
