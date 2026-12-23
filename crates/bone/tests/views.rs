@@ -333,7 +333,7 @@ async fn a_broken_view_is_reported_and_drawn_plainly() {
         .await;
     let mut tui = bone.tui_sized(60, 14).await;
     tui.send("hello");
-    tui.wait_text("Running 1 shell command").await;
+    tui.wait_text("Running sh go.sh").await;
     tui.lua("bone.ui.views.notice = function() error('bad view') end");
     tui.press("ctrl+c");
     let screen = tui.wait_text("! cancelled").await;

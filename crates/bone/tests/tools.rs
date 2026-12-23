@@ -423,7 +423,7 @@ end }
     release(&bone, "g0");
     let both = "Read 1 file, ran 1 shell command";
     tui.wait_until("a running shell", |s| {
-        state(s, "Read 1 file, running 1 shell command · ") == Some("running")
+        state(s, "Read 1 file · Running until [") == Some("running")
     })
     .await;
     release(&bone, "g1");
@@ -435,7 +435,7 @@ end }
     tui.send("more");
     let three = "Ran 3 shell commands";
     tui.wait_until("the first of three shells", |s| {
-        state(s, "Running 1 shell command · ") == Some("running")
+        state(s, "Running until [") == Some("running") && s.contains(" · 2 more")
     })
     .await;
     let finished = "(function() local n = 0 for _, i in ipairs(bone.chat.items({ kind = 'tool' })) do if i.done then n = n + 1 end end return n end)()";
@@ -443,7 +443,11 @@ end }
     for (gate, done) in [("gc", 3), ("gd", 4)] {
         release(&bone, gate);
         tui.wait_lua(&format!("{finished} == {done}")).await;
-        let running = format!("Running 1 shell command, ran {} · ", done - 2);
+        let ran = done - 2;
+        let running = format!(
+            "Ran {ran} shell command{} · Running until [",
+            if ran == 1 { "" } else { "s" }
+        );
         tui.wait_until(&running, |s| state(s, &running) == Some("running"))
             .await;
     }
@@ -482,7 +486,7 @@ async fn a_running_command_shows_what_it_is_for() {
     release(&bone, "g1");
     let screen = tui
         .wait_until("the second goal, cut to one row", |s| {
-            s.contains(" Slicing the video Slicing the video") && s.contains('…')
+            s.contains(" Ran 1 shell command · Slicing the video") && s.contains('…')
         })
         .await;
     assert_eq!(
@@ -491,7 +495,7 @@ async fn a_running_command_shows_what_it_is_for() {
         "{screen}"
     );
     release(&bone, "g2");
-    tui.wait_text("Running 1 shell command, ran 2 · until [")
+    tui.wait_text("Ran 2 shell commands · Running until [")
         .await;
     release(&bone, "g3");
     tui.wait_text("All done.").await;
@@ -955,14 +959,14 @@ async fn the_summary_types_out_on_the_clock_and_finishes_without_retyping() {
     assert!(scheduled.split(',').any(|ms| ms == "12"), "{scheduled}");
     assert_eq!(advance(&mut tui, 24).await, "Run");
     let row = advance(&mut tui, 1000).await;
-    assert!(row.starts_with("Running 1 shell command · "), "{row}");
+    assert!(row.starts_with("Running until [ -e g1 ]"), "{row}");
 
     release(&bone, "g1");
     tui.wait_lua("#bone.chat.items({ kind = 'tool' }) == 2")
         .await;
-    let row = advance(&mut tui, 1000).await;
+    let row = advance(&mut tui, 0).await;
     assert!(
-        row.starts_with("Running 1 shell command, ran 1 · "),
+        row.starts_with("Ran 1 shell command · Running until [ -e g2 ]"),
         "{row}"
     );
 
@@ -971,6 +975,62 @@ async fn the_summary_types_out_on_the_clock_and_finishes_without_retyping() {
     tui.lua("refreshes = {}");
     assert_eq!(advance(&mut tui, 0).await, "Ran 2 shell commands");
     assert_eq!(tui.eval("#refreshes"), "0");
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn the_summary_keeps_what_finished_and_settles_once() {
+    let (next, answer) = (Gate::new(), Gate::new());
+    let step = |gate: &str, what: &str| {
+        Reply::call("shell", json!({"command": hold(gate), "description": what}))
+    };
+    let bone = Bone::setup()
+        .tui_lua(CLOCK)
+        .reply(step("g1", "First step"))
+        .reply(step("g2", "Second step").held_by(&next))
+        .reply(Reply::text("Done.").held_by(&answer))
+        .start()
+        .await;
+    let mut tui = bone.tui_sized(100, 20).await;
+    let running = |s: &str, row: &str| {
+        s.lines()
+            .any(|l| l == format!("  ◌ {row}") || l == format!("  · {row}"))
+    };
+    let done = |n: usize| format!("#bone.chat.items({{ kind = 'tool', running = false }}) == {n}");
+
+    tui.send("go");
+    tui.wait_until("the first row", |s| !summary_row(s).is_empty())
+        .await;
+    assert_eq!(advance(&mut tui, 1000).await, "First step");
+
+    release(&bone, "g1");
+    tui.wait_lua(&done(1)).await;
+    tui.wait_until("the finished step, still marked", |s| {
+        running(s, "Ran 1 shell command")
+    })
+    .await;
+    next.open();
+    tui.wait_until("both steps in one row", |s| {
+        running(s, "Ran 1 shell command · Second step")
+    })
+    .await;
+
+    release(&bone, "g2");
+    tui.wait_lua(&done(2)).await;
+    tui.wait_until("both steps finished, still marked", |s| {
+        running(s, "Ran 2 shell commands")
+    })
+    .await;
+    answer.open();
+    tui.wait_until("the settled row", |s| {
+        s.contains("Done.") && s.lines().any(|l| l == "    Ran 2 shell commands")
+    })
+    .await;
+
+    let session = tui.eval("bone.chat.session().session_id");
+    let mut again = bone.tui_resuming(Some(session)).await;
+    again.wait_text("    Ran 2 shell commands").await;
+    assert_eq!(again.eval("#refreshes"), "0");
 }
 
 fn footer(screen: &str) -> Vec<String> {

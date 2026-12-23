@@ -619,6 +619,11 @@ local function cut(text, max)
   return (text:sub(1, max - 1):gsub("[\192-\255][\128-\191]*$", "")) .. "…"
 end
 
+local function live(t)
+  local job = t.done and jobs.of(t)
+  return not t.done or (job and jobs.state(job) == "running") or false
+end
+
 local function summary(calls, width)
   local order, seen = {}, {}
   local function bump(key, t, phrase, unique)
@@ -629,7 +634,7 @@ local function summary(calls, width)
       order[#order + 1] = s
     end
     s.calls = s.calls + 1
-    s.running = s.running or not t.done
+    s.running = s.running or live(t)
     if unique then
       if not s.unique[unique] then
         s.unique[unique] = true
@@ -726,41 +731,39 @@ local function summary_nodes(item, width)
       stretch[#stretch + 1] = t
     end
   end
-  local running, ms, live, current = false, 0, 0, nil
-  for _, t in ipairs(stretch) do
-    local job = t.done and jobs.of(t)
-    if job and jobs.state(job) == "running" then
-      running = true
-      running_for(t, item)
-    elseif t.done then
-      ms = ms + (t.duration_ms or 0)
-      started[tool_key(t)] = nil
-    else
-      running = true
-      current = current or t
-      live = math.max(live, running_for(t, item))
-    end
+  local now = td.activity(stretch, live)
+  local ms = 0
+  for _, t in ipairs(now.finished) do
+    ms = ms + (t.duration_ms or 0)
+    started[tool_key(t)] = nil
   end
-  local spans, failed = summary(stretch, width)
-  local open = toggled[run_key(item)]
-  local meta = {}
-  local secs = running and math.floor(ms / 1000 + live) or ms / 1000
-  local goal = current and current.name == "shell" and td.shell_goal(args_of(current))
-  if goal then
-    spans, failed = { { text = goal, hl = "ToolArgs" } }, 0
-    secs = math.floor(running_for(current, item))
-  end
-  if (running and secs >= 1) or (not running and ms >= 100) then
-    meta[#meta + 1] = { text = bone.util.duration(secs), hl = "Dim", font = "mono" }
-  end
+  local spans, failed = summary(now.finished, width)
   if failed > 0 then
     spans[#spans + 1] = { text = ", ", hl = "ToolArgs" }
     spans[#spans + 1] = { text = failed .. " failed", hl = "ToolError" }
   end
-  local text = md.text(spans, { size = md.small_size })
-  text.shrink, text.wrap, text.text_overflow = 1, false, "ellipsis"
+  local open = toggled[run_key(item)]
   local head = { direction = "row", align = "center", gap = 8, padding = PAD,
-    lead_slot(state_icon(running, failed > 0)), text }
+    lead_slot(state_icon(now.open, failed > 0)) }
+  local function say(s)
+    local text = md.text(s, { size = md.small_size })
+    text.shrink, text.wrap, text.text_overflow = 1, false, "ellipsis"
+    head[#head + 1] = text
+  end
+  if #spans > 0 then say(spans) end
+  local meta = {}
+  local secs = ms / 1000
+  if now.current then
+    local doing = now.goal and { { text = now.goal, hl = "ToolArgs" } } or summary({ now.current }, width)
+    if #spans > 0 then head[#head + 1] = md.text({ { text = "·", hl = "Dim" } }, { size = md.small_size }) end
+    say(doing)
+    if now.more > 0 then meta[1] = { text = now.more .. " more", hl = "Dim", font = "mono" } end
+    secs = math.floor(running_for(now.current, item))
+  end
+  if (now.current and secs >= 1) or (not now.open and ms >= 100) then
+    if #meta > 0 then meta[#meta + 1] = { text = " · ", hl = "Dim", font = "mono" } end
+    meta[#meta + 1] = { text = bone.util.duration(secs), hl = "Dim", font = "mono" }
+  end
   if #meta > 0 then
     local m = md.text(meta, { size = style.size.micro })
     m.wrap = false

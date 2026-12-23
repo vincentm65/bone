@@ -98,7 +98,9 @@ async fn both_clients_drive_one_session() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_running_command_shows_what_it_is_for() {
+    let answer = Gate::new();
     let bone = base()
+        .reply(shell("echo ready"))
         .reply(Reply::call(
             "shell",
             json!({
@@ -106,17 +108,22 @@ async fn a_running_command_shows_what_it_is_for() {
                 "description": "Checking all files",
             }),
         ))
-        .reply(Reply::text("all done"))
+        .reply(Reply::text("all done").held_by(&answer))
         .start()
         .await;
     let mut gui = bone.gui().await;
     gui.send("go");
     let screen = gui.wait_text("Checking all files").await;
     assert!(!screen.contains("until ["), "{screen}");
+    assert!(screen.contains("echo ready"), "{screen}");
     std::fs::write(bone.work_path("gate"), "").unwrap();
-    let screen = gui.wait_text("until [").await;
+    let screen = gui.wait_text("Ran 2 shell commands").await;
     assert!(!screen.contains("Checking all files"), "{screen}");
+    let open = "require('bone.tool_display').activity(bone.chat.items({ kind = 'tool' }), function(t) return not t.done end).open";
+    assert_eq!(gui.eval(open), "true");
+    answer.open();
     finished(&mut gui, "all done").await;
+    assert_eq!(gui.eval(open), "false");
 }
 
 #[tokio::test(flavor = "multi_thread")]

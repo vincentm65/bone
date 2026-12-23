@@ -123,6 +123,12 @@ local function spans_width(spans)
   return n
 end
 
+local function spans_text(spans)
+  local t = {}
+  for i, sp in ipairs(spans) do t[i] = sp[1] end
+  return table.concat(t)
+end
+
 local function link_wrap(spans, width, opts)
   spans = link_urls(spans)
   opts = opts or {}
@@ -1035,7 +1041,6 @@ local function summary(calls, ctx)
   local width = ctx.width
   local order, seen = {}, {}
   local running
-  local shells = 0
   local function bump(key, phrase, unique)
     local s = seen[key]
     if not s then
@@ -1083,10 +1088,10 @@ local function summary(calls, ctx)
         end
       end
     elseif t.name == "shell" then
-      if running then shells = shells + 1 end
-      bump("shell", function(n)
-        if shells == 0 then return "ran " .. td.plural(n, "shell command") end
-        return "running " .. td.plural(shells, "shell command") .. (n > shells and ", ran " .. n - shells or "")
+      bump("shell", function(n, _, on)
+        local command = on and n == 1 and trim(arg(t, "command") or td.shell_action(t.arguments) or ""):gsub("%s+", " ") or ""
+        if command ~= "" then return "running " .. command end
+        return (on and "running " or "ran ") .. td.plural(n, "shell command")
       end)
     else
       bump("tool:" .. t.name, function(n)
@@ -1134,6 +1139,7 @@ local function summary(calls, ctx)
   return spans
 end
 
+local CURRENT_MIN = 24
 local TYPE_MS = 12
 local typing = {}
 
@@ -1145,22 +1151,18 @@ local function chars(s)
   return t
 end
 
-local function typed(id, text, running)
+local function typed(id, text, new)
   local now = bone.now()
-  local st = typing[id] or { shown = running and "" or text, at = now }
+  local st = typing[id] or { text = new and text, shown = "", at = now }
   typing[id] = st
-  if not running then st.shown = text end
-  if st.shown ~= text then
-    local want, have = chars(text), chars(st.shown)
-    local keep = 0
-    while keep < #have and keep < #want and have[keep + 1] == want[keep + 1] do
-      keep = keep + 1
-    end
-    local n = math.min(#want, keep + math.max(1, math.floor((now - st.at) / TYPE_MS)))
+  if st.text ~= text then
+    st.text, st.shown = nil, text
+  elseif st.shown ~= text then
+    local want = chars(text)
+    local n = math.min(#want, 1 + math.floor((now - st.at) / TYPE_MS))
     st.shown = table.concat(want, "", 1, n)
     if n < #want then bone.chat.refresh_in(TYPE_MS) end
   end
-  st.at = now
   return st.shown
 end
 
@@ -1188,23 +1190,31 @@ local function summary_view(item, ctx)
       stretch[#stretch + 1] = t
     end
   end
-  local running, started, oldest = {}, {}, nil
-  for _, t in ipairs(stretch) do
-    local on = live(t, ctx)
-    if not on or t.done or t.started_at or not oldest then started[#started + 1] = t end
-    if on then
-      running[#running + 1] = t
-      oldest = oldest or not t.done and t
-    end
-  end
+  local now = td.activity(stretch, function(t) return live(t, ctx) end)
+  local current = now.current
   local out = starts("tool", ctx)
-  local goal = oldest and oldest.name == "shell" and td.shell_goal(oldest.arguments)
-  local all = goal and { { bone.text.truncate(goal, math.max(ctx.width - 17, 8)), "ToolArgs" } } or summary(started, ctx)
-  local text = {}
-  for i, sp in ipairs(all) do text[i] = sp[1] end
-  text = table.concat(text)
-  local left = #typed(tool_key(item), text, #running > 0)
-  local current = left == #text and (oldest or running[1])
+  local all = #now.finished > 0 and summary(now.finished, ctx) or {}
+  local tail = ""
+  if current then
+    local doing = now.goal or spans_text(summary({ current }, ctx))
+    if now.more > 0 then tail = " · " .. now.more .. " more" end
+    local time = elapsed(current)
+    if time then tail = tail .. " · " .. time end
+    local room = ctx.width - 5 - math.max(bone.text.width(tail), 6)
+    if #all > 0 then
+      room = room - 3
+      doing = bone.text.truncate(doing, math.max(room - spans_width(all), math.min(room, CURRENT_MIN), 8))
+      all = bone.text.clip(all, math.max(room - bone.text.width(doing), 1))
+      all[#all + 1] = { " · ", "Dim" }
+    else
+      doing = bone.text.truncate(doing, math.max(room, 8))
+    end
+    all[#all + 1] = { doing, "ToolArgs" }
+  end
+  local text = spans_text(all)
+  local new = current and #now.finished == 0 and bone.now() - (current.started_at or bone.now()) < 1000
+  local left = #typed(tool_key(item), text, new)
+  local whole = left == #text
   local spans = {}
   for _, sp in ipairs(all) do
     if left <= 0 then break end
@@ -1212,17 +1222,8 @@ local function summary_view(item, ctx)
     left = left - #sp[1]
   end
   if #spans == 0 then spans[1] = { "", "ToolArgs" } end
-  if current then
-    local command = not goal and current.name == "shell" and (arg(current, "command") or td.shell_action(current.arguments))
-    local time = elapsed(current)
-    time = time and " · " .. time or ""
-    local room = ctx.width - 7 - spans_width(spans) - bone.text.width(time)
-    if command and room >= 8 then
-      spans[#spans + 1] = { " · " .. bone.text.truncate(trim(command):gsub("%s+", " "), room), "Dim" }
-    end
-    if time ~= "" then spans[#spans + 1] = { time, "Dim" } end
-  end
-  local mark = #running > 0 and { "  " .. running_mark(item) .. " ", "ToolRunning" } or { "    ", "Normal" }
+  if whole and tail ~= "" then spans[#spans + 1] = { tail, "Dim" } end
+  local mark = now.open and { "  " .. running_mark(item) .. " ", "ToolRunning" } or { "    ", "Normal" }
   append(out, wrap(spans, ctx.width, { first = { mark }, rest = { { "    ", "Normal" } } }))
   if toggled[tool_key(item)] then
     for _, t in ipairs(stretch) do

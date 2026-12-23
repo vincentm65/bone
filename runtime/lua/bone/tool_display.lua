@@ -303,6 +303,32 @@ function M.shell_goal(args)
   return type(goal) == "string" and goal:find("%S") and oneline(goal) or nil
 end
 
+local function goes_on(call)
+  local s = bone.chat.session()
+  local data = s and s.running and bone.chat.item(call.index)
+  if not data then return false end
+  local user = bone.chat.items({ turn = data.turn, kind = "user", first = 1 })[1]
+  if user and user.duration_ms then return false end
+  local last = bone.chat.items({ turn = data.turn, kind = { "user", "assistant", "tool", "notice" }, last = 1 })[1]
+  return last ~= nil and last.index == call.index
+end
+
+function M.activity(calls, live)
+  local a = { finished = {}, more = -1 }
+  for _, t in ipairs(calls) do
+    if live(t) then
+      a.more = a.more + 1
+      if not a.current or (a.current.done and not t.done) then a.current = t end
+    else
+      a.finished[#a.finished + 1] = t
+    end
+  end
+  local t = a.current
+  a.goal = t and not t.done and t.name == "shell" and M.shell_goal(t.arguments) or nil
+  a.open = t ~= nil or goes_on(calls[#calls])
+  return a
+end
+
 function M.plural(n, noun)
   return n .. " " .. noun .. (n == 1 and "" or "s")
 end
