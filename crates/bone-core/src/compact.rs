@@ -11,7 +11,7 @@ use crate::tools::ToolSpec;
 const PROMPT: &str = "Summarize the conversation below as a handoff for the assistant that will continue it. \
 The assistant will not see these messages, only your summary, then a short excerpt of the last rounds \
 and any newer turns kept word for word. Your summary is the only record of everything older.\n\
-- Working on: the task underway and the constraints that still apply. Quote the latest user request.\n\
+- Working on: the task underway and the constraints that still apply. Quote the user's latest request for the work, never these instructions.\n\
 - Learned: what the last rounds established. Findings, decisions, errors, and the paths or commands they came from. \
 Not which tools were called. Quote the important bits exactly. If a result was cut with […], say it was truncated.\n\
 - Left: what is not done yet and the immediate next step. Note side effects that already happened so they are not repeated.\n\
@@ -639,14 +639,14 @@ pub(crate) struct Prefix {
 }
 
 fn in_place_instruction(custom: Option<&str>, kept: Option<&str>) -> String {
-    let stop =
-        "Stop the task here. Do not call any tools and do not continue the work. Reply only with";
+    let lead = "This message comes from bone, not the user. The conversation is being compacted to free up \
+context, and the task goes on right after it. Answer this one message with text only, no tool calls:";
     let task = match custom {
         Some(prompt) => format!(
-            "{stop} what the instructions below ask for, about the conversation above.\n\n{prompt}"
+            "{lead} do what the instructions below ask for, about the conversation above.\n\n{prompt}"
         ),
         None => format!(
-            "{stop} a summary of the conversation above, as a handoff for the assistant that will continue it. {}",
+            "{lead} write a summary of the conversation above, as a handoff for the assistant that will continue it. {}",
             PROMPT.split_once(". ").map_or("", |(_, rest)| rest)
         ),
     };
@@ -1145,6 +1145,19 @@ mod tests {
             images: Vec::new(),
             is_error,
         }
+    }
+
+    #[test]
+    fn the_summary_request_never_ends_the_task() {
+        for custom in [None, Some("List the files.")] {
+            for kept in [None, Some("fix the bug")] {
+                let text = in_place_instruction(custom, kept);
+                assert!(text.contains("not the user"), "{text}");
+                assert!(text.contains("the task goes on"), "{text}");
+                assert!(!text.to_lowercase().contains("stop"), "{text}");
+            }
+        }
+        assert!(in_place_instruction(None, None).contains("never these instructions"));
     }
 
     #[test]
