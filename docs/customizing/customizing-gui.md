@@ -29,10 +29,9 @@ prompt and the session stay.
 Watched files are `ui.lua`, `gui.lua`, the `library` and `gui-library`
 selection files, `lua/`, `colors/`, the active GUI library directory, and
 plugin Lua files, so writing a library's name to `gui-library` switches to
-it. The GUI does not watch `core.lua`. It does not
-send `core/reload`. Plugin Lua
-files are watched regardless of side, but a GUI reload still reloads only
-GUI Lua. Changes made while autoreload is off are not picked up just by
+it. Changes to `core.lua` or a plugin’s `core.lua` reload only the local
+core. Shared modules reload both. With `--connect`, the GUI never requests
+automatic core reloads. Changes made while autoreload is off are not picked up just by
 turning it back on; a subsequent watched change triggers a reload.
 
 As in the TUI, plugin state is saved before the new state loads, `ready`

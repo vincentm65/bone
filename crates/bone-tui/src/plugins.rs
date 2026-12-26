@@ -27,19 +27,4 @@ impl App {
     pub fn shutdown(&mut self) {
         self.run_shutdown(None);
     }
-
-    pub fn reload_core_config(&mut self) {
-        self.request::<bone_proto::methods::CoreReload>(bone_proto::methods::Empty {}, |app, r| {
-            match r {
-                Ok(r) if r.warnings.is_empty() => app.info("core configuration reloaded"),
-                Ok(r) => app.info(format!(
-                    "core configuration reloaded: {}",
-                    r.warnings.join("; ")
-                )),
-                Err(e) => app.error(format!(
-                    "core reload failed, kept the previous configuration: {e}"
-                )),
-            }
-        });
-    }
 }

@@ -418,17 +418,14 @@ async fn run(mode: Mode, config_dir: PathBuf) -> StartupResult<()> {
                     config_dir: Some(config_dir),
                     resume,
                     reload_core,
-                    reconnect: if reload_core { None } else { path },
+                    reconnect: path,
                 },
             );
             if let Some(why) = tui.await.map_err(|e| (1, e.to_string()))? {
                 return Err((1, why));
             }
         }
-        Mode::Gui { connect } => {
-            let resident = connect.is_none();
-            gui(attach(connect, &config_dir).await?, config_dir, resident).await?
-        }
+        Mode::Gui { connect } => gui(attach(connect, &config_dir).await?, config_dir).await?,
     }
     Ok(())
 }
@@ -473,7 +470,7 @@ async fn attach(connect: Option<PathBuf>, config_dir: &Path) -> StartupResult<At
     };
     Ok(Attached {
         conn,
-        reload_core: false,
+        reload_core: !explicit,
         path: Some(path),
     })
 }
@@ -502,16 +499,15 @@ impl log::Log for ErrorsToStderr {
 }
 
 #[cfg(feature = "gui")]
-async fn gui(a: Attached, config_dir: PathBuf, resident: bool) -> StartupResult<()> {
+async fn gui(a: Attached, config_dir: PathBuf) -> StartupResult<()> {
     let _ = log::set_boxed_logger(Box::new(ErrorsToStderr));
     log::set_max_level(log::LevelFilter::Error);
-    let resident = resident && a.path.is_some();
     let opts = bone_gui::GuiOptions {
         cwd: cwd(),
-        reconnect: if a.reload_core { None } else { a.path },
+        reconnect: a.path,
         config_dir: Some(config_dir),
     };
-    bone_gui::run_with(a.conn, opts, resident)
+    bone_gui::run_with(a.conn, opts, a.reload_core)
         .await
         .map_err(|why| (1, why))
 }
@@ -536,7 +532,7 @@ fn gui_beside() -> Option<ExitCode> {
 }
 
 #[cfg(not(feature = "gui"))]
-async fn gui(_: Attached, _: PathBuf, _: bool) -> StartupResult<()> {
+async fn gui(_: Attached, _: PathBuf) -> StartupResult<()> {
     Err((
         2,
         "this bone was built without the GUI; build it with --features gui".into(),

@@ -566,8 +566,14 @@ pub struct SettingsChangedParams {
     pub settings: serde_json::Value,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReloadParams {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub if_changed: bool,
+}
+
 method!(
-    CoreReload, "core/reload", Empty => ReloadResult
+    CoreReload, "core/reload", ReloadParams => ReloadResult
 );
 method!(
     PluginList, "plugin/list", Empty => Vec<PluginInfo>

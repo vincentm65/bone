@@ -3,8 +3,9 @@
 Where: `~/.bone/core.lua` (global) or a plugin's `core.lua`. The core is the
 server: it owns sessions, turns, providers, tools and the protocol. Lua has
 full trust and tool calls run without asking; a hook can ask first with
-`bone.ask`. The core reloads when `core.lua` changes, if it runs in the same
-process as the TUI.
+`bone.ask`. The TUI and GUI automatically reload the local core when you
+change `core.lua` or add, edit or remove a core plugin. With `--connect`,
+use `/plugins reload` instead.
 
 Reference: `docs/lua.md` "Core (`core.lua`)". Source:
 `crates/bone-core/src/` (`agent.rs` the turn loop, `tools/` the built-in

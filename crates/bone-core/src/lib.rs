@@ -74,7 +74,7 @@ pub(crate) struct Inner {
     runtime: RwLock<Arc<Runtime>>,
     source: Option<Source>,
     retired: Mutex<Vec<Weak<Scripting>>>,
-    reloading: tokio::sync::Mutex<()>,
+    reloading: tokio::sync::Mutex<Option<u64>>,
     changing_settings: tokio::sync::Mutex<()>,
     started: Mutex<std::collections::HashSet<String>>,
     tokio: Option<tokio::runtime::Handle>,
@@ -466,7 +466,7 @@ impl Core {
                 runtime: RwLock::new(Arc::new(runtime)),
                 source,
                 retired: Mutex::new(Vec::new()),
-                reloading: tokio::sync::Mutex::new(()),
+                reloading: tokio::sync::Mutex::new(None),
                 changing_settings: Default::default(),
                 started: Mutex::new(Default::default()),
                 tokio: tokio::runtime::Handle::try_current().ok(),
@@ -881,9 +881,12 @@ impl Core {
                 Ok(serde_json::to_value(names).unwrap_or_default())
             }
             CoreReload::METHOD => {
-                decode::<CoreReload>(params)?;
-                let r = self.inner.reload(Change::Same).await;
-                reloaded(r)
+                let change = if decode::<CoreReload>(params)?.if_changed {
+                    Change::IfChanged
+                } else {
+                    Change::Same
+                };
+                reloaded(self.inner.reload(change).await)
             }
             PluginList::METHOD => {
                 decode::<PluginList>(params)?;

@@ -2,16 +2,17 @@ use std::path::Path;
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
-use crate::{Changed, LuaSources, Watched, lua_snapshot, paste_text, settle, side_of};
+use crate::{Changed, LuaSources, lua_snapshot, paste_text, settle};
+use bone_lua::sources::{Watched, side_of};
 
 #[test]
 fn files_belong_to_the_side_that_loads_them() {
     let side = |p: &str| side_of(Path::new(p));
     assert_eq!(side("tui.lua"), Watched::Tui);
-    assert_eq!(side("colors/black.lua"), Watched::Tui);
-    assert_eq!(side("libraries/mine/tui/defaults.lua"), Watched::Tui);
+    assert_eq!(side("colors/black.lua"), Watched::Ui);
+    assert_eq!(side("libraries/mine/tui/defaults.lua"), Watched::Ui);
     assert_eq!(side("plugins/git/tui.lua"), Watched::Tui);
-    assert_eq!(side("plugins/git/colors/x.lua"), Watched::Tui);
+    assert_eq!(side("plugins/git/colors/x.lua"), Watched::Ui);
     assert_eq!(side("core.lua"), Watched::Core);
     assert_eq!(side("plugins/git/core.lua"), Watched::Core);
     assert_eq!(side("lua/mine.lua"), Watched::Both);

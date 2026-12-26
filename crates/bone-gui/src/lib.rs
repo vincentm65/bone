@@ -29,10 +29,10 @@ use bone_proto::Connection;
 use bone_proto::Method;
 use bone_proto::client::{Client, Event, EventStream};
 use bone_proto::methods::{
-    AskList, AskRequested, AskRequestedParams, AskResolved, AskRespond, AskRespondParams, Empty,
-    ProcessChanged, QueueAdd, QueueAddParams, QueueMode, SessionCreate, SessionCreateParams,
-    SessionDeleted, SessionMessages, SessionMessagesParams, SessionUpdated, SettingsChanged,
-    SettingsGet,
+    AskList, AskRequested, AskRequestedParams, AskResolved, AskRespond, AskRespondParams,
+    CoreReload, Empty, ProcessChanged, QueueAdd, QueueAddParams, QueueMode, ReloadParams,
+    SessionCreate, SessionCreateParams, SessionDeleted, SessionMessages, SessionMessagesParams,
+    SessionUpdated, SettingsChanged, SettingsGet,
 };
 use bone_proto::types::ImageAttachment;
 use bone_ui::chat::RunningTurn;
@@ -116,7 +116,8 @@ pub struct Gui {
     pub(crate) next_callback: u64,
     pub(crate) handover: bone_ui::lua::handover::Handover,
     pub(crate) reload_panels: Option<Vec<String>>,
-    config_hash: Option<u64>,
+    reload_core: bool,
+    config_hash: Option<bone_lua::sources::Snapshot>,
     config_checking: bool,
     was_focused: bool,
     previews: crate::preview::Previews,
@@ -175,6 +176,7 @@ impl Gui {
             next_callback: 0,
             handover: Default::default(),
             reload_panels: None,
+            reload_core: false,
             config_hash: None,
             config_checking: false,
             was_focused: false,
@@ -551,25 +553,32 @@ impl Gui {
         self.rt.spawn(async move {
             let hash = tokio::task::spawn_blocking(move || crate::lua::lua_sources(&dir))
                 .await
-                .unwrap_or(0);
+                .ok();
             let _ = tx.send(Msg::Apply(Box::new(move |gui: &mut Gui| {
                 gui.config_checking = false;
-                gui.config_seen(hash);
+                if let Some(hash) = hash {
+                    gui.config_seen(hash);
+                }
             })));
             wake(&repaint);
         });
     }
 
-    fn config_seen(&mut self, hash: u64) {
-        match self.config_hash {
-            Some(prev) if prev != hash => {
-                self.config_hash = Some(hash);
-                if self.lua.options.autoreload {
-                    self.reload_lua();
-                }
-            }
-            None => self.config_hash = Some(hash),
-            _ => {}
+    fn config_seen(&mut self, hash: bone_lua::sources::Snapshot) {
+        let Some(prev) = self.config_hash.replace(hash) else {
+            return;
+        };
+        if !self.lua.options.autoreload {
+            return;
+        }
+        if self.reload_core && prev.core != hash.core {
+            self.request::<CoreReload>(
+                ReloadParams { if_changed: true },
+                bone_ui::lua::plugins::core_reload_result,
+            );
+        }
+        if prev.ui != hash.ui {
+            self.reload_lua();
         }
     }
 
@@ -580,6 +589,7 @@ impl Gui {
         let (tx, repaint) = (self.tx.clone(), self.repaint.clone());
         self.rt.spawn(async move {
             let mut last = None;
+            let mut pending = None;
             let mut tick = tokio::time::interval(CONFIG_POLL);
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
@@ -590,7 +600,8 @@ impl Gui {
                 else {
                     continue;
                 };
-                if last == Some(hash) {
+                let stable = pending.replace(hash) == Some(hash);
+                if last == Some(hash) || (last.is_some() && !stable) {
                     continue;
                 }
                 last = Some(hash);

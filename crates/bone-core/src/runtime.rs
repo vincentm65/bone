@@ -937,6 +937,7 @@ fn mark_failed(mut plugins: Vec<PluginInfo>, failed: &[(String, String)]) -> Vec
 
 pub(crate) enum Change {
     Same,
+    IfChanged,
     Enable(String),
     Disable(String),
 }
@@ -958,7 +959,7 @@ impl Inner {
             .source
             .as_ref()
             .ok_or("this core was not loaded from a config dir, so it cannot reload")?;
-        let _one = self.reloading.lock().await;
+        let mut last = self.reloading.lock().await;
         let mut options = source.options.lock().unwrap().clone();
         if let Change::Enable(name) | Change::Disable(name) = &change {
             let plugins = source.plugins();
@@ -971,7 +972,7 @@ impl Inner {
             }
         }
         match &change {
-            Change::Same => {}
+            Change::Same | Change::IfChanged => {}
             Change::Enable(name) => {
                 options.disabled.remove(name);
             }
@@ -982,11 +983,32 @@ impl Inner {
         let dir = source.config_dir.clone();
         let load_options = options.clone();
         let env = source.env.clone();
-        let loaded = tokio::task::spawn_blocking(move || {
+        let previous = *last;
+        let automatic = matches!(change, Change::IfChanged);
+        let load = tokio::task::spawn_blocking(move || {
+            let version = bone_lua::sources::snapshot(&dir, bone_lua::Side::Core).core;
+            if automatic && previous == Some(version) {
+                return Ok(None);
+            }
             crate::scripting::load_with_options(&dir, &|k| env(k), &load_options)
+                .map(|loaded| Some((version, loaded)))
         })
         .await
         .map_err(|e| format!("loading stopped: {e}"))??;
+        let Some((version, loaded)) = load else {
+            return Ok(ReloadResult {
+                plugins: self.plugins(),
+                warnings: Vec::new(),
+            });
+        };
+        if automatic
+            && let Some((name, error)) = loaded
+                .plugin_errors
+                .iter()
+                .find(|failure| !self.runtime().plugin_errors.contains(failure))
+        {
+            return Err(format!("plugin {name}: {error}"));
+        }
         if let Change::Enable(name) = &change
             && let Some((_, e)) = loaded.plugin_errors.iter().find(|(n, _)| n == name)
         {
@@ -1017,6 +1039,7 @@ impl Inner {
         }
         self.mcp.apply(next.mcp.clone());
         let live = next.scripting.clone();
+        *last = Some(version);
         *self.runtime.write().unwrap() = next;
         *source.options.lock().unwrap() = options;
         if let Some(s) = live {

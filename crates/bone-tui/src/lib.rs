@@ -20,9 +20,6 @@ use bone_ui::{composer, editor, keymap, options, text};
 #[cfg(test)]
 mod tests;
 
-use std::collections::hash_map::DefaultHasher;
-use std::fs;
-use std::hash::{Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -30,7 +27,7 @@ use std::time::{Duration, Instant};
 
 use bone_proto::Connection;
 use bone_proto::client::{Client, EventStream as ServerEvents};
-use bone_proto::methods::{Empty, SettingsGet};
+use bone_proto::methods::{CoreReload, Empty, ReloadParams, SettingsGet};
 use crossterm::event::{
     Event, EventStream, KeyCode, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
 };
@@ -199,7 +196,7 @@ pub async fn run(conn: Connection, opts: RunOptions) -> io::Result<Option<String
                     continue;
                 };
                 if changed.core && app.reload_core {
-                    app.reload_core_config();
+                    app.request::<CoreReload>(ReloadParams { if_changed: true }, bone_ui::lua::plugins::core_reload_result);
                 }
                 if changed.tui {
                     app.reload_user_config();
@@ -246,77 +243,13 @@ fn settle(
     Some(changed)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Watched {
-    Tui,
-    Core,
-    Both,
-    Gui,
-}
-
-fn side_of(rel: &Path) -> Watched {
-    let parts: Vec<&str> = rel.iter().filter_map(|p| p.to_str()).collect();
-    let parts = match parts.as_slice() {
-        ["plugins", _, rest @ ..] => rest,
-        all => all,
-    };
-    match parts {
-        ["ui.lua"]
-        | ["tui.lua"]
-        | ["ui", ..]
-        | ["tui", ..]
-        | ["colors", ..]
-        | ["library"]
-        | ["libraries", ..] => Watched::Tui,
-        ["gui.lua"] | ["gui", ..] => Watched::Gui,
-        ["core.lua"] | ["core", ..] => Watched::Core,
-        _ => Watched::Both,
-    }
-}
-
 fn lua_snapshot(dir: Option<&Path>) -> LuaSources {
-    let Some(dir) = dir else {
-        return LuaSources { tui: 0, core: 0 };
-    };
-    let mut files = Vec::new();
-    for name in ["ui.lua", "tui.lua", "core.lua", "library"] {
-        let path = dir.join(name);
-        if path.is_file() {
-            files.push(path);
-        }
-    }
-    for sub in ["lua", "colors"] {
-        bone_lua::collect_lua_files(&dir.join(sub), &mut files);
-    }
-    if let Some(name) = bone_lua::tui_library(dir) {
-        bone_lua::collect_lua_files(&dir.join("libraries").join(name), &mut files);
-    }
-    for plugin in bone_lua::plugins(dir) {
-        bone_lua::collect_lua_files(&plugin, &mut files);
-    }
-    files.sort();
-    let mut tui = DefaultHasher::new();
-    let mut core = DefaultHasher::new();
-    for path in &files {
-        let side = side_of(path.strip_prefix(dir).unwrap_or(path));
-        if matches!(side, Watched::Tui | Watched::Both) {
-            hash_file(path, &mut tui);
-        }
-        if matches!(side, Watched::Core | Watched::Both) {
-            hash_file(path, &mut core);
-        }
-    }
+    let snapshot = dir
+        .map(|d| bone_lua::sources::snapshot(d, bone_lua::Side::Tui))
+        .unwrap_or_default();
     LuaSources {
-        tui: tui.finish(),
-        core: core.finish(),
-    }
-}
-
-fn hash_file(path: &Path, h: &mut DefaultHasher) {
-    path.hash(h);
-    if let Ok(meta) = fs::metadata(path) {
-        meta.len().hash(h);
-        meta.modified().ok().hash(h);
+        tui: snapshot.ui,
+        core: snapshot.core,
     }
 }
 

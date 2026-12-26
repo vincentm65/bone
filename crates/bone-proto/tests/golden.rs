@@ -318,7 +318,7 @@ fn requests() {
     };
     exchange::<CoreReload>(
         14,
-        Empty {},
+        ReloadParams::default(),
         ReloadResult {
             plugins: plugins(),
             warnings: vec!["data_dir changed; restart bone to use the new one".into()],

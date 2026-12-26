@@ -750,29 +750,6 @@ impl Host for Gui {
     }
 }
 
-pub fn lua_sources(dir: &Path) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut files = Vec::new();
-    for name in ["ui.lua", "gui.lua", "library", "gui-library"] {
-        files.push(dir.join(name));
-    }
-    for sub in ["lua", "colors"] {
-        bone_lua::collect_lua_files(&dir.join(sub), &mut files);
-    }
-    if let Some(name) = bone_lua::library(dir, Side::Gui) {
-        bone_lua::collect_lua_files(&dir.join("libraries").join(name), &mut files);
-    }
-    for plugin in bone_lua::plugins(dir) {
-        bone_lua::collect_lua_files(&plugin, &mut files);
-    }
-    files.sort();
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    for path in &files {
-        if let Ok(meta) = std::fs::metadata(path) {
-            path.hash(&mut h);
-            meta.len().hash(&mut h);
-            meta.modified().ok().hash(&mut h);
-        }
-    }
-    h.finish()
+pub fn lua_sources(dir: &Path) -> bone_lua::sources::Snapshot {
+    bone_lua::sources::snapshot(dir, Side::Gui)
 }

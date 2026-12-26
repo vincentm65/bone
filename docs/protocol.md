@@ -73,7 +73,7 @@ After `initialize`, the server runs each request on its own task: replies carry 
 | `secrets/set` | `{ provider, key }` | the names of the providers with a key. Saves (or with `key: null` removes) a provider's API key in `secrets.json` (mode 0600) and reloads. Keys are never sent to clients |
 | `secrets/list` | `{}` | the names of the providers with a saved key |
 | `settings/reset` | `{ path, session_id? }` | as `settings/set` with `null` |
-| `core/reload` | `{}` | `ReloadResult`. Loads the Lua configuration again (runtime, enabled plugins, `core.lua`) and switches to it; running turns finish on the previous one. An error (and no change) if loading fails |
+| `core/reload` | `{ if_changed? }` | `ReloadResult`. With `if_changed: true`, skip a file revision already reloaded (no event) and keep the old configuration on a new plugin error. Without it, always reload. Loads the Lua configuration again (runtime, enabled plugins, `core.lua`) and switches to it; running turns finish on the previous one. An error (and no change) if loading fails |
 | `plugin/list` | `{}` | `[{ name, core, loaded }]`: the plugins folder; `core` if it has a `core.lua`, `loaded` if that runs |
 | `lua/call` | `{ name, args?, session_id?, cwd? }` | whatever the function core Lua registered as `name` (`bone.rpc.register`) returns; it gets `args` and `{ session_id, cwd }`. An error for an unknown name or a failing function |
 | `mcp/list` | `{}` | `[{ name, state, error?, tools, url?, command?, lazy?, signed_in?, tool_info? }]`: the MCP servers core Lua configured; `state` is `"idle"`, `"starting"`, `"ready"`, `"auth"` (needs a sign-in) or `"failed"`, `tools` their tools by the names the model sees, `tool_info` `[{ name, description, read_only? }]` |

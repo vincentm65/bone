@@ -469,12 +469,13 @@ bone.settings.page({
 })
 
 cmd("plugins", function(c)
+  local side = bone.api_info().side
   local op, name = c.args:match("^(%S+)%s*(%S*)$")
   if not op then
     return require("bone.config").open("plugins")
   end
   if op == "list" and name == "" then
-    local tui = bone.plugin.list()
+    local ui = bone.plugin.list()
     bone.request("plugin/list", {}, function(core)
       core = core or {}
       local seen, names = {}, {}
@@ -484,7 +485,7 @@ cmd("plugins", function(c)
           names[#names + 1] = n
         end
       end
-      for _, p in ipairs(tui) do
+      for _, p in ipairs(ui) do
         add(p.name)
       end
       for _, p in ipairs(core) do
@@ -496,10 +497,10 @@ cmd("plugins", function(c)
       local rows = {}
       for _, n in ipairs(names) do
         local parts = {}
-        for _, p in ipairs(tui) do
+        for _, p in ipairs(ui) do
           if p.name == n then
             local state = p.loaded and "loaded" or "unloaded"
-            parts[#parts + 1] = p.error and ("tui " .. state .. ": " .. p.error) or ("tui " .. state)
+            parts[#parts + 1] = p.error and (side .. " " .. state .. ": " .. p.error) or (side .. " " .. state)
           end
         end
         for _, p in ipairs(core) do
@@ -526,36 +527,41 @@ cmd("plugins", function(c)
   if (op ~= "load" and op ~= "unload" and op ~= "reload") or name == "" then
     return bone.notify("usage: /plugins [list] [reload] [load|unload|reload name]", "error")
   end
-  local has_tui = false
+  local has_ui = false
   for _, p in ipairs(bone.plugin.list()) do
-    has_tui = has_tui or p.name == name
+    has_ui = has_ui or p.name == name
   end
-  if not has_tui and bone.config_dir then
-    local f = io.open(bone.config_dir .. "/plugins/" .. name .. "/tui.lua")
-    if f then
-      f:close()
-      has_tui = true
+  local action = op
+  if not has_ui and bone.config_dir and not name:find("[/\\]") and name:sub(1, 1) ~= "." then
+    for _, file in ipairs({ "ui.lua", side .. ".lua" }) do
+      local f = io.open(bone.config_dir .. "/plugins/" .. name .. "/" .. file)
+      if f then
+        f:close()
+        has_ui = true
+        if op == "reload" then action = "load" end
+        break
+      end
     end
   end
-  local tui_ok, tui_err = true, nil
-  if has_tui then
-    tui_ok, tui_err = pcall(bone.plugin[op], name)
+  local ui_ok, ui_err = true, nil
+  if has_ui then
+    ui_ok, ui_err = pcall(bone.plugin[action], name)
   end
   local done = op .. "ed"
   bone.request("plugin/" .. op, { name = name }, function(_, err)
-    if not tui_ok then
-      return bone.notify(error_text(tui_err), "error")
+    if not ui_ok then
+      return bone.notify(error_text(ui_err), "error")
     end
     if err then
       err = tostring(err)
-      if not has_tui then
+      if not has_ui then
         return bone.notify(err, "error")
       elseif err:find("no core.lua", 1, true) or err:find("no plugin", 1, true) then
-        return bone.notify(name .. ": tui " .. done)
+        return bone.notify(name .. ": " .. side .. " " .. done)
       end
-      return bone.notify(name .. ": tui " .. done .. ", but the core: " .. err, "error")
+      return bone.notify(name .. ": " .. side .. " " .. done .. ", but the core: " .. err, "error")
     end
-    bone.notify(name .. (has_tui and ": tui and core " or ": core ") .. done)
+    bone.notify(name .. (has_ui and ": " .. side .. " and core " or ": core ") .. done)
   end)
 end, {
   desc = "plugin settings; list, load/unload/reload name; /plugins reload reloads the core's config",

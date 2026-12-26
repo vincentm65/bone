@@ -94,6 +94,22 @@ pub(super) fn dispatch<H: Host>(
     })
 }
 
+pub fn core_reload_result(
+    h: &mut impl Host,
+    r: Result<bone_proto::methods::ReloadResult, impl std::fmt::Display>,
+) {
+    match r {
+        Ok(r) if r.warnings.is_empty() => h.info("core configuration reloaded".into()),
+        Ok(r) => h.info(format!(
+            "core configuration reloaded: {}",
+            r.warnings.join("; ")
+        )),
+        Err(e) => h.error(format!(
+            "core reload failed, kept the previous configuration: {e}"
+        )),
+    }
+}
+
 pub fn plugin<'a, H: Host>(h: &'a mut H, name: &str) -> Option<&'a Plugin> {
     h.plugin_store().plugins.iter().find(|p| p.name == name)
 }
