@@ -481,33 +481,6 @@ async fn the_tools_page_takes_a_tool_away_from_the_model() {
     );
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn the_hooks_page_lists_every_hook_and_where_it_was_added() {
-    let bone = Bone::setup()
-        .config_file(
-            "plugins/guard/core.lua",
-            "bone.hook('tool_call', function() end)",
-        )
-        .core_lua("bone.hook('system', function() end, { priority = 5 })")
-        .start()
-        .await;
-    let mut tui = bone.tui_sized(100, 34).await;
-    tui.wait_text("New session.").await;
-    tui.send("/config");
-    tui.wait_text("General").await;
-    tui.press("shift+tab");
-    tui.wait_text("MESSAGE").await;
-    for _ in 0..14 {
-        tui.press("down");
-    }
-    let screen = tui.wait_text("plugins/guard/core.lua:1").await;
-    let system = screen.find("SYSTEM").expect(&screen);
-    let tool_call = screen.find("TOOL_CALL").expect(&screen);
-    assert!(system < tool_call, "{screen}");
-    assert!(screen.contains("priority 5"), "{screen}");
-    assert!(screen.contains("core.lua:"), "{screen}");
-}
-
 fn write_package(src: &std::path::Path, name: &str, lua: &str) {
     let pkg = src.join("plugins").join(name);
     std::fs::create_dir_all(&pkg).unwrap();

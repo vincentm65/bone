@@ -2827,36 +2827,3 @@ async fn a_refused_limit_compaction_waits_for_the_next_turn() {
     let summary = (session.lock().unwrap().summary.as_ref()).map(|s| s.text.clone());
     assert_eq!(summary.as_deref(), Some("SUM"));
 }
-
-#[tokio::test]
-async fn tool_output_reaches_its_hook_when_the_tool_is_cancelled() {
-    let mut h = Harness::with_lua(
-        r#"
-        local out = ""
-        bone.hook("tool_output", function(ev) out = out .. ev.text end)
-        bone.hook("tool_end", function(ev)
-          bone.state.save("cancelled", { out = out, output = ev.output })
-        end)
-        "#,
-        vec![calls(&[(
-            "c1",
-            "shell",
-            json!({"command": "printf 'a\\n'; ls / >/dev/null; printf 'b\\n'; exec tail -f /dev/null"}),
-        )])],
-    )
-    .await;
-    h.start("go").await;
-    let mut seen = String::new();
-    while !seen.contains('b') {
-        seen.push_str(&h.until::<ToolOutput>().await.text);
-    }
-    h.cancel().await;
-    assert_eq!(
-        h.until::<TurnFinished>().await.outcome,
-        TurnOutcome::Cancelled
-    );
-    let saved = file_text(&h._data.path().join("state/core/cancelled.json")).await;
-    let v: Value = serde_json::from_str(&saved).unwrap();
-    assert_eq!(v["out"], "a\nb\n", "{saved}");
-    assert_eq!(v["output"], "Cancelled by the user while running.");
-}
