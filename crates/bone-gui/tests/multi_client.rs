@@ -131,7 +131,7 @@ function marks()
   local icons, tools = require("bone.nodes.icons"), require("bone.desktop.tools")
   local real, seen = icons.node, {}
   icons.node = function(name, o)
-    if name == "close" or name == "check" then seen[#seen + 1] = name end
+    if name == "close" or name == "check" or name == "stop" then seen[#seen + 1] = name end
     return real(name, o)
   end
   for _, t in ipairs(bone.chat.items({ kind = "tool", full = true })) do tools.view(t, { width = 800 }) end
@@ -191,6 +191,57 @@ async fn a_summary_where_every_command_failed_has_a_cross() {
     finished(&mut gui, "both failed").await;
     gui.wait_text("Ran 2 shell commands, 2 failed").await;
     assert_eq!(gui.eval("marks()"), "close close");
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn stopped_cut_off_and_failed_calls_are_told_apart() {
+    let mut bone = base()
+        .reply(shell("until [ -e g1 ]; do sleep 0.02; done"))
+        .reply(
+            Reply::call(
+                "edit_file",
+                json!({"path": "missing.rs", "edits": [{"old_string": "a", "new_string": "b"}]}),
+            )
+            .and_call(
+                "shell",
+                json!({ "command": "until [ -e g2 ]; do sleep 0.02; done" }),
+            ),
+        )
+        .start()
+        .await;
+    let mut gui = bone.gui().await;
+    gui.lua(MARKS);
+    gui.send("go");
+    gui.wait_text("Running until [ -e g1 ]").await;
+    gui.lua("bone.request('turn/cancel', { session_id = bone.chat.session().session_id })");
+    gui.wait_text("Ran until [ -e g1 ]; do sleep 0.02; done, 1 stopped")
+        .await;
+    assert_eq!(gui.eval("marks()"), "stop");
+
+    gui.send("again");
+    gui.wait_text("Running until [ -e g2 ]").await;
+    gui.wait_text("Edited missing.rs, 1 failed").await;
+    let session = session_of(&gui);
+    drop(gui);
+    bone.restart();
+
+    let mut gui = bone.gui().await;
+    gui.lua(MARKS);
+    gui.inner().gui.open_session(session, true);
+    let screen = gui
+        .wait_text("edited missing.rs, 1 failed, 1 interrupted")
+        .await;
+    assert!(screen.contains("done, 1 stopped"), "{screen}");
+    assert!(!screen.contains("Running"), "{screen}");
+    assert_eq!(gui.eval("marks()"), "stop stop");
+
+    gui.lua("bone.o.tool_detail = 'rows'");
+    let screen = gui.wait_text("interrupted").await;
+    assert!(screen.contains("stopped"), "{screen}");
+    assert!(!screen.contains("Running"), "{screen}");
+    assert_eq!(gui.eval("marks()"), "stop close stop");
+    std::fs::write(bone.work_path("g2"), "").unwrap();
 }
 
 #[cfg(unix)]

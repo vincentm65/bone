@@ -694,6 +694,9 @@ async fn the_standard_library() {
              local meta = head[4]
              assert(meta.spans[1].text == '(' and meta.spans[2].hl == 'DiffAdd' and meta.spans[3].hl == 'DiffDelete'
                and meta.spans[4].text == ')', 'the +/- counts in brackets, in the diff colors')
+             local w = bone.ui.views.tool({ kind = 'tool', id = 'c2a', name = 'write_file',
+               arguments = { path = 'x.rs', content = '\\n\\nx\\n\\n' }, done = true }, { width = 60 })
+             assert(w.node[1][1][4].spans[1].text == '+4 lines', 'blank lines at the ends of a written file count')
              bone.o.tool_detail = 'full'
              local e = bone.ui.views.tool({ kind = 'tool', id = 'c2b', name = 'edit_file',
                arguments = { path = 'x.rs', old_string = 'a', new_string = 'b' }, done = true }, { width = 60 })
