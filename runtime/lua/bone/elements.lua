@@ -187,13 +187,13 @@ function M.mouse(ev)
   if not ev.panel then return false end
   local st = states["panel:" .. ev.panel]
   local hits = st and st.hits and st.hits[ev.panel_line]
-  local info = hits and bone.ui.panel.get(ev.panel)
-  info = info and info:info()
+  local panel = hits and bone.ui.panel.get(ev.panel)
+  local info = panel and panel:info()
   if not info then return false end
   local col = info.col and ev.x and ev.x - info.col + 1 or 1
-  local panel = ev.panel
   if hit(st, ev.panel_line, col) then
-    if info.focusable ~= false then bone.ui.panel.focus(panel) end
+    info = panel:info()
+    if info and not info.hidden and info.focusable ~= false then panel:focus() end
     return true
   end
   return false

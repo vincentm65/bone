@@ -111,6 +111,12 @@ if side == "gui" then
   eq(type(draw), "function", "and docks as nodes")
   eq(type(draw({ id = "conf_view", width = 200, height = 300, focused = true })), "table", "drawn as a node")
 end
+local gone = {}
+for _, act in ipairs({ "hide", "close" }) do
+  gone[act] = bone.ui.panel.open({ id = "conf_" .. act, dock = "top", size = 1, view = function()
+    return { kind = "button", label = act, on_press = function() gone[act][act](gone[act]) end }
+  end })
+end
 local w = bone.ui.popup({ view = tree, title = "Elements", width = 40 })
 eq(bone.ui.is_open(w), true, "a window opens from a view")
 
@@ -120,5 +126,15 @@ return {
     bone.ui.close(w)
     p:close()
     eq(bone.ui.panel.get("conf_view"), nil, "closed")
+    if side == "tui" then
+      for act, panel in pairs(gone) do
+        local ev = { button = "left", action = "down", panel = "conf_" .. act, panel_line = 1, x = panel:info().col }
+        eq(E.mouse(ev), true, "a click may " .. act .. " its own panel")
+        eq(bone.ui.panel.focused() == ev.panel, false, "which then has no focus")
+      end
+      eq(gone.hide:info().hidden, true, "hidden by its button")
+      eq(bone.ui.panel.get("conf_close"), nil, "closed by its button")
+    end
+    for _, panel in pairs(gone) do panel:close() end
   end,
 }
