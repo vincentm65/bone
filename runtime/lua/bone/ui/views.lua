@@ -1,13 +1,25 @@
 local views = bone.ui.views
 local wrap = bone.text.wrap
-local td = require("bone.tool_display")
-local lines, trimmed_lines = td.lines, td.trimmed_lines
 
 local function append(out, rows)
   for _, r in ipairs(rows) do
     out[#out + 1] = r
   end
   return out
+end
+
+local function lines(s)
+  local t = {}
+  if s == nil or s == "" then
+    return t
+  end
+  for l in (s .. "\n"):gmatch("(.-)\n") do
+    t[#t + 1] = l
+  end
+  if s:sub(-1) == "\n" then
+    t[#t] = nil
+  end
+  return t
 end
 
 local function trim(s)
@@ -399,6 +411,8 @@ local LABEL_MAX = 10
 local GUTTER_MAX = 5
 local PREVIEW_MAX = 5
 local FULL_MAX = 200
+
+local td = require("bone.tool_display")
 local AGENT_PREVIEW_MAX = 3
 
 local function detail()
@@ -426,6 +440,22 @@ end
 
 local outcome = td.outcome
 
+local function halted(t, ctx)
+  if t.done or not t.index or (ctx and ctx.region and ctx.region ~= "chat") then return nil end
+  local s = bone.chat.session()
+  local data = s and bone.chat.item(t.index)
+  if not data then return nil end
+  if s.running then
+    local last = bone.chat.items({ kind = "user", last = 1 })[1]
+    local user = last and bone.chat.item(last.index)
+    if not (data.turn and user and user.turn and data.turn < user.turn) then return nil end
+  end
+  for _, n in ipairs(data.turn and bone.chat.items({ turn = data.turn, kind = "notice" }) or {}) do
+    if n.text == "cancelled" then return "stopped" end
+  end
+  return "interrupted"
+end
+
 local function elapsed(t)
   local secs = t.started_at and (bone.now() - t.started_at) / 1000
   if secs and secs >= 1 and secs < 86400 then return bone.util.duration(math.floor(secs)) end
@@ -439,6 +469,17 @@ end
 
 local function more(n, noun, ctx)
   return "⋮ +" .. td.plural(n, noun or "line") .. (expanded(ctx) and "" or HINT)
+end
+
+local function trimmed_lines(text)
+  local ls = lines(text)
+  while #ls > 0 and trim(ls[#ls]) == "" do
+    ls[#ls] = nil
+  end
+  while #ls > 0 and trim(ls[1]) == "" do
+    table.remove(ls, 1)
+  end
+  return ls
 end
 
 function bone.ui.preview(text, max, group)
@@ -469,6 +510,48 @@ function bone.ui.preview(text, max, group)
 end
 
 local jobs = require("bone.jobs")
+
+local function anchored(l)
+  local n, text = l:match("^(%d+)#%w%w|(.*)$")
+  return tonumber(n), text
+end
+
+local function read_rows(text, args)
+  if text == "(empty file)" then
+    return { { text = text, notice = true } }
+  end
+  local ls, notice = lines(text), nil
+  local notice_line = ls[#ls]
+  if #ls > 1 and ls[#ls - 1] == "" and notice_line and (
+      notice_line:match("^%[showing lines %d+%-%d+ of %d+; use offset to read more%]$")
+      or notice_line:match("^%[showing lines %d+%-%d+ of %d+; %d+ lines? not shown")
+    ) then
+    notice = table.remove(ls)
+    table.remove(ls)
+  end
+  local legacy, has_anchor = true, false
+  for _, l in ipairs(ls) do
+    if anchored(l) then
+      has_anchor = true
+    elseif l ~= "" and not l:match("^%[lines %d+%-%d+ of %d+%]$") then
+      legacy = false
+    end
+  end
+  legacy = legacy and has_anchor
+  local rows, next_n = {}, math.max(tonumber(args.offset) or 1, 1)
+  for _, l in ipairs(ls) do
+    local n, body
+    if legacy then
+      n, body = anchored(l)
+    else
+      n, body = next_n, l
+      next_n = next_n + 1
+    end
+    rows[#rows + 1] = { n = n, text = body or l, notice = not n }
+  end
+  if notice then rows[#rows + 1] = { text = notice, notice = true } end
+  return rows
+end
 
 local function gutter(text, width, group, gutter_group, ctx)
   local rows = {}
@@ -561,6 +644,50 @@ local function numbered(rows, width)
   return out
 end
 
+local function diff_lines(old, new)
+  local a, b = lines(old), lines(new)
+  local s = 0
+  while s < #a and s < #b and a[s + 1] == b[s + 1] do
+    s = s + 1
+  end
+  local e = 0
+  while e < #a - s and e < #b - s and a[#a - e] == b[#b - e] do
+    e = e + 1
+  end
+  local rows = {}
+  for i = s + 1, #a - e do
+    rows[#rows + 1] = { sign = "-", text = a[i] }
+  end
+  for i = s + 1, #b - e do
+    rows[#rows + 1] = { sign = "+", text = b[i] }
+  end
+  return rows
+end
+
+local function anchored_diff(out)
+  local rows, delta, old_n = {}, 0, 0
+  for _, l in ipairs(lines(out)) do
+    local n, text = anchored(l)
+    if n then
+      old_n = n - delta
+      rows[#rows + 1] = { n = old_n, sign = " ", text = text }
+    elseif l:sub(1, 1) == "+" then
+      n, text = anchored(l:sub(2))
+      if n then
+        delta = delta + 1
+        rows[#rows + 1] = { n = n, sign = "+", text = text }
+      end
+    elseif l:sub(1, 1) == "-" then
+      old_n = old_n + 1
+      delta = delta - 1
+      rows[#rows + 1] = { n = old_n, sign = "-", text = l:sub(2) }
+    elseif l == "..." then
+      rows[#rows + 1] = { separator = true }
+    end
+  end
+  return rows
+end
+
 local function diff_view(rows, width)
   local out = {}
   for _, r in ipairs(rows) do
@@ -580,6 +707,16 @@ local function diff_view(rows, width)
     end
   end
   return out
+end
+
+local function count(rows, sign)
+  local n = 0
+  for _, r in ipairs(rows) do
+    if r.sign == sign then
+      n = n + 1
+    end
+  end
+  return n
 end
 
 local function file_label(name, path, summary)
@@ -605,7 +742,7 @@ local function shell_label(args)
 end
 
 local function agent_content(item, ctx, args)
-  local a, state = td.agent_state(item, ctx)
+  local a, state = require("bone.agents").call_state(item)
   local name = a and a.name or (type(args.name) == "string" and trim(args.name)) or ""
   if name == "" then name = "agent" end
   local task = type(args.task) == "string" and trim(args.task):gsub("%s+", " ") or ""
@@ -613,6 +750,9 @@ local function agent_content(item, ctx, args)
   local usage = a and require("bone.usage").of(a.id)
   if usage and not usage.loaded then bone.chat.refresh_in(1000) end
   if a and not a.started_at and state ~= "running" then require("bone.agents").report(a) end
+  local gone = not item.done and not (a and a.status == "running") and halted(item, ctx)
+  local how = gone or outcome(item)
+  if how == "stopped" or how == "interrupted" then state = how end
   local parts = {}
   local function part(text, group) parts[#parts + 1] = { " · " .. text, group or "Dim" } end
   if task ~= name then part(name) end
@@ -624,7 +764,7 @@ local function agent_content(item, ctx, args)
   local ms
   if a and a.started_at then
     ms = (state == "running" and bone.now() or a.finished_at or bone.now()) - a.started_at
-  elseif state == "running" and not item.done and item.started_at then
+  elseif not item.done and not gone and item.started_at then
     ms = bone.now() - item.started_at
   elseif a and a.took_ms then
     ms = a.took_ms
@@ -713,6 +853,19 @@ report = function(item, ctx)
   return images(item, out, ctx.width)
 end
 
+local function edit_rows(args, out)
+  local edits = type(args.edits) == "table" and args.edits or
+    (type(args.old_string) == "string" and { args } or nil)
+  if not edits then return anchored_diff(out), nil, false end
+  local rows, all = {}, false
+  for i, edit in ipairs(edits) do
+    if i > 1 then rows[#rows + 1] = { separator = true } end
+    append(rows, diff_lines(edit.old_string or "", edit.new_string or ""))
+    all = all or edit.replace_all == true
+  end
+  return rows, edits, all
+end
+
 local function fg_only(name, from)
   local fg = (bone.hl.get(from) or {}).fg
   if (bone.hl.get(name) or {}).fg ~= fg then bone.hl.set(name, { fg = fg }) end
@@ -764,7 +917,7 @@ function bone.ui.tool_content(item, ctx)
       body = gutter(body, width, "ToolOutput", group, ctx),
     }
   elseif name == "read_file" then
-    local rows = ok and td.read_rows(out, args) or {}
+    local rows = ok and read_rows(out, args) or {}
     local summary = ok and td.read_summary(rows, ", ") or nil
     return {
       title = file_label(name, args.path, summary),
@@ -782,11 +935,11 @@ function bone.ui.tool_content(item, ctx)
     if not ok then
       return { title = file_label(name, args.path), body = err or {} }
     end
-    local rows, plus, minus, edits, all = td.edit_rows(item, 0)
+    local rows, edits, all = edit_rows(args, out)
     local title = { { "edit_file", "ToolName" }, { " " .. bone.util.short_path(args.path or "", 48), "ToolPath" } }
-    append(title, amounts(plus, minus))
+    append(title, amounts(count(rows, "+"), count(rows, "-")))
     local extra = {}
-    if edits > 1 then extra[#extra + 1] = td.plural(edits, "edit") end
+    if edits and #edits > 1 then extra[#extra + 1] = td.plural(#edits, "edit") end
     if all then extra[#extra + 1] = "replace_all" end
     if #extra > 0 then table.insert(title, #title, { "; " .. table.concat(extra, "; "), "ToolArgs" }) end
     if not expanded(ctx) then
@@ -832,25 +985,42 @@ local function title_lines(title)
   return { as_spans(title, "ToolName") }
 end
 
+local foldable = td.folds
+
 local function arg(t, key)
   local args = type(t.arguments) == "table" and t.arguments or {}
   local v = args[key]
   return type(v) == "string" and v or nil
 end
 
+local function own_phrase(t, width)
+  local content = td.view(t, { summary = true, region = "chat", width = width })
+  local s = content and content.summary or nil
+  if type(s) ~= "string" or s == "" then
+    return nil
+  end
+  local many = content.many
+  return s, type(many) == "string" and many:find("%d", 1, true) and many or nil
+end
+
+local function live(t, ctx)
+  local job = t.done and jobs.of(t)
+  return (not t.done and not halted(t, ctx)) or (job and jobs.state(job) == "running") or false
+end
+
 local function summary(calls, ctx)
   local width = ctx.width
   local order, seen = {}, {}
-  local status
+  local running
   local function bump(key, phrase, unique)
     local s = seen[key]
     if not s then
-      s = { phrase = phrase, n = 0, calls = 0, unique = {}, plus = 0, minus = 0 }
+      s = { phrase = phrase, n = 0, calls = 0, unique = {}, plus = 0, minus = 0, counted = false }
       seen[key] = s
       order[#order + 1] = s
     end
     s.calls = s.calls + 1
-    s.running = s.running or status == "running"
+    s.running = s.running or running
     if unique then
       if not s.unique[unique] then
         s.unique[unique] = true
@@ -861,8 +1031,8 @@ local function summary(calls, ctx)
     end
   end
   for _, t in ipairs(calls) do
-    status = td.status(t, ctx)
-    local own, many = td.own_phrase(t, width)
+    running = live(t, ctx)
+    local own, many = own_phrase(t, width)
     if own then
       bump(many and "many:" .. many or "own:" .. own, function(n, calls)
         if many and n > 1 then return (many:gsub("%%d", tostring(n), 1)) end
@@ -877,10 +1047,16 @@ local function summary(calls, ctx)
         local path = arg(t, "path")
         return (on and "editing " or "edited ") .. (n == 1 and path and bone.util.short_path(path, 48) or td.plural(n, "file"))
       end, arg(t, "path") or t.id)
-      if status == "done" then
-        local s = seen.edit
-        local _, plus, minus = td.edit_rows(t, 0)
-        s.plus, s.minus = s.plus + plus, s.minus + minus
+      local s = seen.edit
+      if not s.counted then
+        s.counted = true
+        for _, e in ipairs(calls) do
+          if e.kind == "tool" and e.name == "edit_file" and e.done and not e.is_error then
+            local full = bone.chat.item(e.index, { full = true })
+            local rows = edit_rows(type(full.arguments) == "table" and full.arguments or {}, full.output or "")
+            s.plus, s.minus = s.plus + count(rows, "+"), s.minus + count(rows, "-")
+          end
+        end
       end
     elseif t.name == "shell" then
       bump("shell", function(n, _, on)
@@ -889,8 +1065,8 @@ local function summary(calls, ctx)
         return (on and "running " or "ran ") .. td.plural(n, "shell command")
       end)
     else
-      bump("tool:" .. t.name, function(n, _, on)
-        return td.phrase(t.name, t.arguments, n, on, #order > 1)
+      bump("tool:" .. t.name, function(n)
+        return td.phrase(t.name, t.arguments, n, not t.done and not halted(t, ctx), #order > 1)
       end)
     end
   end
@@ -918,7 +1094,12 @@ local function summary(calls, ctx)
   else
     spans[1] = { text, "ToolArgs" }
   end
-  local wrong = td.tally(calls, ctx)
+  local wrong = { failed = 0, stopped = 0, interrupted = 0 }
+  for _, t in ipairs(calls) do
+    local job = jobs.of(t)
+    local how = job and jobs.state(job) == "failed" and "failed" or outcome(t) or halted(t, ctx)
+    if how then wrong[how] = wrong[how] + 1 end
+  end
   for _, w in ipairs({ { "failed", "ToolError" }, { "stopped", "ToolArgs" }, { "interrupted", "Dim" } }) do
     local n = wrong[w[1]]
     if n > 0 then
@@ -959,9 +1140,28 @@ end
 local render_tool
 
 local function summary_view(item, ctx)
-  local stretch = td.group(item, ctx)
-  if not stretch then return stretch end
-  local now = td.activity(stretch, function(t) return td.status(t, ctx) == "running" end)
+  if not foldable(item, ctx) then
+    return false
+  end
+  local i = item.index - 1
+  local before = bone.chat.item(i)
+  while before and before.kind == "reasoning" do
+    i = i - 1
+    before = bone.chat.item(i)
+  end
+  if before and before.kind == "tool" and foldable(before, ctx) then
+    return nil
+  end
+  local stretch = {}
+  for _, t in ipairs(bone.chat.items({ around = item.index, from = item.index, kind = { "tool", "reasoning" } })) do
+    if t.kind == "tool" then
+      if not foldable(t, ctx) then
+        break
+      end
+      stretch[#stretch + 1] = t
+    end
+  end
+  local now = td.activity(stretch, function(t) return live(t, ctx) end)
   local current = now.current
   local out = starts("tool", ctx)
   local all = #now.finished > 0 and summary(now.finished, ctx) or {}
@@ -1022,11 +1222,11 @@ render_tool = function(item, ctx, full)
     content.body = text and output_rows(item, text, ctx.width, ctx, group) or {}
   end
 
-  local state = content.state or td.status(item, ctx)
+  local state = content.state or (not item.done and "running") or outcome(item) or "done"
   local suffix
   if not agent then
     if state == "running" and not item.done then
-      state = td.status(item, ctx)
+      state = halted(item, ctx) or state
       suffix = state == "running" and elapsed(item) or nil
     end
     if state == "stopped" or state == "interrupted" then suffix = state end

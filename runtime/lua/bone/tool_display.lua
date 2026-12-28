@@ -1,7 +1,5 @@
 local M = {}
 
-local jobs = require("bone.jobs")
-
 local state = bone._tool_display or { hints = {}, loading = false }
 bone._tool_display = state
 
@@ -335,36 +333,6 @@ function M.plural(n, noun)
   return n .. " " .. noun .. (n == 1 and "" or "s")
 end
 
-function M.lines(s)
-  local t = {}
-  if s == nil or s == "" then
-    return t
-  end
-  for l in (s .. "\n"):gmatch("(.-)\n") do
-    t[#t + 1] = l
-  end
-  if s:sub(-1) == "\n" then
-    t[#t] = nil
-  end
-  return t
-end
-
-function M.trimmed_lines(text)
-  local ls = M.lines(text)
-  while #ls > 0 and not ls[#ls]:find("%S") do
-    ls[#ls] = nil
-  end
-  while #ls > 0 and not ls[1]:find("%S") do
-    table.remove(ls, 1)
-  end
-  return ls
-end
-
-local function output(t)
-  if t.output == nil and t.index then return (bone.chat.item(t.index, { full = true }) or {}).output or "" end
-  return t.output or ""
-end
-
 function M.split_exit_code(text)
   local t = (text or ""):gsub("%s+$", "")
   local body, last = t:match("^(.*)\n([^\n]*)$")
@@ -388,7 +356,9 @@ function M.outcome(t)
   local key = (s and s.session_id or "") .. ":" .. tostring(t.key) .. ":" .. tostring(t.id)
   local how = ended[key]
   if how == nil then
-    local out = output(t):gsub("%s+$", "")
+    local out = t.output
+    if out == nil and t.index then out = (bone.chat.item(t.index, { full = true }) or {}).output end
+    out = (out or ""):gsub("%s+$", "")
     how = false
     if t.is_error then
       how = (STOPPED[out] or out:find("%[cancelled; process killed%]$")) and "stopped" or "failed"
@@ -404,86 +374,6 @@ function M.outcome(t)
   return how or nil
 end
 
-local function halted(t, ctx)
-  if t.done or not t.index or (ctx and ctx.region and ctx.region ~= "chat") then return nil end
-  local s = bone.chat.session()
-  local data = s and bone.chat.item(t.index)
-  if not data then return nil end
-  if s.running then
-    local last = bone.chat.items({ kind = "user", last = 1 })[1]
-    local user = last and bone.chat.item(last.index)
-    if not (data.turn and user and user.turn and data.turn < user.turn) then return nil end
-  end
-  for _, n in ipairs(data.turn and bone.chat.items({ turn = data.turn, kind = "notice" }) or {}) do
-    if n.text == "cancelled" then return "stopped" end
-  end
-  return "interrupted"
-end
-
-function M.status(t, ctx)
-  if not t.done then return halted(t, ctx) or "running" end
-  local job = jobs.of(t)
-  local state = job and jobs.state(job)
-  if state == "running" or state == "failed" then return state end
-  return M.outcome(t) or "done"
-end
-
-function M.tally(calls, ctx)
-  local n = { failed = 0, stopped = 0, interrupted = 0 }
-  for _, t in ipairs(calls) do
-    local how = M.status(t, ctx)
-    if n[how] then n[how] = n[how] + 1 end
-  end
-  return n
-end
-
-function M.agent_state(item, ctx)
-  local a, state = require("bone.agents").call_state(item)
-  local how = M.outcome(item) or not (a and a.status == "running") and halted(item, ctx)
-  if how == "stopped" or how == "interrupted" then state = how end
-  return a, state
-end
-
-local function anchored(l)
-  local n, text = l:match("^(%d+)#%w%w|(.*)$")
-  return tonumber(n), text
-end
-
-function M.read_rows(text, args)
-  if text == "(empty file)" then return { { text = text, notice = true } } end
-  local ls, notice = M.lines(text), nil
-  local last = ls[#ls]
-  if #ls > 1 and ls[#ls - 1] == "" and last and (
-      last:match("^%[showing lines %d+%-%d+ of %d+; use offset to read more%]$")
-      or last:match("^%[showing lines %d+%-%d+ of %d+; %d+ lines? not shown")
-    ) then
-    notice = table.remove(ls)
-    table.remove(ls)
-  end
-  local legacy, has_anchor = true, false
-  for _, l in ipairs(ls) do
-    if anchored(l) then
-      has_anchor = true
-    elseif l ~= "" and not l:match("^%[lines %d+%-%d+ of %d+%]$") then
-      legacy = false
-    end
-  end
-  legacy = legacy and has_anchor
-  local rows, next_n = {}, math.max(tonumber(args.offset) or 1, 1)
-  for _, l in ipairs(ls) do
-    local n, body
-    if legacy then
-      n, body = anchored(l)
-    else
-      n, body = next_n, l
-      next_n = next_n + 1
-    end
-    rows[#rows + 1] = { n = n, text = body or l, notice = not n }
-  end
-  if notice then rows[#rows + 1] = { text = notice, notice = true } end
-  return rows
-end
-
 function M.read_summary(rows, sep)
   local first, last, n = nil, nil, 0
   for _, r in ipairs(rows) do
@@ -491,144 +381,6 @@ function M.read_summary(rows, sep)
   end
   if n == 0 then return "0 lines" end
   return "lines " .. first .. "-" .. last .. sep .. n .. " read"
-end
-
-local DIFF_LIMIT = 200000
-
-local function common_edges(a, b)
-  local s = 0
-  while s < #a and s < #b and a[s + 1] == b[s + 1] do s = s + 1 end
-  local e = 0
-  while e < #a - s and e < #b - s and a[#a - e] == b[#b - e] do e = e + 1 end
-  return s, e
-end
-
-local function lcs_rows(a, b)
-  local n, m = #a, #b
-  local len = {}
-  for i = 0, n do
-    local row, prev = {}, len[i - 1]
-    len[i] = row
-    for j = 0, m do
-      if i == 0 or j == 0 then
-        row[j] = 0
-      elseif a[i] == b[j] then
-        row[j] = prev[j - 1] + 1
-      else
-        local up, left = prev[j], row[j - 1]
-        row[j] = up > left and up or left
-      end
-    end
-  end
-  local rev, i, j = {}, n, m
-  while i > 0 or j > 0 do
-    if i > 0 and j > 0 and a[i] == b[j] then
-      rev[#rev + 1] = { sign = " ", text = a[i] }
-      i, j = i - 1, j - 1
-    elseif j > 0 and (i == 0 or len[i][j - 1] >= len[i - 1][j]) then
-      rev[#rev + 1] = { sign = "+", text = b[j] }
-      j = j - 1
-    else
-      rev[#rev + 1] = { sign = "-", text = a[i] }
-      i = i - 1
-    end
-  end
-  local rows = {}
-  for k = #rev, 1, -1 do rows[#rows + 1] = rev[k] end
-  return rows
-end
-
-local function trim_context(rows, context)
-  local keep, any = {}, false
-  for i, r in ipairs(rows) do
-    if r.sign ~= " " then
-      any = true
-      for j = math.max(1, i - context), math.min(#rows, i + context) do keep[j] = true end
-    end
-  end
-  if not any then return {} end
-  local out, skipped = {}, {}
-  for i, r in ipairs(rows) do
-    if keep[i] then
-      if #out > 0 and #skipped > 1 then
-        out[#out + 1] = { separator = true }
-      elseif #out > 0 and #skipped == 1 then
-        out[#out + 1] = skipped[1]
-      end
-      skipped = {}
-      out[#out + 1] = r
-    else
-      skipped[#skipped + 1] = r
-    end
-  end
-  return out
-end
-
-local function diff_lines(old, new, context)
-  if old ~= "" and new ~= "" and (old:sub(-1) == "\n") ~= (new:sub(-1) == "\n") then
-    old, new = old .. "\n", new .. "\n"
-  end
-  local a, b = M.lines(old), M.lines(new)
-  local s, e = common_edges(a, b)
-  local ma, mb = {}, {}
-  for i = s + 1, #a - e do ma[#ma + 1] = a[i] end
-  for i = s + 1, #b - e do mb[#mb + 1] = b[i] end
-  if #ma == 0 and #mb == 0 then return {} end
-  local mid
-  if #ma * #mb <= DIFF_LIMIT then
-    mid = lcs_rows(ma, mb)
-  else
-    mid = {}
-    for _, t in ipairs(ma) do mid[#mid + 1] = { sign = "-", text = t } end
-    for _, t in ipairs(mb) do mid[#mid + 1] = { sign = "+", text = t } end
-  end
-  local rows = {}
-  for i = math.max(1, s - context + 1), s do rows[#rows + 1] = { sign = " ", text = a[i] } end
-  for _, r in ipairs(mid) do rows[#rows + 1] = r end
-  local tail = #a - e
-  for i = tail + 1, math.min(#a, tail + context) do rows[#rows + 1] = { sign = " ", text = a[i] } end
-  return trim_context(rows, context)
-end
-
-local function anchored_diff(out)
-  local rows, delta, old_n = {}, 0, 0
-  for _, l in ipairs(M.lines(out)) do
-    local n, text = anchored(l)
-    if n then
-      old_n = n - delta
-      rows[#rows + 1] = { n = old_n, sign = " ", text = text }
-    elseif l:sub(1, 1) == "+" then
-      n, text = anchored(l:sub(2))
-      if n then
-        delta = delta + 1
-        rows[#rows + 1] = { n = n, sign = "+", text = text }
-      end
-    elseif l:sub(1, 1) == "-" then
-      old_n = old_n + 1
-      delta = delta - 1
-      rows[#rows + 1] = { n = old_n, sign = "-", text = l:sub(2) }
-    elseif l == "..." then
-      rows[#rows + 1] = { separator = true }
-    end
-  end
-  return rows
-end
-
-function M.edit_rows(item, context)
-  local args = type(item.arguments) == "table" and item.arguments or {}
-  local edits = type(args.edits) == "table" and args.edits
-    or (type(args.old_string) == "string" and { args })
-    or nil
-  local rows, plus, minus, all = edits and {} or anchored_diff(output(item)), 0, 0, false
-  for i, e in ipairs(edits or {}) do
-    if i > 1 then rows[#rows + 1] = { separator = true } end
-    for _, r in ipairs(diff_lines(e.old_string or "", e.new_string or "", context)) do rows[#rows + 1] = r end
-    all = all or e.replace_all == true
-  end
-  for _, r in ipairs(rows) do
-    if r.sign == "+" then plus = plus + 1 elseif r.sign == "-" then minus = minus + 1 end
-  end
-  return rows, plus, minus, #(edits or {}), all
 end
 
 function M.view(item, ctx)
@@ -662,35 +414,6 @@ function M.folds(item, ctx)
   local content, has_view = M.view(item, c)
   if content and content.fold == false then return false end
   return not M.agent(item, c, content, has_view)
-end
-
-function M.own_phrase(t, width)
-  local content = M.view(t, { summary = true, region = "chat", width = width })
-  local s = content and content.summary or nil
-  if type(s) ~= "string" or s == "" then
-    return nil
-  end
-  local many = content.many
-  return s, type(many) == "string" and many:find("%d", 1, true) and many or nil
-end
-
-function M.group(item, ctx)
-  if not item.index or not M.folds(item, ctx) then return false end
-  local i = item.index - 1
-  local before = bone.chat.item(i)
-  while before and before.kind == "reasoning" do
-    i = i - 1
-    before = bone.chat.item(i)
-  end
-  if before and before.kind == "tool" and M.folds(before, ctx) then return nil end
-  local calls = {}
-  for _, t in ipairs(bone.chat.items({ around = item.index, from = item.index, kind = { "tool", "reasoning" } })) do
-    if t.kind == "tool" then
-      if not M.folds(t, ctx) then break end
-      calls[#calls + 1] = t
-    end
-  end
-  return calls
 end
 
 return M
