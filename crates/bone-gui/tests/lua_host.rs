@@ -687,13 +687,17 @@ async fn the_standard_library() {
                done = true, output = 'a\\nb\\nc', is_error = false }, { width = 60 })
              assert(t.node[1][1][2].spans[1].text == 'Ran', 'a card titled by what it did')
              local e = bone.ui.views.tool({ kind = 'tool', id = 'c2', name = 'edit_file',
-               arguments = { path = 'x.rs', old_string = 'a', new_string = 'b' }, done = true }, { width = 60 })
+               arguments = { path = 'x.rs', old_string = 'a\\nb', new_string = '' }, done = true }, { width = 60 })
              local stub = e.node[1]
              assert(#e.node == 1 and stub.bg == nil, 'condensed: the stub line alone, no card')
              local head = stub[1]
              local meta = head[4]
              assert(meta.spans[1].text == '(' and meta.spans[2].hl == 'DiffAdd' and meta.spans[3].hl == 'DiffDelete'
                and meta.spans[4].text == ')', 'the +/- counts in brackets, in the diff colors')
+             assert(meta.spans[2].text == '+0' and meta.spans[3].text == ' −2', 'deleted lines add none')
+             local w = bone.ui.views.tool({ kind = 'tool', id = 'c2a', name = 'write_file',
+               arguments = { path = 'x.rs', content = '\\nx\\n\\n' }, done = true }, { width = 60 })
+             assert(w.node[1][1][4].spans[1].text == '+3 lines', 'blank lines at the ends of a written file count')
              bone.o.tool_detail = 'full'
              local e = bone.ui.views.tool({ kind = 'tool', id = 'c2b', name = 'edit_file',
                arguments = { path = 'x.rs', old_string = 'a', new_string = 'b' }, done = true }, { width = 60 })

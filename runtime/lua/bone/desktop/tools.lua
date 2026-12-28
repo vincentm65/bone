@@ -66,11 +66,7 @@ local function target(item, max, full)
 end
 M.target = target
 
-local function lines(text)
-  local out = {}
-  for line in ((text or ""):gsub("%s+$", "") .. "\n"):gmatch("(.-)\n") do out[#out + 1] = line end
-  return out
-end
+local lines = td.lines
 
 local function trimmed_lines(text)
   local ls = lines(text)
@@ -125,99 +121,6 @@ local function read_rows(text, args)
 end
 
 local CONTEXT = 3
-local DIFF_LIMIT = 200000
-
-local function common_edges(a, b)
-  local s = 0
-  while s < #a and s < #b and a[s + 1] == b[s + 1] do s = s + 1 end
-  local e = 0
-  while e < #a - s and e < #b - s and a[#a - e] == b[#b - e] do e = e + 1 end
-  return s, e
-end
-
-local function lcs_rows(a, b)
-  local n, m = #a, #b
-  local len = {}
-  for i = 0, n do
-    local row, prev = {}, len[i - 1]
-    len[i] = row
-    for j = 0, m do
-      if i == 0 or j == 0 then
-        row[j] = 0
-      elseif a[i] == b[j] then
-        row[j] = prev[j - 1] + 1
-      else
-        local up, left = prev[j], row[j - 1]
-        row[j] = up > left and up or left
-      end
-    end
-  end
-  local rev, i, j = {}, n, m
-  while i > 0 or j > 0 do
-    if i > 0 and j > 0 and a[i] == b[j] then
-      rev[#rev + 1] = { sign = " ", text = a[i] }
-      i, j = i - 1, j - 1
-    elseif j > 0 and (i == 0 or len[i][j - 1] >= len[i - 1][j]) then
-      rev[#rev + 1] = { sign = "+", text = b[j] }
-      j = j - 1
-    else
-      rev[#rev + 1] = { sign = "-", text = a[i] }
-      i = i - 1
-    end
-  end
-  local rows = {}
-  for k = #rev, 1, -1 do rows[#rows + 1] = rev[k] end
-  return rows
-end
-
-local function trim_context(rows)
-  local keep, any = {}, false
-  for i, r in ipairs(rows) do
-    if r.sign ~= " " then
-      any = true
-      for j = math.max(1, i - CONTEXT), math.min(#rows, i + CONTEXT) do keep[j] = true end
-    end
-  end
-  if not any then return {} end
-  local out, skipped = {}, {}
-  for i, r in ipairs(rows) do
-    if keep[i] then
-      if #out > 0 and #skipped > 1 then
-        out[#out + 1] = { separator = true }
-      elseif #out > 0 and #skipped == 1 then
-        out[#out + 1] = skipped[1]
-      end
-      skipped = {}
-      out[#out + 1] = r
-    else
-      skipped[#skipped + 1] = r
-    end
-  end
-  return out
-end
-
-local function diff_lines(old, new)
-  local a, b = lines(old), lines(new)
-  local s, e = common_edges(a, b)
-  local ma, mb = {}, {}
-  for i = s + 1, #a - e do ma[#ma + 1] = a[i] end
-  for i = s + 1, #b - e do mb[#mb + 1] = b[i] end
-  if #ma == 0 and #mb == 0 then return {} end
-  local mid
-  if #ma * #mb <= DIFF_LIMIT then
-    mid = lcs_rows(ma, mb)
-  else
-    mid = {}
-    for _, t in ipairs(ma) do mid[#mid + 1] = { sign = "-", text = t } end
-    for _, t in ipairs(mb) do mid[#mid + 1] = { sign = "+", text = t } end
-  end
-  local rows = {}
-  for i = math.max(1, s - CONTEXT + 1), s do rows[#rows + 1] = { sign = " ", text = a[i] } end
-  for _, r in ipairs(mid) do rows[#rows + 1] = r end
-  local tail = #a - e
-  for i = tail + 1, math.min(#a, tail + CONTEXT) do rows[#rows + 1] = { sign = " ", text = a[i] } end
-  return trim_context(rows)
-end
 
 local function row(text, hl)
   return { { text = (text:gsub("\t", "    ")), hl = hl } }
@@ -265,7 +168,7 @@ local function diff_rows(args)
   local rows, plus, minus, all = {}, 0, 0, false
   for i, e in ipairs(edits or {}) do
     if i > 1 then rows[#rows + 1] = { separator = true } end
-    for _, r in ipairs(diff_lines(e.old_string or "", e.new_string or "")) do
+    for _, r in ipairs(td.diff(e.old_string or "", e.new_string or "", CONTEXT)) do
       rows[#rows + 1] = r
       if r.sign == "+" then plus = plus + 1 elseif r.sign == "-" then minus = minus + 1 end
     end
@@ -306,14 +209,16 @@ end
 
 local icons = require("bone.nodes.icons")
 
-local function state_icon(running, failed)
+local function state_icon(running, how)
   if running then return widgets.spinner(16) end
-  if failed then return icons.node("close", { size = 14, hl = "ToolError" }) end
+  if how == "stopped" or how == "interrupted" then return icons.node("stop", { size = 14, hl = "Dim" }) end
+  if how then return icons.node("close", { size = 14, hl = "ToolError" }) end
   return icons.node("check", { size = 14, hl = "ToolDone" })
 end
 
 local function dot(item)
-  return lead_slot(state_icon(not item.done, td.outcome(item)))
+  local how = td.outcome(item) or td.halted(item)
+  return lead_slot(state_icon(not item.done and not how, how))
 end
 
 local started = {}
@@ -433,6 +338,7 @@ end
 
 local function agent_card(item, expanded, width, spec)
   local a, state = agents.call_state(item)
+  if not (a and a.status == "running") then state = td.outcome(item) or td.halted(item) or state end
   local name = a and a.name or spec.name or "agent"
   local task = spec.task and spec.task:match("%S") and spec.task:gsub("%s+", " ") or name
   local title = {
@@ -461,8 +367,8 @@ local function agent_card(item, expanded, width, spec)
     ms = item.duration_ms
   end
   if ms and ms >= 1000 then extra(bone.util.duration(ms / 1000)) end
-  if state == "failed" then
-    extra(a and a.status == "cancelled" and "stopped" or "failed", "ToolError")
+  if state ~= "running" and state ~= "done" then
+    extra(a and a.status == "cancelled" and "stopped" or state, state == "failed" and "ToolError" or nil)
   end
   if state == "running" or (usage and not usage.loaded) then running_for(item, item) end
 
@@ -481,7 +387,7 @@ local function agent_card(item, expanded, width, spec)
     end
   end
   local more = not expanded and #under > 0 and icons.node("chevron_right", { size = 12, hl = "Dim" }) or nil
-  local lead = lead_slot(state_icon(state == "running", state == "failed"))
+  local lead = lead_slot(state_icon(state == "running", state ~= "done" and state))
   local head = line(lead, title, meta, expanded, more)
   if a then head.on_click = function() bone.api.open_session(a.id) end end
   return { frame(head, under) }
@@ -494,11 +400,13 @@ local function card(item, expanded, width)
   if spec then return agent_card(item, expanded, width, spec) end
   if content then return custom_card(item, content, expanded) end
   local failed = item.is_error
+  local how = td.outcome(item) or td.halted(item)
+  local running = not item.done and not how
   local a = args_of(item)
   local name = item.name
   local hint = td.hints(name)
   local function cap(s) return type(s) == "string" and s ~= "" and (s:sub(1, 1):upper() .. s:sub(2)) or nil end
-  local label = (not item.done and (M.running_labels[name] or cap(hint.running)))
+  local label = (running and (M.running_labels[name] or cap(hint.running)))
     or M.labels[name] or cap(hint.summary) or name
   local job = jobs.of(item)
   local job_state = job and jobs.state(job)
@@ -523,7 +431,7 @@ local function card(item, expanded, width)
   local ok = item.done and not failed
   local shown = td.text(item)
   if failed then
-    body = head_tail(text_rows(shown, "ToolError"), expanded)
+    body = head_tail(text_rows(shown, how == "stopped" and "ToolOutput" or "ToolError"), expanded)
   elseif job then
     if job_state == "failed" then extra(jobs.line(job, job_state):match("^%S+ %S+") or "failed", "ToolError") end
     if job_state == "running" then running_for(item, item) end
@@ -546,7 +454,7 @@ local function card(item, expanded, width)
       end
     end
   elseif name == "write_file" then
-    local content = trimmed_lines(a.content or "")
+    local content = lines(a.content or "")
     if ok then extra("+" .. td.plural(#content, "line"), "DiffAdd") end
     if ok and expanded then
       local rows = {}
@@ -555,7 +463,7 @@ local function card(item, expanded, width)
     end
   elseif name == "edit_file" then
     local rows, plus, minus, n, all = diff_rows(a)
-    if ok or not item.done then
+    if ok or running then
       extra("(")
       meta[#meta + 1] = { text = "+" .. plus, hl = "DiffAdd" }
       meta[#meta + 1] = { text = " −" .. minus, hl = "DiffDelete" }
@@ -580,9 +488,10 @@ local function card(item, expanded, width)
   end
 
   if item.done then started[tool_key(item)] = nil end
+  if how == "stopped" or how == "interrupted" then extra(how) end
   if item.duration_ms and item.duration_ms >= 1000 then
     extra(bone.util.duration(item.duration_ms / 1000))
-  elseif not item.done then
+  elseif running then
     local secs = running_for(item, item)
     if secs >= 1 then extra(bone.util.duration(math.floor(secs))) end
   end
@@ -621,7 +530,7 @@ end
 
 local function live(t)
   local job = t.done and jobs.of(t)
-  return not t.done or (job and jobs.state(job) == "running") or false
+  return (not t.done and not td.halted(t)) or (job and jobs.state(job) == "running") or false
 end
 
 local function summary(calls, width)
@@ -671,7 +580,7 @@ local function summary(calls, width)
         return { said(verb .. " " .. (one ~= "" and one or td.plural(s.n, "file"))) }
       end, type(path) == "string" and path or t.id)
       local s = seen.edit
-      local _, p, m = diff_rows(args_of(t))
+      local _, p, m = diff_rows((td.outcome(t) or td.halted(t)) and {} or args_of(t))
       s.plus, s.minus = s.plus + p, s.minus + m
     elseif t.name == "shell" then
       bump("shell", t, function(s)
@@ -707,12 +616,13 @@ local function summary(calls, width)
     end
   end
   if spans[1] then spans[1].text = spans[1].text:sub(1, 1):upper() .. spans[1].text:sub(2) end
-  local failed = 0
+  local wrong = { failed = 0, stopped = 0, interrupted = 0 }
   for _, t in ipairs(calls) do
     local job = jobs.of(t)
-    if td.outcome(t) or (job and jobs.state(job) == "failed") then failed = failed + 1 end
+    local how = job and jobs.state(job) == "failed" and "failed" or td.outcome(t) or td.halted(t)
+    if how then wrong[how] = wrong[how] + 1 end
   end
-  return spans, failed
+  return spans, wrong
 end
 
 local function summary_nodes(item, width)
@@ -738,14 +648,18 @@ local function summary_nodes(item, width)
     ms = ms + (job and job.elapsed_ms or t.duration_ms or 0)
     started[tool_key(t)] = nil
   end
-  local spans, failed = summary(now.finished, width)
-  if failed > 0 then
-    spans[#spans + 1] = { text = ", ", hl = "ToolArgs" }
-    spans[#spans + 1] = { text = failed .. " failed", hl = "ToolError" }
+  local spans, wrong = summary(now.finished, width)
+  for _, how in ipairs({ "failed", "stopped", "interrupted" }) do
+    if wrong[how] > 0 then
+      spans[#spans + 1] = { text = ", ", hl = "ToolArgs" }
+      spans[#spans + 1] = { text = wrong[how] .. " " .. how, hl = how == "failed" and "ToolError" or "Dim" }
+    end
   end
+  local all = wrong.failed == #now.finished and "failed"
+    or wrong.failed + wrong.stopped + wrong.interrupted == #now.finished and "stopped"
   local open = toggled[run_key(item)]
   local head = { direction = "row", align = "center", gap = 8, padding = PAD,
-    lead_slot(state_icon(now.open, failed == #now.finished)) }
+    lead_slot(state_icon(now.open, all)) }
   local function say(s)
     local text = md.text(s, { size = md.small_size })
     text.shrink, text.wrap, text.text_overflow = 1, false, "ellipsis"

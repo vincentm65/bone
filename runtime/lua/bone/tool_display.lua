@@ -374,6 +374,22 @@ function M.outcome(t)
   return how or nil
 end
 
+function M.halted(t, ctx)
+  if t.done or not t.index or (ctx and ctx.region and ctx.region ~= "chat") then return nil end
+  local s = bone.chat.session()
+  local data = s and bone.chat.item(t.index)
+  if not data then return nil end
+  if s.running then
+    local last = bone.chat.items({ kind = "user", last = 1 })[1]
+    local user = last and bone.chat.item(last.index)
+    if not (data.turn and user and user.turn and data.turn < user.turn) then return nil end
+  end
+  for _, n in ipairs(data.turn and bone.chat.items({ turn = data.turn, kind = "notice" }) or {}) do
+    if n.text == "cancelled" then return "stopped" end
+  end
+  return "interrupted"
+end
+
 function M.read_summary(rows, sep)
   local first, last, n = nil, nil, 0
   for _, r in ipairs(rows) do
@@ -414,6 +430,111 @@ function M.folds(item, ctx)
   local content, has_view = M.view(item, c)
   if content and content.fold == false then return false end
   return not M.agent(item, c, content, has_view)
+end
+
+function M.lines(s)
+  local t = {}
+  s = s or ""
+  if s ~= "" and s:sub(-1) ~= "\n" then s = s .. "\n" end
+  for l in s:gmatch("(.-)\n") do t[#t + 1] = l end
+  return t
+end
+
+local DIFF_LIMIT = 200000
+
+local function common_edges(a, b)
+  local s = 0
+  while s < #a and s < #b and a[s + 1] == b[s + 1] do s = s + 1 end
+  local e = 0
+  while e < #a - s and e < #b - s and a[#a - e] == b[#b - e] do e = e + 1 end
+  return s, e
+end
+
+local function lcs_rows(a, b)
+  local n, m = #a, #b
+  local len = {}
+  for i = 0, n do
+    local row, prev = {}, len[i - 1]
+    len[i] = row
+    for j = 0, m do
+      if i == 0 or j == 0 then
+        row[j] = 0
+      elseif a[i] == b[j] then
+        row[j] = prev[j - 1] + 1
+      else
+        local up, left = prev[j], row[j - 1]
+        row[j] = up > left and up or left
+      end
+    end
+  end
+  local rev, i, j = {}, n, m
+  while i > 0 or j > 0 do
+    if i > 0 and j > 0 and a[i] == b[j] then
+      rev[#rev + 1] = { sign = " ", text = a[i] }
+      i, j = i - 1, j - 1
+    elseif j > 0 and (i == 0 or len[i][j - 1] >= len[i - 1][j]) then
+      rev[#rev + 1] = { sign = "+", text = b[j] }
+      j = j - 1
+    else
+      rev[#rev + 1] = { sign = "-", text = a[i] }
+      i = i - 1
+    end
+  end
+  local rows = {}
+  for k = #rev, 1, -1 do rows[#rows + 1] = rev[k] end
+  return rows
+end
+
+local function trim_context(rows, context)
+  local keep, any = {}, false
+  for i, r in ipairs(rows) do
+    if r.sign ~= " " then
+      any = true
+      for j = math.max(1, i - context), math.min(#rows, i + context) do keep[j] = true end
+    end
+  end
+  if not any then return {} end
+  local out, skipped = {}, {}
+  for i, r in ipairs(rows) do
+    if keep[i] then
+      if #out > 0 and #skipped > 1 then
+        out[#out + 1] = { separator = true }
+      elseif #out > 0 and #skipped == 1 then
+        out[#out + 1] = skipped[1]
+      end
+      skipped = {}
+      out[#out + 1] = r
+    else
+      skipped[#skipped + 1] = r
+    end
+  end
+  return out
+end
+
+function M.diff(old, new, context)
+  if old ~= "" and new ~= "" and (old:sub(-1) == "\n") ~= (new:sub(-1) == "\n") then
+    old, new = old .. "\n", new .. "\n"
+  end
+  local a, b = M.lines(old), M.lines(new)
+  local s, e = common_edges(a, b)
+  local ma, mb = {}, {}
+  for i = s + 1, #a - e do ma[#ma + 1] = a[i] end
+  for i = s + 1, #b - e do mb[#mb + 1] = b[i] end
+  if #ma == 0 and #mb == 0 then return {} end
+  local mid
+  if #ma * #mb <= DIFF_LIMIT then
+    mid = lcs_rows(ma, mb)
+  else
+    mid = {}
+    for _, t in ipairs(ma) do mid[#mid + 1] = { sign = "-", text = t } end
+    for _, t in ipairs(mb) do mid[#mid + 1] = { sign = "+", text = t } end
+  end
+  local rows = {}
+  for i = math.max(1, s - context + 1), s do rows[#rows + 1] = { sign = " ", text = a[i] } end
+  for _, r in ipairs(mid) do rows[#rows + 1] = r end
+  local tail = #a - e
+  for i = tail + 1, math.min(#a, tail + context) do rows[#rows + 1] = { sign = " ", text = a[i] } end
+  return trim_context(rows, context)
 end
 
 return M

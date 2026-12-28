@@ -39,8 +39,8 @@ async fn standard_tool_views_follow_the_detail_level() {
                 .and_call(
                     "edit_file",
                     json!({"path": "a.rs", "edits": [{
-                        "old_string": "    old();\n",
-                        "new_string": "    new();\n    more();\n",
+                        "old_string": "    old();\n}\nfn b() {}\n",
+                        "new_string": "    new();\n    more();\n}\nfn d() {}\n",
                     }]}),
                 )
                 .and_call("grep", json!({"pattern": "foo"})),
@@ -61,7 +61,7 @@ async fn standard_tool_views_follow_the_detail_level() {
         summary,
         lines(&[
             "    Read 1 file, ran 2 shell commands, called web_search,",
-            "    called grep, edited a.rs (+2 −1), 1 failed",
+            "    called grep, edited a.rs (+3 −2), 1 failed",
         ])
     );
 
@@ -89,8 +89,8 @@ async fn standard_tool_views_follow_the_detail_level() {
             "      │ r4",
             "      ╰ ⋮ +3 lines (click or ctrl+t)",
             "",
-            "    edit_file a.rs (+2 −1)",
-            "      ⋮ +3 diff rows (click or ctrl+t)",
+            "    edit_file a.rs (+3 −2)",
+            "      ⋮ +6 diff rows (click or ctrl+t)",
             "",
             "  ✕ grep foo",
             "      │ no such dir",
@@ -104,14 +104,14 @@ async fn standard_tool_views_follow_the_detail_level() {
         "    read_file src/main.rs (lines 1-3, 3 read)\n      1   fn main() {\n      2   }\n      3   x",
         "      │ c\n      │ d\n      │ e\n      │ f\n      ╰ g",
         "      │ r5\n      │ r6\n      ╰ r7",
-        "    edit_file a.rs (+2 −1)\n        -     old();\n        +     new();\n        +     more();",
+        "    edit_file a.rs (+3 −2)\n        -     old();\n        +     new();\n        +     more();\n          }\n        - fn b() {}\n        + fn d() {}",
     ] {
         assert!(full.contains(want), "{want:?} in\n{full}");
     }
     assert!(!full.contains('⋮'), "{full}");
     assert_eq!(
         std::fs::read_to_string(bone.work_path("a.rs")).unwrap(),
-        "fn z() {}\nfn y() {}\nfn x() {}\nfn a() {\n    new();\n    more();\n}\nfn b() {}\nfn c() {}\n"
+        "fn z() {}\nfn y() {}\nfn x() {}\nfn a() {\n    new();\n    more();\n}\nfn d() {}\nfn c() {}\n"
     );
 }
 

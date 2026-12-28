@@ -1,25 +1,13 @@
 local views = bone.ui.views
 local wrap = bone.text.wrap
+local td = require("bone.tool_display")
+local lines = td.lines
 
 local function append(out, rows)
   for _, r in ipairs(rows) do
     out[#out + 1] = r
   end
   return out
-end
-
-local function lines(s)
-  local t = {}
-  if s == nil or s == "" then
-    return t
-  end
-  for l in (s .. "\n"):gmatch("(.-)\n") do
-    t[#t + 1] = l
-  end
-  if s:sub(-1) == "\n" then
-    t[#t] = nil
-  end
-  return t
 end
 
 local function trim(s)
@@ -411,8 +399,6 @@ local LABEL_MAX = 10
 local GUTTER_MAX = 5
 local PREVIEW_MAX = 5
 local FULL_MAX = 200
-
-local td = require("bone.tool_display")
 local AGENT_PREVIEW_MAX = 3
 
 local function detail()
@@ -438,23 +424,7 @@ local function running_mark(item)
   return math.floor((now - start) / 300) % 2 == 0 and "◌" or "·"
 end
 
-local outcome = td.outcome
-
-local function halted(t, ctx)
-  if t.done or not t.index or (ctx and ctx.region and ctx.region ~= "chat") then return nil end
-  local s = bone.chat.session()
-  local data = s and bone.chat.item(t.index)
-  if not data then return nil end
-  if s.running then
-    local last = bone.chat.items({ kind = "user", last = 1 })[1]
-    local user = last and bone.chat.item(last.index)
-    if not (data.turn and user and user.turn and data.turn < user.turn) then return nil end
-  end
-  for _, n in ipairs(data.turn and bone.chat.items({ turn = data.turn, kind = "notice" }) or {}) do
-    if n.text == "cancelled" then return "stopped" end
-  end
-  return "interrupted"
-end
+local outcome, halted = td.outcome, td.halted
 
 local function elapsed(t)
   local secs = t.started_at and (bone.now() - t.started_at) / 1000
@@ -642,26 +612,6 @@ local function numbered(rows, width)
     }))
   end
   return out
-end
-
-local function diff_lines(old, new)
-  local a, b = lines(old), lines(new)
-  local s = 0
-  while s < #a and s < #b and a[s + 1] == b[s + 1] do
-    s = s + 1
-  end
-  local e = 0
-  while e < #a - s and e < #b - s and a[#a - e] == b[#b - e] do
-    e = e + 1
-  end
-  local rows = {}
-  for i = s + 1, #a - e do
-    rows[#rows + 1] = { sign = "-", text = a[i] }
-  end
-  for i = s + 1, #b - e do
-    rows[#rows + 1] = { sign = "+", text = b[i] }
-  end
-  return rows
 end
 
 local function anchored_diff(out)
@@ -860,7 +810,7 @@ local function edit_rows(args, out)
   local rows, all = {}, false
   for i, edit in ipairs(edits) do
     if i > 1 then rows[#rows + 1] = { separator = true } end
-    append(rows, diff_lines(edit.old_string or "", edit.new_string or ""))
+    append(rows, td.diff(edit.old_string or "", edit.new_string or "", 0))
     all = all or edit.replace_all == true
   end
   return rows, edits, all
