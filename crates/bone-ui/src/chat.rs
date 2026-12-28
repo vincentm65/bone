@@ -509,6 +509,7 @@ impl<L> ChatBuffer<L> {
             .rposition(|e| matches!(e, Entry::User(..)))
         {
             self.outcomes.insert(self.ids[user], t.outcome.clone());
+            self.touch(user);
         }
         if let Some(timing) = t.timing {
             let users = self.entries.iter().filter(|e| matches!(e, Entry::User(..)));
@@ -1283,6 +1284,7 @@ mod tests {
             started_at: 1,
             duration_ms: 2,
         });
+        let before = c.item_rev(&c.items()[0]);
         c.turn_finished(&TurnFinishedParams {
             session_id: "s".into(),
             turn_id: 1,
@@ -1291,6 +1293,7 @@ mod tests {
         });
         assert!(c.outcomes.contains_key(&1));
         assert_eq!(c.turn_times.get(&1).copied(), timing);
+        assert_ne!(c.item_rev(&c.items()[0]), before);
     }
 
     #[test]
