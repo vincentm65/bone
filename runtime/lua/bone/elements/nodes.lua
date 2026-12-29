@@ -245,38 +245,6 @@ function kinds.meter(el)
   }
 end
 
-function kinds.bars(el, ctx, F)
-  local rows, names, labels = E.bars(el), 0, 0
-  for _, r in ipairs(rows) do
-    names = math.max(names, bone.text.width(r.text))
-    labels = math.max(labels, bone.text.width(r.label))
-  end
-  local room = tonumber(ctx and ctx.width) or 0
-  names = math.ceil(names * style.size.body * 0.58)
-  if room > 0 then names = math.min(names, math.floor(room * 0.4)) end
-  labels = math.ceil((labels + 1) * style.size.small * 0.62)
-  local node = { direction = "column" }
-  for i, r in ipairs(rows) do
-    local fill = style.alpha(group(r.tone, "Accent"), "ff", "fg", "Accent")
-    local row = {
-      direction = "row", gap = style.space.md, align = "center", padding = { 3, 6 }, radius = style.radius.sm,
-      { text = r.text, hl = "Normal", bold = r.on or nil, size = style.size.body, width = names, shrink = 0,
-        wrap = false, text_overflow = "ellipsis", tooltip = r.text },
-      style.finish({
-        grow = 1, width = 0, height = 8, radius = 4, bg = "Selection", direction = "row",
-        r.part > 0 and style.finish({
-          width = string.format("%.1f%%", r.part * 100), min_width = 2, radius = 4, bg = fill }) or nil,
-      }),
-      { text = r.label, hl = r.on and "Normal" or "Dim", size = style.size.small, width = labels, shrink = 0,
-        wrap = false, text_align = "right" },
-    }
-    local click = F.press(el, i)
-    if click then target(cursor(widgets.press(row, click), F.at(el, i)), F, el, i) end
-    node[i] = style.finish(row)
-  end
-  return node
-end
-
 function kinds.table(el, _, F)
   local t = F.table(el)
   local function row(cells_of)

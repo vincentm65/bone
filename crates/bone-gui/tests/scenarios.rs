@@ -64,7 +64,7 @@ async fn a_shown_panel_hides_reopens_and_deletes_itself_from_its_buttons() {
     bone.write_config(
         "plugins/tmp-disk/view.lua",
         "local body = 'body here' return { title = 'Disk', view = function() return { kind = 'column', \
-         { kind = 'text', text = body }, { kind = 'bars', items = { { text = 'videos', value = 3 } }, \
+         { kind = 'text', text = body }, { kind = 'list', items = { { text = 'videos' } }, \
          on_press = function() body = 'videos picked' end } } end }",
     );
     bone.write_config(

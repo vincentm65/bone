@@ -56,7 +56,7 @@ return {
     eq(bone.ui.panel.get("tmp-broken"), nil, "and nothing opens")
 
     plugin("tmp-unknown", made.a, [[return { view = function() return { kind = "pie" } end }]])
-    assert(read("tmp-unknown"):find("^ERROR: unknown element pie; the kinds are badge, bars, button, chart, checklist, code, column, diff, divider, draw"), "so is an unknown element")
+    assert(read("tmp-unknown"):find("^ERROR: unknown element pie; the kinds are badge, button, chart, checklist, code, column, diff, divider, draw"), "so is an unknown element")
 
     local clicks = [[local picked = "none"
     return { try = { %q }, view = function() return { kind = "column",
