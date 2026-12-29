@@ -10,6 +10,10 @@ local function cursor(node, on)
   return node
 end
 
+local function one_line(text)
+  return (tostring(text):gsub("%s*\n%s*", " "))
+end
+
 local function target(node, F, el, i)
   node.id = node.id or F.id(F.n(el, i))
   return node
@@ -82,13 +86,14 @@ function kinds.list(el, _, F)
     if marks then
       line[#line + 1] = { text = it.on and "●" or "", hl = "Accent", size = style.size.small, width = 10, shrink = 0 }
     end
-    line[#line + 1] = { text = tostring(it.text or ""), hl = group(it.tone), size = style.size.body, grow = 1, width = 0,
+    line[#line + 1] = { text = one_line(it.text or ""), hl = group(it.tone), size = style.size.body, grow = 1, width = 0,
       wrap = false, text_overflow = "ellipsis" }
     for _, b in ipairs(it.badges or {}) do
       line[#line + 1] = widgets.pill(tostring(b.text or ""), { hl = group(b.tone, "Dim"), bg = "Selection" })
     end
     if it.detail then
-      line[#line + 1] = { text = tostring(it.detail), hl = "Dim", size = style.size.small, wrap = false }
+      line[#line + 1] = { text = one_line(it.detail), hl = "Dim", size = style.size.small, wrap = false,
+        text_overflow = "ellipsis", shrink = 1, max_width = "50%", overflow = "hidden" }
     end
     local on = owned and i == el.selected
     local node = widgets.entry(on, { line }, F.press(el, i))

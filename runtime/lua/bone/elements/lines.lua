@@ -215,11 +215,18 @@ function block.list(el, width, F, out)
     local first = {}
     if (it.depth or 0) > 0 then first[#first + 1] = { string.rep("  ", it.depth), "Normal" } end
     if marks then first[#first + 1] = { it.on and "● " or "  ", "Accent" } end
-    local spans = { { tostring(it.text or ""), group(it.tone) } }
+    local rest = {}
     for _, b in ipairs(it.badges or {}) do
-      spans[#spans + 1] = { " " .. inline.badge(b)[1][1], group(b.tone, "Dim") }
+      rest[#rest + 1] = { " " .. inline.badge(b)[1][1], group(b.tone, "Dim") }
     end
-    if it.detail then spans[#spans + 1] = { "  " .. tostring(it.detail), "Dim" } end
+    if it.detail then rest[#rest + 1] = { "  " .. tostring(it.detail), "Dim" } end
+    local text = tostring(it.text or "")
+    if el.truncate then
+      local room = width - cells(first)
+      text = bone.text.truncate(text, math.max(8, math.floor(room / 2), room - cells(rest)))
+    end
+    local spans = { { text, group(it.tone) } }
+    add(spans, rest)
     entry(el, i, first, spans, width, F, out, owned and i == el.selected)
   end
 end

@@ -63,6 +63,14 @@ E.key(st, "space")
 eq(pressed[2], "go", "the cursor stops at the last target")
 eq(E.key({ targets = {} }, "down"), false, "a view with no targets leaves the keys")
 
+local function flat_text(lines)
+  local all = {}
+  for _, l in ipairs(lines) do
+    for _, s in ipairs(l) do all[#all + 1] = type(s) == "table" and (s[1] or "") or s end
+  end
+  return table.concat(all)
+end
+
 local function picture(on_press)
   return { kind = "image", path = "photo.png", alt = "a photo", detail = "PNG · 1920×1200",
     on_press = on_press }
@@ -104,6 +112,13 @@ local narrow = E.lines({ kind = "text", text = "a long detail that does not fit"
 eq(#narrow, 1, "a truncated text keeps to one line")
 local cut = E.lines({ kind = "list", truncate = true, items = { { text = "a long entry that does not fit" } } }, 10, {}, true)
 eq(#cut, 1, "and so does each entry of a truncated list")
+
+local kept = flat_text(E.lines({ kind = "list", truncate = true,
+  items = { { text = "a long entry that does not fit", detail = "a.rs:1" } } }, 20, {}, true))
+eq(kept:find("a.rs:1", 1, true) ~= nil, true, "which keeps its detail")
+local shared = flat_text(E.lines({ kind = "list", truncate = true,
+  items = { { text = "src/main.rs:120", detail = "a long detail that takes more than the whole line" } } }, 40, {}, true))
+eq(shared:find("src/main.rs:120  a long", 1, true) ~= nil, true, "and a long detail leaves the text its half")
 
 local bar
 local function bars(max)
