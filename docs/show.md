@@ -1,7 +1,10 @@
 # Show the user a live panel
 
-Write one Lua file and bone opens it as a panel beside this chat, in the terminal
-and the desktop app. Copy this, with the chat ID from your system prompt and a
+Write one Lua file and bone shows it in your answer or as a panel beside this chat,
+in the terminal and the desktop app. Prefer `inline = true` for a chart, table or
+diagram that belongs to the answer: put the folder's path on a line of its own in
+your answer, and it is drawn there. Leave `inline` out for a view the user keeps open
+and works in, or one with a `field`; that one docks beside the chat. Copy this, with the chat ID from your system prompt and a
 folder name of your own that starts with `tmp-`:
 
 ```bash
@@ -32,6 +35,7 @@ file means no bone window is open.
 
 What `view.lua` returns:
 
+- `inline`: `true` to draw it in your answer, as above, 72 columns wide or less.
 - `view(ctx, out)`: builds the elements. It runs on every draw, so it only builds.
   Keep what the user picked or typed in locals above `return`.
 - `run`: a shell command for numbers that change, and `every`, the seconds between
@@ -62,6 +66,6 @@ What `view.lua` returns:
 Texts, items, series and cells written as `{ text, value, tone }` take a `tone`: `normal`,
 `dim`, `accent`, `success`, `warning` or `error`. Aim for one screen, about 35 lines.
 
-The title, a hide button and a delete button are added for you, and the width fits
+A docked panel gets its title, a hide button and a delete button, and its width fits
 what you show. A panel deletes itself 7 days after it was last written, or with its
-chat.
+chat; an inline one without `run` stays as long as the chat.

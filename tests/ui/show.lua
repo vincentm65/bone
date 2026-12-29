@@ -30,7 +30,7 @@ end
 
 local function hidden(name) return bone.ui.panel.get(name):info().hidden end
 
-for _, name in ipairs({ "good", "broken", "unknown", "tried", "lost", "typed", "unchecked", "long", "short", "past", "fails", "live", "clock" }) do
+for _, name in ipairs({ "good", "broken", "unknown", "tried", "lost", "typed", "unchecked", "long", "short", "past", "fails", "live", "clock", "inline", "inline-field" }) do
   bone.fs.mkdir(root .. "tmp-" .. name)
 end
 bone.request("session/create", {}, function(r) made.a = r.session_id end)
@@ -95,6 +95,41 @@ return {
     eq(bone.ui.panel.get("tmp-short"):info().size, 48, "and no wider")
     plugin("tmp-past", made.a, [[return { dock = "top", size = 3, run = "echo", every = 1, view = function(ctx)
       return { kind = "text", text = tostring(#ctx.past) } end }]])
+
+    plugin("tmp-inline", made.a, [[local picked = "none"
+    return { inline = true, title = "Sizes", try = { "two" }, view = function() return { kind = "column",
+      { kind = "list", items = { { text = "one" }, { text = "two" } },
+        on_press = function(_, item) picked = item.text end },
+      { kind = "text", text = "picked " .. picked } } end }]])
+    local path = root .. "tmp-inline"
+    assert(read("tmp-inline"):find("on a line of its own in your answer:\n" .. path, 1, true), "says how to show it")
+    eq(bone.ui.panel.get("tmp-inline"), nil, "an inline panel does not dock")
+    if not bone.has_capability("gui.window_nodes") then
+      local function answer(text)
+        local rows = bone.ui.views.assistant({ kind = "assistant", key = "e1", index = 1, text = text }, { width = 60 })
+        local out = {}
+        for i, row in ipairs(rows) do
+          local parts = {}
+          for _, s in ipairs(row) do parts[#parts + 1] = s[1] end
+          out[i] = table.concat(parts)
+        end
+        return table.concat(out, "\n"), rows
+      end
+      local text, rows = answer("Before.\n" .. path .. "\nAfter.")
+      assert(text:find("Before.*Sizes.*one.*two.*picked none.*After"), "it is drawn where its path stands")
+      assert(not text:find("tmp-inline", 1, true), "in place of the path")
+      for _, row in ipairs(rows) do
+        if row.panel and row[#row][1]:find("two") then
+          require("bone.elements").hit(row.panel.st, row.panel.line, 3)
+        end
+      end
+      assert(answer(path):find("picked two", 1, true), "and takes a click")
+      assert(answer("```\n" .. path .. "\n```"):find("tmp-inline", 1, true), "a path in a code block stays text")
+      assert(answer("see " .. path):find("tmp-inline", 1, true), "and so does one inside a sentence")
+    end
+    plugin("tmp-inline-field", made.a, [[return { inline = true, view = function()
+      return { kind = "field", label = "Find", value = "", on_change = function() end } end }]])
+    assert(read("tmp-inline-field"):find("^ERROR: a field only works in a docked panel"), "a field needs a docked panel")
 
     plugin("tmp-fails", made.a, [[return { run = "echo no such disk >&2; exit 3", view = function() end }]])
     __wait = function() return bone.fs.list(root .. "tmp-fails") and io.open(root .. "tmp-fails/panel.txt") ~= nil end

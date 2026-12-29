@@ -88,6 +88,47 @@ async fn a_shown_panel_hides_reopens_and_deletes_itself_from_its_buttons() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_inline_panel_is_drawn_in_the_answer_and_again_when_the_chat_reopens() {
+    let answer = "Before it.\n\n~/.bone/plugins/tmp-sizes\n\nAfter it.";
+    let bone = Bone::setup().reply(Reply::text(answer)).start().await;
+    let mut gui = bone.gui().await;
+    gui.send("hello");
+    gui.wait_text("After it.").await;
+    gui.wait_lua("bone.chat.session().session_id ~= nil").await;
+    let chat = gui.eval("bone.chat.session().session_id");
+    let count = bone.config_path("count");
+    bone.write_config(
+        "plugins/tmp-sizes/view.lua",
+        &format!(
+            "local picked = 'none' return {{ inline = true, every = 1, \
+             run = 'echo x >> {0}; wc -l < {0}', view = function(_, out) return {{ kind = 'column', \
+             {{ kind = 'text', text = tonumber(out) >= 2 and 'ran again' or 'ran once' }}, \
+             {{ kind = 'list', items = {{ {{ text = 'videos' }} }}, \
+             on_press = function(_, item) picked = item.text end }}, \
+             {{ kind = 'text', text = 'picked ' .. picked }} }} end }}",
+            count.display()
+        ),
+    );
+    bone.write_config(
+        "plugins/tmp-sizes/ui.lua",
+        &format!("require('bone.show')('{chat}')"),
+    );
+    gui.lua("bone.plugin.load('tmp-sizes')");
+    gui.wait_text("picked none").await;
+    gui.wait_text("ran again").await;
+    gui.click_text("videos");
+    gui.wait_text("picked videos").await;
+    gui.wait_gone("tmp-sizes").await;
+    assert_eq!(gui.state().lua_errors().len(), 0);
+
+    let mut again = bone.gui().await;
+    again.lua(&format!("bone.api.open_session('{chat}')"));
+    again.wait_text("picked none").await;
+    again.wait_text("After it.").await;
+    assert_eq!(again.state().lua_errors().len(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_shown_panel_takes_what_is_typed_into_its_field() {
     let bone = Bone::setup().reply(Reply::text("hi")).start().await;
     let mut gui = bone.gui().await;

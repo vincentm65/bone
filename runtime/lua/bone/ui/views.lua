@@ -1,6 +1,7 @@
 local views = bone.ui.views
 local wrap = bone.text.wrap
 local td = require("bone.tool_display")
+local inline = require("bone.inline")
 local lines = td.lines
 
 local function append(out, rows)
@@ -226,7 +227,16 @@ local function blocks(text, width, indent)
   for _, line in ipairs(lines(text)) do
     local mark = line:match("^%s*(```)") or line:match("^%s*(~~~)")
     local hashes = not fence and line:match("^%s*(##?) ")
-    if hashes then
+    local panel = not fence and inline.at(line)
+    if panel then
+      flush()
+      blank()
+      for n, row in ipairs(panel.lines(width - #indent)) do
+        if type(row) == "string" or type(row[1]) == "string" then row = { row } end
+        out[#out + 1] = append({ { indent, "Normal" }, panel = { st = panel.st, line = n, col = #indent } }, row)
+      end
+      blank()
+    elseif hashes then
       flush()
       append(out, heading(line, #hashes, width, indent))
     else
@@ -1241,8 +1251,7 @@ function views.tool(item, ctx)
   return render_tool(item, ctx, full)
 end
 
-local function link_at(item, index, line, col)
-  local rows = views.assistant(item, { width = chat_width or 80, prev = index > 1 })
+local function link_at(rows, item, line, col)
   if not rows[line] then return nil end
   local first = line
   while first > 1 and rows[first].copy and rows[first].copy.join do first = first - 1 end
@@ -1308,7 +1317,10 @@ bone.on("mouse", function(ev)
   end
   local item = bone.chat.item(ev.index)
   if item and item.kind == "assistant" and ev.region == "chat" then
-    local url = link_at(item, ev.index, ev.line, ev.col)
+    local rows = views.assistant(item, { width = chat_width or 80, prev = ev.index > 1 })
+    local panel = rows[ev.line] and rows[ev.line].panel
+    if panel then return require("bone.elements").hit(panel.st, panel.line, ev.col - panel.col) end
+    local url = link_at(rows, item, ev.line, ev.col)
     if url then open_url(url) end
     return
   end

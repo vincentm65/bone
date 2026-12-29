@@ -1,4 +1,5 @@
 local elements = require("bone.elements")
+local inline = require("bone.inline")
 
 local KEEP_SECONDS = 7 * 24 * 60 * 60
 local RUN_TIMEOUT = 30000
@@ -18,7 +19,11 @@ local function load_view(dir, chat)
   assert(spec.run == nil or type(spec.run) == "string", "run must be a shell command")
   assert(spec.every == nil or type(spec.every) == "number", "every must be a number of seconds")
   assert(spec.run or not spec.every, "every needs run, the shell command to repeat; leave it out if nothing changes")
-  if spec.dock == "top" or spec.dock == "bottom" then spec.size = spec.size or 16 end
+  if spec.inline then
+    spec.size = spec.size or WIDE
+  elseif spec.dock == "top" or spec.dock == "bottom" then
+    spec.size = spec.size or 16
+  end
   return spec
 end
 
@@ -89,6 +94,14 @@ local function try(spec, output, past)
   return ("\n\n--- not checked: nothing was pressed. Add try = { %q } to see what a press does"):format(name)
 end
 
+local function refuse_fields(tree, size)
+  local st = {}
+  elements.lines(tree, size, st, false)
+  for _, t in ipairs(st.targets) do
+    if t.el.on_change then error("a field only works in a docked panel; leave out inline", 0) end
+  end
+end
+
 local function written(dir)
   for _, e in ipairs(bone.fs.list(dir) or {}) do
     if e.name == "view.lua" then return e.modified end
@@ -105,7 +118,10 @@ return function(chat)
   local me = bone.plugin.current()
   local dir = PHONE and "~/.bone/plugins/" .. me.name or me.dir
   local stamp = written(me.dir)
-  if not PHONE and stamp and os.time() - stamp > KEEP_SECONDS then
+  inline.panels[me.name] = nil
+  local ok, spec = pcall(load_view, me.dir, chat)
+  local lasting = ok and spec.inline and not spec.run
+  if not PHONE and not lasting and stamp and os.time() - stamp > KEEP_SECONDS then
     bone.fs.remove_tree(dir)
     return
   end
@@ -119,7 +135,6 @@ return function(chat)
     reported = text
     bone.fs.write(dir .. "/panel.txt", text .. "\n")
   end
-  local ok, spec = pcall(load_view, me.dir, chat)
   if not ok then return PHONE or report("ERROR: " .. tostring(spec)) end
 
   local apps = bone.has_capability("gui.window_nodes")
@@ -146,6 +161,7 @@ return function(chat)
         if panel then bone.ui.panel.update(me.name, { size = spec.size }) end
       end
       local now = as_text(tree, spec.size)
+      if spec.inline then refuse_fields(tree, spec.size) end
       if apps then elements.node(tree, { width = spec.size * 8, height = 400 }, {}, false) end
       tried = tried or { pcall(function()
         local copy = load_view(me.dir, chat)
@@ -153,7 +169,8 @@ return function(chat)
         return try(copy, output, past)
       end) }
       if not tried[1] then error(tried[2], 0) end
-      return now .. tried[2]
+      return now .. tried[2] .. (spec.inline
+        and "\n\n--- to show it, put this on a line of its own in your answer:\n" .. dir or "")
     end)
     report(drawn and text or "ERROR: " .. tostring(text))
     return drawn
@@ -168,6 +185,12 @@ return function(chat)
   end
   local function first() return draw({ columns = spec.size or NARROW, rows = 40, focused = false }) end
 
+  local function redraw()
+    for _, item in ipairs(bone.chat.items({ kind = "assistant" })) do
+      if item.text:find(me.name, 1, true) then bone.chat.redraw(item.index) end
+    end
+  end
+
   local function run()
     if running then return end
     running = true
@@ -180,6 +203,7 @@ return function(chat)
         if #past > PAST then table.remove(past, 1) end
       end
       first()
+      if spec.inline then redraw() end
       if bone.gui then bone.gui.invalidate() end
     end)
   end
@@ -199,6 +223,29 @@ return function(chat)
   else
     local _, good = first()
     if not good then return end
+  end
+
+  if spec.inline then
+    local st = { redraw = redraw }
+    local function content(size)
+      if spec.run then keep_running() end
+      local tree = draw({ columns = size, rows = 40, focused = false })
+      return spec.title and { kind = "column", { kind = "text", text = spec.title, strong = true }, tree } or tree
+    end
+    inline.panels[me.name] = {
+      st = st,
+      lines = function(width)
+        local size = math.min(width, spec.size)
+        return (elements.lines(content(size), size, st, false))
+      end,
+      node = function(width)
+        local ctx = { width = math.min(width or math.huge, spec.size * 8), height = 400 }
+        return { direction = "column", width = ctx.width, max_width = "100%",
+          elements.node(content(math.floor(ctx.width / 8)), ctx, st, false) }
+      end,
+    }
+    bone.on("chat/shown", redraw)
+    return redraw()
   end
 
   local name = spec.title or me.name

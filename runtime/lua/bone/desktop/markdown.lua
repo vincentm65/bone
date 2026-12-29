@@ -1,6 +1,7 @@
 local M = {}
 
 local style = require("bone.nodes.style")
+local inline = require("bone.inline")
 
 M.text_size = style.size.text
 M.small_size = style.size.caption
@@ -90,13 +91,16 @@ local function is_local(src)
   return type(src) == "string" and (src:find("^~?/") or src:find("^%a:[/\\]")) ~= nil
 end
 
-local function bare_path(spans)
+local function bare_text(spans)
   local t = ""
   for _, s in ipairs(spans) do
-    if s.link then return nil end
+    if s.link then return "" end
     t = t .. (s.text or "")
   end
-  t = t:match("^%s*(.-)%s*$")
+  return t:match("^%s*(.-)%s*$")
+end
+
+local function bare_path(t)
   if not is_local(t) or t:find("%s") then return nil end
   local ext = t:match("%.(%w+)$")
   return ext and IMAGE_EXT[ext:lower()] and t or nil
@@ -179,7 +183,12 @@ local function paragraphs(text, group, id, width, redraw, images)
     local found
     if images and (k == "paragraph" or k == "item" or k == "quote") then
       b.spans, found = take_images(b.spans or {})
-      local path = k == "paragraph" and #found == 0 and bare_path(b.spans)
+      local alone = k == "paragraph" and #found == 0 and bare_text(b.spans) or ""
+      local path, panel = bare_path(alone), inline.at(alone)
+      if panel then
+        add({ node = panel.node(width), gap = 6 })
+        k = "images"
+      end
       if path then b.spans, found = {}, { { src = path, alt = "" } } end
       if #b.spans == 0 and #found > 0 then k = "images" end
     end

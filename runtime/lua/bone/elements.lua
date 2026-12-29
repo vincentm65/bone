@@ -145,12 +145,14 @@ function M.focus(tree, st, focused)
       return function()
         st.cursor = n
         t.el.on_select(t.i, (t.el.items or {})[t.i])
+        if st.redraw then st.redraw() end
       end
     end
     if not t.fn then return nil end
     return function()
       st.cursor = n
       t.fn()
+      if st.redraw then st.redraw() end
     end
   end
   return F
@@ -224,7 +226,7 @@ local function build(st, ctx, gui)
   return tree
 end
 
-local function hit(st, line, col)
+function M.hit(st, line, col)
   for _, h in ipairs(st and st.hits and st.hits[line] or {}) do
     if col >= h[1] and col <= h[2] and st.targets[h[3]] then
       local t = st.targets[h[3]]
@@ -236,6 +238,7 @@ local function hit(st, line, col)
       end
       st.cursor = h[3]
       if press then press() end
+      if st.redraw then st.redraw() end
       return true
     end
   end
@@ -247,7 +250,7 @@ function M.mouse(ev)
   if ev.popup then
     local st = states["win:" .. tostring(ev.popup)]
     if not st or not ev.popup_row then return false end
-    return hit(st, ev.popup_row - 1 + (st.top or 0), (ev.popup_col or 1) - 2)
+    return M.hit(st, ev.popup_row - 1 + (st.top or 0), (ev.popup_col or 1) - 2)
   end
   if not ev.panel then return false end
   local st = states["panel:" .. ev.panel]
@@ -256,7 +259,7 @@ function M.mouse(ev)
   local info = panel and panel:info()
   if not info then return false end
   local col = info.col and ev.x and ev.x - info.col + 1 or 1
-  if hit(st, ev.panel_line, col) then
+  if M.hit(st, ev.panel_line, col) then
     info = panel:info()
     if info and not info.hidden and info.focusable ~= false then panel:focus() end
     return true
