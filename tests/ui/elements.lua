@@ -102,6 +102,31 @@ eq(folded, 3, "with the entry the cursor is on")
 eq(#plines >= 3, true, "two columns")
 local narrow = E.lines({ kind = "text", text = "a long detail that does not fit", truncate = true }, 10, {}, true)
 eq(#narrow, 1, "a truncated text keeps to one line")
+local cut = E.lines({ kind = "list", truncate = true, items = { { text = "a long entry that does not fit" } } }, 10, {}, true)
+eq(#cut, 1, "and so does each entry of a truncated list")
+
+local bar
+local function bars(max)
+  return { kind = "bars", max = max, current = 1, on_press = function(i, it) bar = i .. it.text end,
+    items = { { text = "alpha", value = 10 }, { text = "b", value = 5, label = "five" }, { text = "c", value = 0 } } }
+end
+local function flat(lines)
+  local rows = {}
+  for i, l in ipairs(lines) do
+    rows[i] = ""
+    for _, s in ipairs(l) do rows[i] = rows[i] .. (type(s) == "table" and s[1] or s) end
+  end
+  return rows
+end
+local bst = {}
+local chart = flat(E.lines(bars(), 30, bst, false))
+eq(chart[1], "alpha " .. ("█"):rep(19) .. "   10", "the largest value fills its bar")
+eq(chart[2], "b     " .. ("█"):rep(9) .. "▌" .. (" "):rep(10) .. "five", "the others are drawn to scale")
+eq(chart[3], "c" .. (" "):rep(28) .. "0", "nothing has no bar")
+bst.targets[2].fn()
+eq(bar, "2b", "a bar can be pressed")
+eq(select(2, flat(E.lines(bars(40), 30, {}, false))[1]:gsub("█", "")), 4, "max sets what fills a bar")
+if side == "gui" then eq(#E.node(bars(), { width = 300, height = 300 }, {}, false), 3, "a bar chart as nodes") end
 if side == "gui" then eq(type(E.node(picker(), { width = 400, height = 300 }, {}, true)), "table", "as nodes") end
 
 local p = bone.ui.panel.open({ id = "conf_view", dock = "right", size = 24, view = tree, focus = true })

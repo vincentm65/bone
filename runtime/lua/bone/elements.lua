@@ -3,7 +3,7 @@ local M = {}
 M.kinds = {
   text = true, row = true, column = true, section = true, split = true, list = true,
   checklist = true, button = true, tabs = true, field = true, diff = true, code = true,
-  markdown = true, image = true, badge = true, meter = true, spinner = true,
+  markdown = true, image = true, badge = true, meter = true, bars = true, spinner = true,
   divider = true, hints = true,
 }
 
@@ -27,6 +27,20 @@ function M.controlled(el)
   return el.kind == "list" and el.selected ~= nil and el.on_select ~= nil
 end
 
+function M.bars(el)
+  local most, rows = tonumber(el.max), {}
+  for i, it in ipairs(el.items or {}) do
+    local value = tonumber(it.value) or 0
+    rows[i] = { text = tostring(it.text or ""), value = value, label = tostring(it.label or it.value or ""),
+      on = i == el.current, tone = it.tone or (el.current and i ~= el.current and "dim" or "accent") }
+    if not el.max then most = math.max(most or 0, value) end
+  end
+  for _, r in ipairs(rows) do
+    r.part = most and most > 0 and r.value > 0 and math.min(1, r.value / most) or 0
+  end
+  return rows
+end
+
 bone.hl.set("ElementStrong", { link = "Normal", bold = true, default = true })
 bone.hl.set("ElementDone", { link = "Dim", strikethrough = true, default = true })
 
@@ -46,7 +60,7 @@ function M.focus(tree, st, focused)
     if k == "field" and el.editing then st.editing = true end
     if k == "button" or k == "field" or k == "image" then
       if el.on_press then add(el, nil, el.on_press) end
-    elseif k == "list" or k == "checklist" then
+    elseif k == "list" or k == "checklist" or k == "bars" then
       local controlled, first = M.controlled(el), #list + 1
       for i, it in ipairs(el.items or {}) do
         local fn = it.on_press or (el.on_press and function() el.on_press(i, it) end)

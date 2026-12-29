@@ -195,6 +195,7 @@ local function entry(el, i, first, spans, width, F, out, on)
     for _, s in ipairs(spans) do s[2] = "Selection" end
   end
   local start = #out
+  if el.truncate then spans = bone.text.clip(spans, math.max(width - cells(first), 1)) end
   local rest = { { string.rep(" ", cells(first)), on and "Selection" or "Normal" } }
   add(out, wrap(spans, width, { first = #first > 0 and first or nil, rest = #first > 0 and rest or nil,
     pad = on and "Selection" or nil }))
@@ -233,6 +234,31 @@ function block.checklist(el, width, F, out)
   for i, it in ipairs(el.items or {}) do
     local c = CHECK[it.state] or CHECK.todo
     entry(el, i, { { c[1], c[2] } }, { { tostring(it.text or ""), c[3] } }, width, F, out)
+  end
+end
+
+local EIGHTHS = { "▏", "▎", "▍", "▌", "▋", "▊", "▉" }
+
+function block.bars(el, width, F, out)
+  local rows, names, labels = E.bars(el), 0, 0
+  for _, r in ipairs(rows) do
+    names = math.max(names, bone.text.width(r.text))
+    labels = math.max(labels, bone.text.width(r.label))
+  end
+  names = math.min(names, math.max(8, math.floor(width * 0.4)))
+  local room = math.max(1, width - names - labels - 2)
+  for i, r in ipairs(rows) do
+    local eighths = r.part > 0 and math.max(1, math.floor(r.part * room * 8 + 0.5)) or 0
+    local bar = string.rep("█", math.floor(eighths / 8)) .. (EIGHTHS[eighths % 8] or "")
+    local spans = fit({ { bone.text.truncate(r.text, names), r.on and "ElementStrong" or "Normal" } }, names)
+    spans[#spans + 1] = { " ", "Normal" }
+    for _, s in ipairs(fit({ { bar, group(r.tone, "Accent") } }, room)) do spans[#spans + 1] = s end
+    spans[#spans + 1] = { string.rep(" ", labels - bone.text.width(r.label) + 1) .. r.label, r.on and "Normal" or "Dim" }
+    if F.at(el, i) then
+      for _, s in ipairs(spans) do s[2] = "Selection" end
+    end
+    out[#out + 1] = bone.text.clip(spans, math.max(width, 1))
+    F.hit(#out, F.n(el, i))
   end
 end
 
