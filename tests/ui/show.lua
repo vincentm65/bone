@@ -22,10 +22,8 @@ local function runs(name)
 end
 
 local function counter(name, chat)
-  plugin(name, chat, ([[return { dock = "top", size = 3, every = 1,
-    run = 'echo x >> "%s/count"; wc -l < "%s/count"',
-    view = function(_, out) return { kind = "text", text = out:match("%%d+") } end }]])
-    :format(root .. name, root .. name))
+  plugin(name, chat, [[return { dock = "top", size = 3, every = 1, run = "echo x",
+    view = function(ctx) return { kind = "text", text = tostring(#ctx.past) } end }]])
 end
 
 local function hidden(name) return bone.ui.panel.get(name):info().hidden end
@@ -93,16 +91,15 @@ return {
     assert(read("tmp-long"):find(("x"):rep(60), 1, true), "a panel is as wide as what it shows needs")
     eq(bone.ui.panel.get("tmp-long"):info().size, 72, "on the screen too")
     eq(bone.ui.panel.get("tmp-short"):info().size, 48, "and no wider")
-    plugin("tmp-past", made.a, [[return { dock = "top", size = 3, run = "echo", every = 1, view = function(ctx)
-      return { kind = "text", text = tostring(#ctx.past) } end }]])
+    counter("tmp-past", made.a)
 
     plugin("tmp-inline", made.a, [[local picked = "none"
     return { inline = true, title = "Sizes", try = { "two" }, view = function() return { kind = "column",
       { kind = "list", items = { { text = "one" }, { text = "two" } },
         on_press = function(_, item) picked = item.text end },
       { kind = "text", text = "picked " .. picked } } end }]])
-    local path = root .. "tmp-inline"
-    assert(read("tmp-inline"):find("on a line of its own in your answer:\n" .. path, 1, true), "says how to show it")
+    local path = read("tmp-inline"):match("on a line of its own in your answer:\n([^\n]*tmp%-inline)\n$")
+    assert(path, "says how to show it")
     local docked = bone.ui.panel.get("tmp-inline")
     eq(docked and docked:info().visible or false, false, "an inline panel does not dock")
     if not bone.has_capability("gui.window_nodes") then
@@ -134,7 +131,9 @@ return {
       { kind = "text", text = "looking for " .. find } } end }]])
     assert(read("tmp-inline-field"):find("after Find = disk.*looking for disk"), "a field works inline too")
 
-    plugin("tmp-fails", made.a, [[return { run = "echo no such disk >&2; exit 3", view = function() end }]])
+    local fail = bone.api_info().os == "windows" and "[Console]::Error.WriteLine('no such disk'); exit 3"
+      or "echo no such disk >&2; exit 3"
+    plugin("tmp-fails", made.a, ([[return { run = %q, view = function() end }]]):format(fail))
     __wait = function() return bone.fs.list(root .. "tmp-fails") and io.open(root .. "tmp-fails/panel.txt") ~= nil end
   end,
   function()

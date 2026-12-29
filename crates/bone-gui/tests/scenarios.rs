@@ -96,18 +96,14 @@ async fn an_inline_panel_is_drawn_in_the_answer_and_again_when_the_chat_reopens(
     gui.wait_text("After it.").await;
     gui.wait_lua("bone.chat.session().session_id ~= nil").await;
     let chat = gui.eval("bone.chat.session().session_id");
-    let count = bone.config_path("count");
     bone.write_config(
         "plugins/tmp-sizes/view.lua",
-        &format!(
-            "local picked = 'none' return {{ inline = true, every = 1, \
-             run = 'echo x >> {0}; wc -l < {0}', view = function(_, out) return {{ kind = 'column', \
-             {{ kind = 'text', text = tonumber(out) >= 2 and 'ran again' or 'ran once' }}, \
-             {{ kind = 'list', items = {{ {{ text = 'videos' }} }}, \
-             on_press = function(_, item) picked = item.text end }}, \
-             {{ kind = 'text', text = 'picked ' .. picked }} }} end }}",
-            count.display()
-        ),
+        "local picked = 'none' return { inline = true, every = 1, run = 'echo x', \
+         view = function(ctx) return { kind = 'column', \
+         { kind = 'text', text = #ctx.past >= 2 and 'ran again' or 'ran once' }, \
+         { kind = 'list', items = { { text = 'videos' } }, \
+         on_press = function(_, item) picked = item.text end }, \
+         { kind = 'text', text = 'picked ' .. picked } } end }",
     );
     bone.write_config(
         "plugins/tmp-sizes/ui.lua",
@@ -169,7 +165,7 @@ async fn a_shown_panel_takes_what_is_typed_into_its_field() {
     gui.key(Key::Backspace, Modifiers::NONE);
     gui.type_text("7");
     gui.wait_text("twice is 14").await;
-    gui.key(Key::Char('a'), Modifiers::CTRL);
+    gui.key(Key::Char('a'), Modifiers::COMMAND);
     gui.type_text("12000");
     gui.wait_text("twice is 24000").await;
     assert_eq!(
@@ -213,7 +209,7 @@ async fn a_panel_in_the_answer_takes_what_is_typed_into_its_fields() {
     gui.key(Key::Tab, Modifiers::NONE);
     gui.wait_lua("bone.gui.focused() == 'inline:tmp-price:field:Price'")
         .await;
-    gui.key(Key::Char('a'), Modifiers::CTRL);
+    gui.key(Key::Char('a'), Modifiers::COMMAND);
     gui.type_text("12000");
     gui.wait_text("twice is 24000 for jq").await;
     gui.key(Key::Enter, Modifiers::NONE);
