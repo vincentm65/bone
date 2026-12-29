@@ -696,6 +696,8 @@ impl Gui {
             frame.input_pressed = true;
             vs.input_focus = Some(key.clone());
             vs.focused = None;
+            vs.invalidate();
+            fx.out.repaint();
         }
         let mut has_keys = vs.input_focus.as_deref() == Some(&key);
         if out.escaped || (out.submitted && !t.multiline) {
