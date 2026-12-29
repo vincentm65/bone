@@ -254,7 +254,7 @@ function kinds.table(el, _, F)
       box.wrap, box.text_overflow = false, "ellipsis"
       box.text_align = col.number and "right" or nil
       if c == t.widest then
-        box.grow, box.width = 1, 0
+        box.grow, box.width, box.max_width = 1, 0, math.ceil(col.width * style.size.body * 0.8)
       else
         box.width, box.shrink = math.ceil(col.width * style.size.body * 0.62), 0
       end
@@ -329,13 +329,14 @@ end
 function kinds.draw(el, ctx)
   if el.node then return el.node(ctx) end
   local cell = (bone.gui.window_info() or {}).cell or { w = 8, h = 18 }
+  local height = cell.h - 1
   local node = { direction = "column", overflow = "hidden" }
   for i, line in ipairs(drawing(el, math.max(1, math.floor((ctx.width or 0) / cell.w)))) do
     local spans = {}
     for s, part in ipairs(line) do
       spans[s] = { text = part[1], hl = part[2], bg = part[2] ~= "Normal" and part[2] or nil }
     end
-    node[i] = { height = cell.h, line_height = cell.h, font = "mono", size = bone.o.font_size or 14, wrap = false,
+    node[i] = { height = height, line_height = height, font = "mono", size = bone.o.font_size or 14, wrap = false,
       spans = #spans > 0 and spans or { " " } }
   end
   return node

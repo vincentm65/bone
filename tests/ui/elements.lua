@@ -193,7 +193,12 @@ eq(flat(E.lines(sheet(), 40, tst, false))[2]:match("%a+"), "core", "a third goes
 local mixed = flat(E.lines({ kind = "table", columns = { "Lines" }, rows = { { 5354 }, { 92496 } } }, 40, {}, false))
 eq(mixed[2]:match("%S+"), "5,354", "numbers of one column look alike")
 eq(bone.text.width(flat(E.lines(sheet(), 12, {}, false))[3]) <= 12, true, "a table fits a narrow panel")
-if side == "gui" then eq(#E.node(sheet(), { width = 300, height = 300 }, {}, false), 4, "a table as nodes") end
+if side == "gui" then
+  local node = E.node(sheet(), { width = 900, height = 300 }, {}, false)
+  eq(#node, 4, "a table as nodes")
+  eq(node[2][1].max_width < 150, true, "the numbers stay near short names")
+  eq(node[2][1].max_width, node[1][1].max_width, "under the name of their column")
+end
 
 local lines_of = { kind = "chart", height = 4, labels = { "May", "Jun", "Jul" },
   series = { { name = "Rust", values = { 0, 50, 100 } }, { name = "Lua", values = { 100, 100, 100 } } } }
@@ -233,6 +238,8 @@ if side == "gui" then
   local node = E.node(drawn, { width = 300, height = 300 }, {}, false)
   eq(#node, 5, "the desktop shows the same lines")
   eq(node[3].spans[2].hl, "ErrorMsg", "in the same colors")
+  local cell = (bone.gui.window_info() or {}).cell or { h = 18 }
+  eq(node[1].height < cell.h, true, "lines from row to row touch")
   eq(E.node(nicer, { width = 300, height = 300 }, {}, false).text, "wide 300", "or the nodes made for it")
 end
 
