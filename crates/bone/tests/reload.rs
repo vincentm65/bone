@@ -843,3 +843,59 @@ end
         assert!(sent[1].to_string().contains("before the restart"));
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reload_leaves_the_open_sidebar_and_shown_panels_on_screen() {
+    let answer = "Before it.\n\n~/.bone/plugins/tmp-sizes\n\nAfter it.";
+    let bone = Bone::setup().reply(Reply::text(answer)).start().await;
+    let mut tui = bone.tui().await;
+    tui.send("hello");
+    tui.wait_text("After it.").await;
+    tui.wait_lua("bone.chat.session().session_id ~= nil").await;
+    let chat = tui.eval("bone.chat.session().session_id");
+    bone.write_config(
+        "plugins/tmp-sizes/view.lua",
+        "return { inline = true, run = 'echo x', view = function(_, out) \
+         return { kind = 'text', text = 'read ' .. out:match('%w+') } end }",
+    );
+    bone.write_config(
+        "plugins/tmp-sizes/ui.lua",
+        &format!("require('bone.show')('{chat}')"),
+    );
+    tui.lua("bone.plugin.load('tmp-sizes')");
+    tui.wait_text("read x").await;
+
+    tui.press("ctrl+o");
+    tui.wait_text("Active 1").await;
+    tui.type_text("hel");
+    tui.wait_text("⌕ hel").await;
+    let sidebar = format!("{:?}", tui.area("panel:sessions"));
+    assert!(tui.reload());
+    let screen = tui.screen();
+    assert!(screen.contains("read x"), "{screen}");
+    assert!(screen.contains("Active 1"), "{screen}");
+    assert!(screen.contains("⌕ hel"), "{screen}");
+    assert_eq!(format!("{:?}", tui.area("panel:sessions")), sidebar);
+    assert_eq!(tui.eval("bone.ui.panel.focused()"), "sessions");
+
+    tui.press("esc");
+    tui.press("esc");
+    assert_eq!(tui.eval("tostring(bone.ui.panel.focused())"), "nil");
+    assert!(tui.reload());
+    assert!(tui.screen().contains("Active 1"));
+    assert_eq!(tui.eval("tostring(bone.ui.panel.focused())"), "nil");
+
+    tui.resize(60, 30);
+    tui.press("ctrl+o");
+    tui.wait_text("Processes").await;
+    assert!(tui.reload());
+    let screen = tui.screen();
+    assert!(screen.contains("Processes"), "{screen}");
+    tui.press("ctrl+o");
+    tui.wait_gone("Processes").await;
+    assert!(tui.reload());
+    assert!(
+        !tui.screen().contains("Processes"),
+        "a closed one stays closed"
+    );
+}

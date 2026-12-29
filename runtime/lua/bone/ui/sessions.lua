@@ -851,16 +851,17 @@ local function fit()
   end
 end
 
-function M.open()
-  if panel and panel:is_open() then
-    local parked = state.parked
-    panel:close()
-    if not parked then return end
-  end
+local function start(kept)
   state = { all = {}, items = {}, stats = {}, lines = {}, hits = {}, selected = 1, query = "", loading = true, stats_loading = true, page = "chats", pages = {}, held = {}, seq = 0, initial = (bone.chat.session() or {}).session_id }
   local st = state
+  for k, v in pairs(kept or {}) do st[k] = v end
   setup_colors()
   mount()
+  if kept then
+    filter()
+    st.initial = nil
+    panel:scroll(kept.top)
+  end
   local alive = { is_open = function() return state == st and panel:is_open() end }
   refresh_list(st, alive)
   refresh_stats(st, alive)
@@ -872,7 +873,30 @@ function M.open()
   end)
 end
 
+function M.open()
+  if panel and panel:is_open() then
+    local parked = state.parked
+    panel:close()
+    if not parked then return end
+  end
+  start()
+end
+
 if not gui then
+  bone.plugin.carry("bone.sessions", function()
+    if not (panel and panel:is_open()) or state.parked then return end
+    return { cols = screen_width(), state = {
+      all = state.all, stats = state.stats, loading = state.loading, stats_loading = state.stats_loading,
+      page = state.page, query = state.query, held = state.held, seq = state.seq, picked = state.picked,
+      selected = state.selected, initial = key_of(state.items[state.selected]), top = panel:info().top,
+    } }
+  end)
+  bone.on("ready", function()
+    local kept = bone.plugin.carried("bone.sessions")
+    if not kept then return end
+    screen_cols = kept.cols
+    start(kept.state)
+  end)
   bone.on("resize", function(ev)
     screen_cols = ev.width
     if panel and panel:is_open() then fit() end

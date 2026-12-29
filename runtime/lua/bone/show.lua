@@ -130,9 +130,12 @@ return function(chat)
   if not ok then return PHONE or report("ERROR: " .. tostring(spec)) end
 
   local apps = bone.has_capability("gui.window_nodes")
-  local output, problem, running, waiting, ran_at
-  local seen, tried, panel
-  local past = {}
+  local kept = bone.plugin.carried("run") or {}
+  local output, problem, ran_at, past = kept.output, kept.problem, kept.ran_at, kept.past or {}
+  bone.plugin.carry("run", function()
+    return { output = output, problem = problem, ran_at = ran_at, past = past }
+  end)
+  local running, waiting, seen, tried, panel
   local function look(ctx)
     if spec.run and not output then
       return { kind = "text", text = problem or "Reading…", tone = problem and "error" or "dim" }
@@ -214,7 +217,9 @@ return function(chat)
     end)
   end
 
-  if spec.run then
+  if output then
+    first()
+  elseif spec.run then
     if not PHONE then run() end
   else
     local _, good = first()

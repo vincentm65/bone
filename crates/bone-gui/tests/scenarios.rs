@@ -227,3 +227,49 @@ async fn a_panel_in_the_answer_takes_what_is_typed_into_its_fields() {
         .await;
     assert_eq!(gui.state().lua_errors().len(), 0);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reload_leaves_the_open_sidebar_and_shown_panels_on_screen() {
+    let answer = "Before it.\n\n~/.bone/plugins/tmp-sizes\n\nAfter it.";
+    let bone = Bone::setup().reply(Reply::text(answer)).start().await;
+    let mut gui = bone.gui().await;
+    gui.send("hello");
+    gui.wait_text("After it.").await;
+    gui.wait_lua("bone.chat.session().session_id ~= nil").await;
+    let chat = gui.eval("bone.chat.session().session_id");
+    bone.write_config(
+        "plugins/tmp-sizes/view.lua",
+        "return { inline = true, run = 'echo x', view = function(_, out) \
+         return { kind = 'text', text = 'read ' .. out:match('%w+') } end }",
+    );
+    bone.write_config(
+        "plugins/tmp-sizes/ui.lua",
+        &format!("require('bone.show')('{chat}')"),
+    );
+    gui.lua("bone.plugin.load('tmp-sizes')");
+    gui.wait_text("read x").await;
+
+    for width in [1200.0, 560.0] {
+        gui.resize(width, 800.0);
+        gui.settle().await;
+        if gui.eval("tostring(require('bone.desktop.sidebar').is_open())") == "false" {
+            gui.lua("bone.ui.sessions()");
+        }
+        let row = format!("bone.gui.rect('sidebar-row:{chat}') ~= nil");
+        gui.wait_lua(&row).await;
+        assert!(gui.inner().gui.reload_lua());
+        let screen = gui.screen();
+        assert!(screen.contains("read x"), "{screen}");
+        assert_eq!(gui.eval(&row), "true", "at {width}: {screen}");
+        gui.settle().await;
+        assert_eq!(gui.eval(&row), "true", "at {width}, once settled");
+    }
+    gui.lua("require('bone.desktop.sidebar').close()");
+    assert!(gui.inner().gui.reload_lua());
+    gui.settle().await;
+    assert_eq!(
+        gui.eval("tostring(require('bone.desktop.sidebar').is_open())"),
+        "false"
+    );
+    assert_eq!(gui.state().lua_errors().len(), 0);
+}

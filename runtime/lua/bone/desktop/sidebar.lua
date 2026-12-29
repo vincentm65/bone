@@ -957,6 +957,13 @@ function M.content()
   return out
 end
 
+local function load()
+  refresh()
+  chats.fetch_shells(function() compute() redraw() end)
+  chats.fetch_active(function() compute() redraw() end)
+  redraw()
+end
+
 function M.open()
   if open then
     if has_keys() or bone.gui.focused() == "sidebar-rename" then
@@ -977,13 +984,29 @@ function M.open()
     end
   end
   take_keys()
-  refresh()
-  chats.fetch_shells(function() compute() redraw() end)
-  chats.fetch_active(function() compute() redraw() end)
-  redraw()
+  load()
 end
 
 M.close = close
+
+bone.plugin.carry("bone.sidebar", function()
+  if not (open or auto_closed) then return end
+  return { open = open, auto_closed = auto_closed, win_w = last_win_w, docked = last_docked,
+    list_at = list_at, stats_since = stats_since, st = { page = st.page, query = st.query, sel = st.sel,
+      picked = st.picked, all = st.all, stats = st.stats, loading = st.loading, project = st.project } }
+end)
+
+bone.on("ready", function()
+  local kept = bone.plugin.carried("bone.sidebar")
+  if not kept then return end
+  open, auto_closed, last_win_w, last_docked = kept.open, kept.auto_closed, kept.win_w, kept.docked
+  list_at, stats_since = kept.list_at, kept.stats_since
+  for k, v in pairs(kept.st) do st[k] = v end
+  index()
+  if not open then return end
+  compute()
+  load()
+end)
 
 function M.is_open() return open end
 function M.is_docked() return open and not overlaid end
