@@ -137,7 +137,7 @@ return {
     assert(read("tmp-inline-field"):find("after Find = disk.*looking for disk"), "a field works inline too")
 
     local fail = bone.api_info().os == "windows" and "[Console]::Error.WriteLine('no such disk'); exit 3"
-      or "echo no such disk >&2; exit 3"
+      or "printf 'no such disk\\r\\n' >&2; exit 3"
     plugin("tmp-fails", made.a, ([[return { run = %q, view = function() end }]]):format(fail))
     __wait = function() return bone.fs.list(root .. "tmp-fails") and io.open(root .. "tmp-fails/panel.txt") ~= nil end
   end,

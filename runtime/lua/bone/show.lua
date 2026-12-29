@@ -103,7 +103,7 @@ end
 local function failure(r, err)
   if err then return tostring(err) end
   if r.timed_out then return "run took longer than " .. RUN_TIMEOUT / 1000 .. " seconds" end
-  if r.code ~= 0 then return ((r.stderr or ""):match("[^\n]+") or "no message") .. " (run exited " .. tostring(r.code) .. ")" end
+  if r.code ~= 0 then return ((r.stderr or ""):match("[^\r\n]+") or "no message") .. " (run exited " .. tostring(r.code) .. ")" end
 end
 
 return function(chat)
