@@ -47,7 +47,8 @@ bone.hl.set("ElementDone", { link = "Dim", strikethrough = true, default = true 
 local states = {}
 
 function M.focus(tree, st, focused)
-  local list, index, owned = {}, {}, {}
+  local list, index, owned, opened = {}, {}, {}, {}
+  st.open = st.open or {}
   local function add(el, i, fn, tab)
     list[#list + 1] = { el = el, i = i, fn = fn, tab = tab }
     index[el] = index[el] or {}
@@ -64,7 +65,17 @@ function M.focus(tree, st, focused)
       local controlled, first = M.controlled(el), #list + 1
       for i, it in ipairs(el.items or {}) do
         local fn = it.on_press or (el.on_press and function() el.on_press(i, it) end)
+        if it.more then
+          local key = tostring(it.text) .. "\0" .. tostring(it.detail)
+          local press = fn
+          fn = function()
+            st.open[key], st.cache = not st.open[key], nil
+            if press then press() end
+          end
+          if st.open[key] then opened[it] = type(it.more) == "function" and it.more() or it.more end
+        end
         if fn or controlled then add(el, i, fn) end
+        if opened[it] then walk(opened[it]) end
       end
       if controlled and #list >= first then owned[#owned + 1] = { el = el, first = first, last = #list } end
     elseif k == "tabs" then
@@ -95,6 +106,7 @@ function M.focus(tree, st, focused)
     F.hits[line] = h
     if n == st.cursor and not F.line then F.line = line end
   end
+  function F.more(it) return opened[it] end
   function F.n(el, i)
     return index[el] and index[el][i or 0]
   end

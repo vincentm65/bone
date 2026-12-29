@@ -72,7 +72,7 @@ function kinds.split(el, ctx, F)
   }
 end
 
-function kinds.list(el, _, F)
+function kinds.list(el, ctx, F)
   local items = el.items or {}
   if #items == 0 then
     return el.empty and widgets.note(tostring(el.empty), { 0, 0 }) or nil
@@ -102,6 +102,7 @@ function kinds.list(el, _, F)
       node.padding = { pad[1], pad[2], pad[1], pad[2] + it.depth * 16 }
     end
     list[#list + 1] = target(cursor(node, F.at(el, i)), F, el, i)
+    if F.more(it) then list[#list + 1] = { direction = "column", padding = { 2, 10, 8, 18 }, draw(F.more(it), ctx, F) } end
   end
   return list
 end

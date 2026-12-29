@@ -228,6 +228,15 @@ function block.list(el, width, F, out)
     local spans = { { text, group(it.tone) } }
     add(spans, rest)
     entry(el, i, first, spans, width, F, out, owned and i == el.selected)
+    if F.more(it) then
+      local inside = {}
+      draw(F.more(it), math.max(width - 2, 1), shifted(F, #out, 2, nil), inside)
+      for _, line in ipairs(inside) do
+        local moved = { { "  ", "Normal" } }
+        add(moved, line)
+        out[#out + 1] = moved
+      end
+    end
   end
 end
 

@@ -120,6 +120,23 @@ local shared = flat_text(E.lines({ kind = "list", truncate = true,
   items = { { text = "src/main.rs:120", detail = "a long detail that takes more than the whole line" } } }, 40, {}, true))
 eq(shared:find("src/main.rs:120  a long", 1, true) ~= nil, true, "and a long detail leaves the text its half")
 
+local inner
+local function folds()
+  return { kind = "list", items = { { text = "one", more = function()
+    return { kind = "button", label = "In", on_press = function() inner = true end } end }, { text = "two" } } }
+end
+local mst = {}
+eq(#E.lines(folds(), 30, mst, false), 2, "an entry with more is closed")
+mst.targets[1].fn()
+local open = E.lines(folds(), 30, mst, false)
+eq(#open, 3, "a press opens it under the entry")
+eq(flat_text({ open[2] }):find("In", 1, true) ~= nil, true, "with what is inside")
+mst.targets[2].fn()
+eq(inner, true, "which can be pressed too")
+if side == "gui" then eq(#E.node(folds(), { width = 300, height = 300 }, mst, false), 3, "as nodes") end
+mst.targets[1].fn()
+eq(#E.lines(folds(), 30, mst, false), 2, "and a second press closes it")
+
 local bar
 local function bars(max)
   return { kind = "bars", max = max, current = 1, on_press = function(i, it) bar = i .. it.text end,
