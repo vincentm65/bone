@@ -100,6 +100,11 @@ return {
       { kind = "text", text = "picked " .. picked } } end }]])
     local path = read("tmp-inline"):match("on a line of its own in your answer:\n([^\n]*tmp%-inline)\n$")
     assert(path, "says how to show it")
+    local at = require("bone.inline").at
+    assert(at(path), "its path is found")
+    assert(at("/home/John Smith/.bone/plugins/tmp-inline"), "with a space in it")
+    assert(at("C:\\Users\\John Smith\\.bone\\plugins\\tmp-inline"), "and on Windows")
+    eq(at("see ~/.bone/plugins/tmp-inline"), nil, "a sentence is not a path")
     local docked = bone.ui.panel.get("tmp-inline")
     eq(docked and docked:info().visible or false, false, "an inline panel does not dock")
     if not bone.has_capability("gui.window_nodes") then

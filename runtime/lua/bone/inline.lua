@@ -1,8 +1,9 @@
 local M = { panels = {} }
 
 function M.at(line)
-  local name = line:match("^%s*`?[^%s`]*[/\\]plugins[/\\](tmp%-[^/\\%s`]+)[/\\]?`?%s*$")
-  return name and M.panels[name]
+  local folder, name = line:match("^%s*`?([^`]*)[/\\]plugins[/\\](tmp%-[^/\\%s`]+)[/\\]?`?%s*$")
+  local whole = name and (not folder:find("%s") or folder:find("^[~/\\]") or folder:find("^%a:[/\\]"))
+  return whole and M.panels[name] or nil
 end
 
 function M.takes_keys(name)
