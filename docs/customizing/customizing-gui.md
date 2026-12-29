@@ -469,6 +469,9 @@ pane, and reveal it again before focusing it.
 
 ## A narrow window
 
+Panels docked at the sides leave the chat `require("bone.nodes.window").chat_min`
+pixels (320): a wider panel is drawn narrower, but not under `dock_min` (160).
+
 Where the chat beside it would be under
 `require("bone.desktop.sidebar").chat_min` pixels (480), counting what the
 docked panels take, the sessions sidebar floats over the chat on a backdrop

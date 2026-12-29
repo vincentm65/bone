@@ -84,15 +84,20 @@ local function dragged_size(id)
   return M.dock_px[id] or nil
 end
 
-local function dock_size(info, ctx, sideways, flush)
+local function shown(info)
+  return not info.hidden and not M.embedded[info.id] and bone.gui.panel_node(info.id)
+end
+
+local function dock_size(info, ctx, sideways, flush, free)
   local cell = ctx.cell or bone.gui.window_info().cell or { w = 8, h = 18 }
   local room = sideways and ctx.width or ctx.height
   local px = info.size ~= "auto" and dragged_size(info.id)
-  if px then return math.max(0, math.min(room, sideways and math.max(M.dock_min, room - M.chat_min) or room, px)) end
+  local most = sideways and math.min(room, math.max(M.dock_min, free - M.chat_min)) or room
+  if px then return math.max(0, math.min(most, px)) end
   local size = tonumber(info.size)
-  if size and size < 1 then return math.max(0, room * size) end
+  if size and size < 1 then return math.max(0, math.min(most, room * size)) end
   local cells = size or tonumber(info.max) or (sideways and 30 or 10)
-  return math.max(0, math.min(room, cells * (sideways and cell.w or cell.h) + chrome(sideways, flush)))
+  return math.max(0, math.min(most, cells * (sideways and cell.w or cell.h) + chrome(sideways, flush)))
 end
 
 local function edge(side, info, room)
@@ -139,9 +144,14 @@ function M.docked(side, ctx, available, flush)
   ctx = ctx or {}
   local sideways = side == "left" or side == "right"
   local remaining = available or (sideways and ctx.width or ctx.height)
-  for _, info in ipairs(bone.ui.panel.list()) do
-    if info.dock == side and not info.hidden and not M.embedded[info.id] and bone.gui.panel_node(info.id) then
-      local size = math.min(remaining, dock_size(info, ctx, sideways, flush))
+  local panels, waiting = bone.ui.panel.list(), 0
+  for _, info in ipairs(panels) do
+    if sideways and (info.dock == side or info.dock == "right") and shown(info) then waiting = waiting + 1 end
+  end
+  for _, info in ipairs(panels) do
+    if info.dock == side and shown(info) then
+      waiting = waiting - 1
+      local size = math.min(remaining, dock_size(info, ctx, sideways, flush, remaining - waiting * M.dock_min))
       local auto = not sideways and info.size == "auto"
       local id = "dock:" .. info.id
       local took = auto and math.min(size, (bone.gui.rect(id) or {}).h or size) or size
@@ -542,7 +552,7 @@ local function header_on_top()
   if M.area ~= default_area then return false end
   for _, info in ipairs(bone.ui.panel.list()) do
     local side = info.dock == "left" or info.dock == "right" or info.dock == "top"
-    if side and not info.hidden and not M.embedded[info.id] and bone.gui.panel_node(info.id) then return false end
+    if side and shown(info) then return false end
   end
   return #bone.gui.slots.list("window.left") + #bone.gui.slots.list("window.right") == 0
 end

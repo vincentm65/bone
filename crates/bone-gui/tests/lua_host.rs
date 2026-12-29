@@ -1132,7 +1132,8 @@ async fn oversized_opposing_docks_fit_the_window() {
         .run_lua(
             "t",
             r#"
-        assert(dock_area.width == 0 and dock_area.height == 700 - 525)
+        local window = require('bone.nodes.window')
+        assert(dock_area.width == window.chat_min and dock_area.height == 700 - 525)
         for id, seen in pairs(dock_seen) do
           local r = assert(bone.gui.rect('panel:' .. id))
           assert(math.abs(seen.width - r.w) < 0.01, id)
@@ -1140,8 +1141,43 @@ async fn oversized_opposing_docks_fit_the_window() {
           assert(seen.width >= 0 and seen.height >= 0, id)
         end
         -- Each is its share less its padding (12 a side) and its hairline.
-        assert(dock_seen.left.width == 725 and dock_seen.right.width == 225)
+        assert(dock_seen.left.width == 495 and dock_seen.right.width == 135)
         assert(dock_seen.top.height == 500)
+    "#,
+        )
+        .unwrap();
+    assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn wide_side_panels_leave_room_for_the_chat() {
+    let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut g = gui(config.path(), work.path()).await;
+    g.gui
+        .run_lua(
+            "t",
+            r#"
+        local window = require('bone.nodes.window')
+        local ctx = { width = 1000, height = 700, cell = { w = 8, h = 18 } }
+        local function open(id, size)
+          bone.ui.panel.open({ id = id, dock = 'right', size = size, node = function() return {} end })
+        end
+        local function widths()
+          local docks, used = window.docked('right', ctx)
+          local out = {}
+          for i, d in ipairs(docks) do out[i] = d.width end
+          return table.concat(out, ' '), used
+        end
+        open('a', 200)
+        assert(widths() == '680')
+        open('b', 200)
+        local both, used = widths()
+        assert(both == '520 160' and used == 1000 - window.chat_min, both)
+        bone.ui.panel.update('a', { size = 30 })
+        both, used = widths()
+        assert(both == '265 415' and used == 1000 - window.chat_min, both)
+        bone.ui.panel.get('a'):hide()
+        assert(widths() == '680')
     "#,
         )
         .unwrap();
