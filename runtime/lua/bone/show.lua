@@ -4,52 +4,89 @@ local KEEP_SECONDS = 7 * 24 * 60 * 60
 local RUN_TIMEOUT = 30000
 local PHONE = bone.api_info().os == "android"
 local FASTEST = PHONE and 10 or 1
+local NARROW, WIDE = 48, 72
+local PAST = 120
 
 local function load_view(dir, chat)
   assert(type(chat) == "string" and chat ~= "", "ui.lua must pass this chat's ID to bone.show")
-  local spec = assert(loadfile(dir .. "/view.lua"))()
+  local chunk, err = loadfile(dir .. "/view.lua")
+  if not chunk then error(err .. " (this is Lua 5.1: no //, & or goto; use math.floor)", 0) end
+  local spec = chunk()
   assert(type(spec) == "table" and type(spec.view) == "function",
     "view.lua must return { title = ..., view = function() ... end }")
   assert(spec.try == nil or type(spec.try) == "table", "try must be a list of names to press")
   assert(spec.run == nil or type(spec.run) == "string", "run must be a shell command")
-  assert(spec.every == nil or type(spec.every) == "number" and spec.run, "every is the seconds between runs of run")
-  spec.size = spec.size or 48
+  assert(spec.every == nil or type(spec.every) == "number", "every must be a number of seconds")
+  assert(spec.run or not spec.every, "every needs run, the shell command to repeat; leave it out if nothing changes")
+  if spec.dock == "top" or spec.dock == "bottom" then spec.size = spec.size or 16 end
   return spec
 end
 
-local function as_text(tree, size)
+local function as_text(tree, size, st)
   local rows = {}
-  for i, line in ipairs((elements.lines(tree, size, {}, false))) do
+  for i, line in ipairs((elements.lines(tree, size, st or {}, false))) do
     local spans = {}
     for _, s in ipairs(type(line) == "table" and type(line[1]) ~= "string" and line or { line }) do
-      spans[#spans + 1] = type(s) == "string" and s or s[1] or ""
+      local span = type(s) == "string" and s or s[1] or ""
+      spans[#spans + 1] = s[2] == "Accent" and span:gsub("^ (.*%S.*) $", "[%1]") or span
     end
     rows[i] = table.concat(spans):gsub("%s+$", "")
   end
   local text = table.concat(rows, "\n")
   local unknown = text:match("unknown element [^\n]*")
-  if unknown then error(unknown, 0) end
+  if unknown then
+    local kinds = {}
+    for kind in pairs(elements.kinds) do kinds[#kinds + 1] = kind end
+    table.sort(kinds)
+    error(unknown .. "; the kinds are " .. table.concat(kinds, ", "), 0)
+  end
   return text
 end
 
 local function name_of(target)
   local el, i = target.el, target.i
+  if el.kind == "table" then
+    local first = type(i) == "number" and el.rows[i][1]
+    return tostring(type(first) == "table" and first.text or first or el.columns[tonumber(tostring(i):match("%d+"))])
+  end
   return tostring(i and (el.names and el.names[i] or (el.items or {})[i].text) or el.label or el.alt or "")
 end
 
-local function try(spec, output)
-  local shown = {}
+local function width_for(tree)
+  local function breaks(text) return select(2, text:gsub("\n", "")) end
+  local narrow = as_text(tree, NARROW)
+  local cut = narrow:find("…", 1, true) or breaks(as_text(tree, WIDE)) < breaks(narrow)
+  return cut and WIDE or NARROW
+end
+
+local function try(spec, output, past)
+  local shown, st = {}, {}
+  local ctx = { columns = spec.size, rows = 40, focused = false, past = past }
   for _, name in ipairs(spec.try or {}) do
-    local ctx, st, found = { columns = spec.size, rows = 40, focused = false }, {}, nil
+    name = tostring(name)
+    local field, text = name:match("^(.-)%s*=%s*(.*)$")
+    local found, starts, names = nil, nil, {}
     elements.lines(spec.view(ctx, output), spec.size, st, false)
     for _, t in ipairs(st.targets) do
-      if t.fn and name_of(t) == name then found = found or t end
+      local called = name_of(t)
+      names[#names + 1] = called
+      if t.fn and called == name then found = found or t.fn end
+      if t.fn and called:sub(1, #name) == name then starts = starts or t.fn end
+      if t.el.on_change and called == field then found = found or function() elements.change(t.el, text) end end
     end
-    if not found then error("try: nothing to press is called " .. tostring(name), 0) end
-    found.fn()
-    shown[#shown + 1] = "\n\n--- after pressing " .. name .. "\n" .. as_text(spec.view(ctx, output), spec.size)
+    found = found or starts
+    if not found then
+      error("try: nothing to press is called " .. name .. "; there is " .. table.concat(names, ", "), 0)
+    end
+    found()
+    shown[#shown + 1] = "\n\n--- after " .. name .. "\n" .. as_text(spec.view(ctx, output), spec.size, st)
   end
-  return table.concat(shown)
+  if #shown > 0 then return table.concat(shown) end
+  elements.lines(spec.view(ctx, output), spec.size, st, false)
+  local first = st.targets[1]
+  if not first then return "" end
+  local name = name_of(first) .. (first.el.on_change and " = " .. tostring(first.el.value or "") or "")
+  return ("\n\n--- not checked: nothing was pressed. Add try = { %q } to see what a press does"):format(name)
 end
 
 local function written(dir)
@@ -85,12 +122,15 @@ return function(chat)
   local ok, spec = pcall(load_view, me.dir, chat)
   if not ok then return PHONE or report("ERROR: " .. tostring(spec)) end
 
+  local apps = bone.has_capability("gui.window_nodes")
   local output, problem, running, waiting, ran_at
-  local seen, tried
+  local seen, tried, panel
+  local past = {}
   local function look(ctx)
     if spec.run and not output then
       return { kind = "text", text = problem or "Reading…", tone = problem and "error" or "dim" }
     end
+    ctx.past = past
     local tree = spec.view(ctx, output)
     if type(tree) ~= "table" then error("view must return an element", 0) end
     return problem and { kind = "column", { kind = "text", text = problem, tone = "error" }, tree } or tree
@@ -101,8 +141,17 @@ return function(chat)
     if problem then return report("ERROR: " .. problem) end
     if spec.run and not output then return end
     local drawn, text = pcall(function()
+      if not spec.size then
+        spec.size = width_for(tree)
+        if panel then bone.ui.panel.update(me.name, { size = spec.size }) end
+      end
       local now = as_text(tree, spec.size)
-      tried = tried or { pcall(function() return try(load_view(me.dir, chat), output) end) }
+      if apps then elements.node(tree, { width = spec.size * 8, height = 400 }, {}, false) end
+      tried = tried or { pcall(function()
+        local copy = load_view(me.dir, chat)
+        copy.size = spec.size
+        return try(copy, output, past)
+      end) }
       if not tried[1] then error(tried[2], 0) end
       return now .. tried[2]
     end)
@@ -117,7 +166,7 @@ return function(chat)
     end
     return tree, tree == seen or check(tree)
   end
-  local function first() return draw({ columns = spec.size, rows = 40, focused = false }) end
+  local function first() return draw({ columns = spec.size or NARROW, rows = 40, focused = false }) end
 
   local function run()
     if running then return end
@@ -125,7 +174,11 @@ return function(chat)
     bone.system(spec.run, { timeout = RUN_TIMEOUT }, function(r, err)
       running, ran_at = false, bone.now()
       problem = failure(r, err)
-      if not problem then output = r.stdout or "" end
+      if not problem then
+        output = r.stdout or ""
+        past[#past + 1] = output
+        if #past > PAST then table.remove(past, 1) end
+      end
       first()
       if bone.gui then bone.gui.invalidate() end
     end)
@@ -148,11 +201,10 @@ return function(chat)
     if not good then return end
   end
 
-  local apps = bone.has_capability("gui.window_nodes")
   local name = spec.title or me.name
   local hidden = bone.plugin.carried("hidden") or false
   bone.plugin.carry("hidden", function() return hidden end)
-  local panel, chip, body, tree
+  local chip, body, tree
 
   local function here() return (bone.chat.session() or {}).session_id == chat end
   local function follow()
@@ -198,10 +250,13 @@ return function(chat)
   local opts = {
     id = me.name,
     dock = spec.dock or "right",
-    size = spec.size,
+    size = spec.size or NARROW,
     title = PHONE and name or nil,
     hidden = true,
-    keys = { q = hide },
+    on_key = function(key)
+      if key == "q" then hide() end
+      return key == "q"
+    end,
   }
   if spec.node and apps then
     local st = {}

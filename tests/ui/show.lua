@@ -30,7 +30,7 @@ end
 
 local function hidden(name) return bone.ui.panel.get(name):info().hidden end
 
-for _, name in ipairs({ "good", "broken", "unknown", "tried", "lost", "fails", "live", "clock" }) do
+for _, name in ipairs({ "good", "broken", "unknown", "tried", "lost", "typed", "unchecked", "long", "short", "past", "fails", "live", "clock" }) do
   bone.fs.mkdir(root .. "tmp-" .. name)
 end
 bone.request("session/create", {}, function(r) made.a = r.session_id end)
@@ -52,23 +52,49 @@ return {
     eq(hidden("tmp-good"), false, "shown in its chat")
 
     plugin("tmp-broken", made.a, "return {")
-    assert(read("tmp-broken"):find("^ERROR: .*view.lua:1:"), "a syntax error is reported")
+    assert(read("tmp-broken"):find("^ERROR: .*view.lua:1:.*Lua 5.1"), "a syntax error is reported")
     eq(bone.ui.panel.get("tmp-broken"), nil, "and nothing opens")
 
     plugin("tmp-unknown", made.a, [[return { view = function() return { kind = "pie" } end }]])
-    assert(read("tmp-unknown"):find("^ERROR: unknown element"), "so is an unknown element")
+    assert(read("tmp-unknown"):find("^ERROR: unknown element pie; the kinds are badge, bars, button, chart, checklist, code, column, diff, divider, draw"), "so is an unknown element")
 
     local clicks = [[local picked = "none"
     return { try = { %q }, view = function() return { kind = "column",
-      { kind = "bars", items = { { text = "one", value = 1 }, { text = "two", value = 2 } },
+      { kind = "list", items = { { text = "one" }, { text = "two" } },
         on_press = function(_, item) picked = item.text end },
       { kind = "text", text = "picked " .. picked } } end }]]
     plugin("tmp-tried", made.a, clicks:format("two"))
-    local before, after = read("tmp-tried"):match("^(.*)\n\n%-%-%- after pressing two\n(.*)$")
+    local before, after = read("tmp-tried"):match("^(.*)\n\n%-%-%- after two\n(.*)$")
     assert(before and before:find("picked none", 1, true), "the panel as the user sees it")
     assert(after:find("picked two", 1, true), "and as it is after a press")
     plugin("tmp-lost", made.a, clicks:format("three"))
-    eq(read("tmp-lost"), "ERROR: try: nothing to press is called three\n", "a name that is not there")
+    eq(read("tmp-lost"), "ERROR: try: nothing to press is called three; there is one, two\n", "a name that is not there")
+
+    plugin("tmp-typed", made.a, [[local find, tab = "", 1
+    return { try = { "Search = qu", "Size", "Err" }, view = function() return { kind = "column",
+      { kind = "field", label = "Search", value = find, on_change = function(s) find = s end },
+      { kind = "text", text = "looking for " .. find },
+      { kind = "table", columns = { "Name", "Size" }, rows = { { "small", 1 }, { "large", 2 } } },
+      { kind = "tabs", names = { "All", "Errors" }, current = tab, on_select = function(i) tab = i end } } end }]])
+    local typed = read("tmp-typed")
+    assert(typed:find("looking for qu", 1, true), "try can type")
+    assert(typed:find("after Size.*large.*small.*after Err"), "and sort a table")
+    assert(typed:find("[All]  Errors", 1, true) and typed:find("All  [Errors]", 1, true), "the open tab is marked")
+
+    plugin("tmp-unchecked", made.a, [[return { view = function()
+      return { kind = "button", label = "Go", on_press = function() end } end }]])
+    assert(read("tmp-unchecked"):find('not checked.*try = { "Go" }'), "a press nobody tried is pointed out")
+    plugin("tmp-marks", made.a, [[return { view = function()
+      return { kind = "list", items = { { text = "new", on = true }, { text = "old", on = false } } } end }]])
+    eq(read("tmp-marks"), "● new\n  old\n", "an entry without a mark keeps its gap")
+    local long = [[return { view = function() return { kind = "table", columns = { "Name" }, rows = { { %q } } } end }]]
+    plugin("tmp-long", made.a, long:format(("x"):rep(60)))
+    plugin("tmp-short", made.a, long:format("x"))
+    assert(read("tmp-long"):find(("x"):rep(60), 1, true), "a panel is as wide as what it shows needs")
+    eq(bone.ui.panel.get("tmp-long"):info().size, 72, "on the screen too")
+    eq(bone.ui.panel.get("tmp-short"):info().size, 48, "and no wider")
+    plugin("tmp-past", made.a, [[return { dock = "top", size = 3, run = "echo", every = 1, view = function(ctx)
+      return { kind = "text", text = tostring(#ctx.past) } end }]])
 
     plugin("tmp-fails", made.a, [[return { run = "echo no such disk >&2; exit 3", view = function() end }]])
     __wait = function() return bone.fs.list(root .. "tmp-fails") and io.open(root .. "tmp-fails/panel.txt") ~= nil end
@@ -76,7 +102,7 @@ return {
   function()
     eq(read("tmp-fails"), "ERROR: no such disk (run exited 3)\n", "a command that fails")
     counter("tmp-live", made.a)
-    __wait = function() return runs("tmp-live") >= 2 end
+    __wait = function() return runs("tmp-live") >= 2 and runs("tmp-past") >= 2 end
   end,
   function()
     bone.api.open_session(made.b)

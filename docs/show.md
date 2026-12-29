@@ -1,115 +1,67 @@
 # Show the user a live panel
 
-A panel beside one chat: a chart, breakdown, comparison, progress or a list to
-click through. It is a small plugin of two files. `view.lua` says what it shows,
-and `ui.lua` is one line with the chat's ID, which the system prompt gives you.
-The panel opens by itself in every open bone window, in that chat only.
+Write one Lua file and bone opens it as a panel beside this chat, in the terminal
+and the desktop app. Copy this, with the chat ID from your system prompt and a
+folder name of your own that starts with `tmp-`:
 
 ```bash
-p="${BONE_CONFIG_DIR:-$HOME/.bone}/plugins/tmp-disk-use"; mkdir -p "$p"; rm -f "$p/panel.txt"
+p="${BONE_CONFIG_DIR:-$HOME/.bone}/plugins/tmp-memory"; mkdir -p "$p"; rm -f "$p/panel.txt"
 cat > "$p/view.lua" <<'LUA'
-local folders = {
-  { text = "projects", value = 212, label = "212 GB", inside = {
-    { text = "bone3", value = 96, label = "96 GB" }, { text = "site", value = 41, label = "41 GB" } } },
-  { text = "videos", value = 140, label = "140 GB", inside = {
-    { text = "talks", value = 120, label = "120 GB" }, { text = "clips", value = 20, label = "20 GB" } } },
-}
-local picked = 1
-
-return { title = "Disk use", try = { "videos" }, view = function()
-  local f = folders[picked]
-  return { kind = "column",
-    { kind = "section", title = "Folders",
-      { kind = "bars", items = folders, current = picked, on_press = function(i) picked = i end } },
-    { kind = "section", title = "Inside " .. f.text, { kind = "bars", items = f.inside } } }
-end }
+local find = ""
+return { title = "Memory", every = 5, run = "ps -eo rss=,comm= --sort=-rss | head -200",
+  try = { "Find = bone", "Program" },
+  view = function(ctx, out)
+    local rows = {}
+    for kb, name in out:gmatch("(%d+) ([^\n]+)") do
+      if #rows < 15 and name:lower():find(find:lower(), 1, true) then
+        rows[#rows + 1] = { name, math.floor(kb / 1024) }
+      end
+    end
+    return { kind = "column",
+      { kind = "field", label = "Find", value = find, on_change = function(text) find = text end },
+      { kind = "table", columns = { "Program", "MB" }, rows = rows, sort = 2, empty = "nothing found" } }
+  end }
 LUA
 echo 'require("bone.show")("CHAT-ID")' > "$p/ui.lua"
 timeout 30 bash -c 'until [ -s "$0" ]; do sleep 0.2; done' "$p/panel.txt"; cat "$p/panel.txt"
 ```
 
-`panel.txt` is the panel as text, or `ERROR:` and what went wrong. Read it: fix
-errors, cut-off names and wrapped rows, then write `view.lua` again to replace
-the panel. Do not tell the user it is up until it reads right. If the file is
-not there, no bone window is open. The file follows the panel, so later it also
-shows what the user has clicked, the latest numbers, or a new error.
+`panel.txt` is the panel as text, or `ERROR:` and why. Fix what is wrong or cut off
+and write `view.lua` again; tell the user it is up only once it reads right. No
+file means no bone window is open.
 
-`try` checks your clicks for you, so give it whenever something can be pressed:
-the names to press, in order, on a copy of the panel the user does not see. A name
-is the `text` of a bar or list item, a tab's name or a button's `label`.
-`panel.txt` then also has the panel after each press. Leave out buttons that change something outside the panel.
+What `view.lua` returns:
 
-Name the folder `tmp-` and what the panel shows (a-z, 0-9 and -). All chats share
-these names.
+- `view(ctx, out)`: builds the elements. It runs on every draw, so it only builds.
+  Keep what the user picked or typed in locals above `return`.
+- `run`: a shell command for numbers that change, and `every`, the seconds between
+  runs. `out` is what it printed. bone runs it only while the panel is on screen. For
+  a long job, start it with `setsid -f`, let it write a file, and have `run` read that.
+  Numbers that do not change go in the file as Lua tables. `ctx.past` is a list of
+  the last 120 outputs, oldest first, to chart something live. Leave `run` out if nothing
+  changes by itself.
+- `try`: what to press, in order, on a copy the user does not see; `panel.txt` then
+  shows the panel after each. Give the start of a label, tab, item, column or
+  first cell, or `Label = text` to type. Leave out presses that change anything outside the panel.
 
-The top row is added for you: the title, then − (or `q`) to hide the panel, which
-leaves a small button with the title by the message box that opens it again, and
-× to delete it. A panel also deletes itself 7 days after `view.lua` was last
-written, and when its chat is deleted.
-
-## The view
-
-- Collect the real numbers first and write them into the file as Lua tables, or
-  use `run` (below) for numbers that change.
-- `view` runs each time the panel is drawn, so it must be quick: build the
-  elements and return them. Never loop for long, wait or run a command in it.
-- Return `title`, `view`, and if needed `size` (columns, default 48; up to 72 for long rows) and `dock`
-  (`"right"`, `"left"`, `"top"`, `"bottom"`).
-- Keep it under about 35 lines: show the top 10 and add up the rest. In a longer
-  panel, what a click changes can be off the screen.
-- For numbers over time, use one bar per day or week, oldest first, named the way
-  the user would say it (`12 Oct`, not `2026-W42`).
-
-For anything the elements cannot do, return `node = function(ctx, out)` next to
-`view`: the desktop app draws its nodes (`customizing/customizing-gui.md`), and
-the terminal still draws `view`.
-
-## Numbers that change
-
-For anything the user will want to see now rather than as it was (system load, a
-build, a queue, a log), give `run`, a shell command, and `every`, in seconds. bone
-runs it, gives its output to `view` as text, and draws the panel again. It stops
-while the panel is hidden or its chat is not on screen. Never rewrite `view.lua`
-from a loop or a background job.
-
-```lua
-return { title = "Memory", every = 5, run = [[
-  free -m | awk '/^Mem/ { print $3, $2 }'
-  ps -eo rss=,comm= --sort=-rss | head -5
-]], view = function(ctx, out)
-  local used, total = out:match("(%d+) (%d+)")
-  local top = {}
-  for rss, name in out:gmatch("\n *(%d+) ([^\n]+)") do
-    top[#top + 1] = { text = name, value = tonumber(rss), label = ("%d MB"):format(rss / 1024) }
-  end
-  return { kind = "column",
-    { kind = "bars", max = tonumber(total), items = {
-      { text = "Used", value = tonumber(used), label = ("%.0f%%"):format(100 * used / total) } } },
-    { kind = "section", title = "Top processes", { kind = "bars", items = top } } }
-end }
-```
-
-`view` is first called when there is output. If the command fails, the panel keeps
-its last numbers under the error. Without `every` it runs once, each time the
-panel loads. Run it in the shell yourself first to see what it prints.
-
-## Elements
-
-Each is a table with a `kind`. `tone` is `normal`, `dim`, `accent`, `success`,
-`warning` or `error`; there are no other colors.
-
-| Kind | Fields |
+| `kind` | Fields |
 |---|---|
-| `column`, `row` | the elements inside, as a list |
-| `section` | `title`, and the elements inside |
-| `split` | two elements: a narrow left side and the rest (stacked under 48 columns) |
-| `bars` | a bar chart, one line per item: `items` of `{ text, value, label, tone }`, `max` (what fills a bar; the largest value if left out), `current` (the picked item's number; it is drawn brighter), `on_press(i, item)` |
-| `text` | `text`, `tone`, `strong`, `truncate` (cut it to one line) |
-| `meter` | one short bar inside a `row`: `value` from 0 to 1, `label`, `tone` |
-| `badge` | `text`, `tone` |
-| `button` | `label`, `primary`, `on_press` |
+| `column`, `row`, `section` | the elements inside; `section` has a `title` |
+| `text` | `text`, `strong`, `truncate` |
+| `field` | something to type in: `label`, `value`, `on_change(value)` on each key; it gets a number if `value` is one, else text |
+| `table` | `columns` (names), `rows` (each a list of text and numbers), `sort` (column number), `on_press(i, row)`, `current`, `empty`; a press on a column sorts |
+| `chart` | lines over time: `labels`, `series` of `{ name, values }`, `min`, `max`, `height` (lines, default 8) |
+| `list` | `items` of `{ text, detail, depth, on_press, more }`, `on_press(i, item)`, `truncate`, `empty`; `more` is a function that returns an element, opened under the item by a press |
 | `tabs` | `names`, `current`, `on_select(i)` |
-| `list` | `items` of `{ text, detail, tone, depth, badges, on_press }`, `empty`, `truncate` (cut each item to one line) |
-| `checklist` | `items` of `{ text, state }`, state `todo`, `active` or `done` |
-| `code`, `markdown` | `text` |
-| `divider`, `hints` | nothing; `text` |
+| `button` | `label`, `on_press`, `primary` |
+| `checklist` | `items` of `{ text, state }`: `todo`, `active` or `done` |
+| `meter`, `badge` | in a `row`: `value` from 0 to 1 and `label`; `text` |
+| `code`, `markdown`, `divider` | `text` |
+| `draw` | anything else (bars, calendars, diagrams, heat maps), drawn by your own Lua: `lines(width)` returns a list of lines, each a string, a `{ text, tone }` or a list of those. Both apps show it in a fixed-width font. `node(ctx)`, if you add it, replaces it in the desktop app (`customizing/customizing-gui.md`) |
+
+Texts, items, series and cells written as `{ text, value, tone }` take a `tone`: `normal`,
+`dim`, `accent`, `success`, `warning` or `error`. Aim for one screen, about 35 lines.
+
+The title, a hide button and a delete button are added for you, and the width fits
+what you show. A panel deletes itself 7 days after it was last written, or with its
+chat.
