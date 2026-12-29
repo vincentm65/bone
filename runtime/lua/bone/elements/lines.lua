@@ -297,9 +297,9 @@ end
 
 function block.field(el, width, F, out)
   local on = F.at(el)
-  local value = tostring(el.value or "")
+  local value, editing = F.field(el)
   local shown, hl = value, "Normal"
-  if el.editing then
+  if editing then
     shown = value .. "▏"
   elseif value == "" then
     shown, hl = tostring(el.empty or ""), "Dim"
@@ -314,7 +314,7 @@ function block.field(el, width, F, out)
     first = false
   end
   for line = start + 1, #out do F.hit(line, F.n(el)) end
-  if (on or el.editing) and el.hint then add(out, wrap({ { "  " .. tostring(el.hint), "Dim" } }, width)) end
+  if (on or editing) and el.hint then add(out, wrap({ { "  " .. tostring(el.hint), "Dim" } }, width)) end
 end
 
 function block.diff(el, width, _, out)

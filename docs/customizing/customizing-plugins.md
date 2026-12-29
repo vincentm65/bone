@@ -69,7 +69,8 @@ a focused window or panel up/down (or `k`/`j`) move a cursor through the
 targets, left/right change tabs, and enter or space press. Up from the first
 target and down from the last scroll the panel or window, and so do the page
 keys; a window taller than the screen scrolls in the terminal too. While a
-`field` is `editing`, every key is the plugin's.
+`field` is `editing`, every key is the plugin's; a field with `on_change(value)` does its own
+typing.
 
 A list with `selected` and `on_select` keeps a selection its plugin owns (a
 picker, the left side of a `split`): the cursor follows it, moving selects,

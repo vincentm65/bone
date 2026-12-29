@@ -1,3 +1,4 @@
+local numbers = require("bone.elements.numbers")
 local M = {}
 
 M.kinds = {
@@ -41,6 +42,12 @@ function M.bars(el)
   return rows
 end
 
+function M.change(el, text)
+  if type(el.value) ~= "number" then return el.on_change(text) end
+  local n = tonumber((text:gsub("[,%s$%%]", "")))
+  if n then el.on_change(n) end
+end
+
 bone.hl.set("ElementStrong", { link = "Normal", bold = true, default = true })
 bone.hl.set("ElementDone", { link = "Dim", strikethrough = true, default = true })
 
@@ -49,6 +56,11 @@ local states = {}
 function M.focus(tree, st, focused)
   local list, index, owned, opened = {}, {}, {}, {}
   st.open = st.open or {}
+  local F = { focused = focused, line = nil, hits = {}, scroll_id = st.key and ("elements:" .. st.key) }
+  st.hits = F.hits
+  function F.type_in(el)
+    st.typing, st.cache = { label = el.label, text = tostring(el.value or "") }, nil
+  end
   local function add(el, i, fn, tab)
     list[#list + 1] = { el = el, i = i, fn = fn, tab = tab }
     index[el] = index[el] or {}
@@ -60,7 +72,11 @@ function M.focus(tree, st, focused)
     local k = el.kind
     if k == "field" and el.editing then st.editing = true end
     if k == "button" or k == "field" or k == "image" then
-      if el.on_press then add(el, nil, el.on_press) end
+      if el.on_press then
+        add(el, nil, el.on_press)
+      elseif k == "field" and el.on_change then
+        add(el, nil, function() F.type_in(el) end)
+      end
     elseif k == "list" or k == "checklist" or k == "bars" then
       local controlled, first = M.controlled(el), #list + 1
       for i, it in ipairs(el.items or {}) do
@@ -92,13 +108,18 @@ function M.focus(tree, st, focused)
     local at = o.first + math.max(0, math.min(o.el.selected - 1, o.last - o.first))
     if st.cursor == nil or (st.cursor >= o.first and st.cursor <= o.last) then st.cursor = at end
   end
+  local typing = focused and st.typing
+  st.typing = nil
+  for n, t in ipairs(typing and list or {}) do
+    if t.el.kind == "field" and t.el.on_change and t.el.label == typing.label then
+      st.typing, st.cursor = typing, n
+    end
+  end
   if #list == 0 then
     st.cursor = nil
   else
     st.cursor = math.max(1, math.min(st.cursor or 1, #list))
   end
-  local F = { focused = focused, line = nil, hits = {}, scroll_id = st.key and ("elements:" .. st.key) }
-  st.hits = F.hits
   function F.hit(line, n, from, to)
     if not n then return end
     local h = F.hits[line] or {}
@@ -107,6 +128,11 @@ function M.focus(tree, st, focused)
     if n == st.cursor and not F.line then F.line = line end
   end
   function F.more(it) return opened[it] end
+  function F.field(el)
+    local typed = el.on_change and st.typing and st.typing.label == el.label and st.typing.text
+    local value = el.on_change and type(el.value) == "number" and numbers.number(el.value) or el.value
+    return typed or tostring(value or ""), typed and true or el.editing
+  end
   function F.n(el, i)
     return index[el] and index[el][i or 0]
   end
@@ -135,7 +161,25 @@ function M.focus(tree, st, focused)
   return F
 end
 
+local function typing(st, key)
+  local list, n = st.targets, st.cursor
+  local text = bone.text.edit(st.typing.text, key)
+  if text then
+    st.typing.text = text
+    M.change(list[n].el, text)
+  elseif key == "enter" or key == "esc" or key == "tab" then
+    st.typing = nil
+    local after = key == "tab" and list[n + 1]
+    if after and after.el.kind == "field" and after.fn then after.fn() end
+  else
+    return false
+  end
+  st.cache = nil
+  return true
+end
+
 function M.key(st, key)
+  if st.typing then return typing(st, key) end
   local list, n = st.targets or {}, st.cursor
   if #list == 0 or not n or st.editing then return false end
   key = key == "j" and "down" or key == "k" and "up" or key

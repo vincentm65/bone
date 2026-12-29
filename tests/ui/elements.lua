@@ -161,6 +161,31 @@ eq(select(2, flat(E.lines(bars(40), 30, {}, false))[1]:gsub("█", "")), 4, "max
 if side == "gui" then eq(#E.node(bars(), { width = 300, height = 300 }, {}, false), 3, "a bar chart as nodes") end
 if side == "gui" then eq(type(E.node(picker(), { width = 400, height = 300 }, {}, true)), "table", "as nodes") end
 
+local price, query = 400000, ""
+local function form()
+  return { kind = "column",
+    { kind = "field", label = "Price", value = price, on_change = function(n) price = n end },
+    { kind = "field", label = "Search", value = query, on_change = function(s) query = s end },
+    { kind = "button", label = "Go", on_press = function() end } }
+end
+local fst = {}
+local function draw_form() return table.concat(flat(E.lines(form(), 30, fst, true)), "\n") end
+eq(draw_form():find("Price: 400,000", 1, true) ~= nil, true, "a number is grouped")
+E.key(fst, "enter")
+E.key(fst, "5")
+eq(price, 4000005, "typing changes the value, as a number")
+eq(draw_form():find("Price: 4000005▏", 1, true) ~= nil, true, "and shows where it goes")
+E.key(fst, "ctrl+u")
+eq(price, 4000005, "an empty number is not passed on")
+E.key(fst, "tab")
+draw_form()
+for _, key in ipairs({ "q", "space", "j" }) do eq(E.key(fst, key), true, "a letter is typed") end
+eq(query, "q j", "tab goes on to the next field")
+E.key(fst, "enter")
+eq(E.key(fst, "q"), false, "after enter the letters are keys again")
+eq(draw_form():find("▏", 1, true), nil, "and the caret is gone")
+if side == "gui" then eq(type(E.node(form(), { width = 300, height = 300 }, {}, true)), "table", "a form as nodes") end
+
 local p = bone.ui.panel.open({ id = "conf_view", dock = "right", size = 24, view = tree, focus = true })
 eq(p:info() ~= nil, true, "a panel opens from a view")
 if side == "gui" then

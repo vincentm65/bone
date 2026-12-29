@@ -1,3 +1,4 @@
+use bone_gui::{Key, Modifiers};
 use bone_testkit::{Bone, Reply, Value, json};
 
 fn sorted_everywhere(v: &Value) -> bool {
@@ -83,5 +84,60 @@ async fn a_shown_panel_hides_reopens_and_deletes_itself_from_its_buttons() {
     gui.click_text("×");
     gui.wait_gone("videos picked").await;
     assert!(!bone.config_path("plugins/tmp-disk").exists());
+    assert_eq!(gui.state().lua_errors().len(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shown_panel_takes_what_is_typed_into_its_field() {
+    let bone = Bone::setup().reply(Reply::text("hi")).start().await;
+    let mut gui = bone.gui().await;
+    gui.send("hello");
+    gui.wait_text("hi").await;
+    gui.wait_lua("bone.chat.session().session_id ~= nil").await;
+    let chat = gui.eval("bone.chat.session().session_id");
+    bone.write_config(
+        "plugins/tmp-price/view.lua",
+        "local price = 3 return { title = 'Cost', view = function() return { kind = 'column', \
+         { kind = 'field', label = 'Price', value = price, on_change = function(n) price = n end }, \
+         { kind = 'text', text = 'twice is ' .. price * 2 } } end }",
+    );
+    bone.write_config(
+        "plugins/tmp-price/ui.lua",
+        &format!("require('bone.show')('{chat}')"),
+    );
+    gui.lua("bone.plugin.load('tmp-price')");
+    gui.wait_text("twice is 6").await;
+    gui.click_text("Price");
+    gui.wait_lua("bone.gui.focused() ~= nil").await;
+    let field = gui.eval("bone.gui.focused()");
+    gui.key(Key::Enter, Modifiers::NONE);
+    gui.wait_lua("bone.gui.focused() == nil").await;
+    let at = |axis: &str, size: &str| {
+        format!(
+            "(function() local r = bone.gui.rect('{field}') return r.{axis} + r.{size} / 2 end)()"
+        )
+    };
+    let (x, y) = (gui.eval(&at("x", "w")), gui.eval(&at("y", "h")));
+    gui.lua("bone.ui.panel.get('tmp-price'):focus()");
+    gui.wait_lua("bone.ui.panel.focused() == 'tmp-price'").await;
+    gui.click_at(x.parse().unwrap(), y.parse().unwrap());
+    gui.wait_lua(&format!("bone.gui.focused() == '{field}'"))
+        .await;
+    gui.wait_lua("bone.ui.panel.focused() == nil").await;
+    gui.key(Key::End, Modifiers::NONE);
+    gui.key(Key::Backspace, Modifiers::NONE);
+    gui.type_text("7");
+    gui.wait_text("twice is 14").await;
+    gui.key(Key::Char('a'), Modifiers::CTRL);
+    gui.type_text("12000");
+    gui.wait_text("twice is 24000").await;
+    assert_eq!(
+        gui.eval(&format!("bone.gui.input_text('{field}')")),
+        "12000"
+    );
+    gui.key(Key::Enter, Modifiers::NONE);
+    gui.wait_lua(&format!("bone.gui.input_text('{field}') == '12,000'"))
+        .await;
+    assert_eq!(gui.state().draft, "", "the prompt was left alone");
     assert_eq!(gui.state().lua_errors().len(), 0);
 }
