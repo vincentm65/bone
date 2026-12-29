@@ -275,6 +275,42 @@ function kinds.bars(el, ctx, F)
   return node
 end
 
+function kinds.table(el, _, F)
+  local t = F.table(el)
+  local function row(cells_of)
+    local node = { direction = "row", gap = style.space.lg, align = "center", padding = { 4, 6 }, radius = style.radius.sm }
+    for c, col in ipairs(t.columns) do
+      local box = cells_of(c)
+      box.wrap, box.text_overflow = false, "ellipsis"
+      box.text_align = col.number and "right" or nil
+      if c == t.widest then
+        box.grow, box.width = 1, 0
+      else
+        box.width, box.shrink = math.ceil(col.width * style.size.body * 0.62), 0
+      end
+      node[c] = box
+    end
+    return node
+  end
+  local node = { direction = "column", row(function(c)
+    local col, i = t.columns[c], "column" .. c
+    local box = { text = col.text .. (col.arrow or ""), hl = col.arrow and "Accent" or "Dim", size = style.size.small }
+    local click = F.press(el, i)
+    return click and target(cursor(widgets.press(box, click), F.at(el, i)), F, el, i) or box
+  end) }
+  for _, r in ipairs(t.rows) do
+    local line = row(function(c)
+      return { text = r[c].text, hl = group(r[c].tone), bold = r.i == el.current or nil, size = style.size.body }
+    end)
+    if r.i == el.current then line.bg = "Selection" end
+    local click = F.press(el, r.i)
+    if click then target(cursor(widgets.press(line, click), F.at(el, r.i)), F, el, r.i) end
+    node[#node + 1] = style.finish(line)
+  end
+  if #t.rows == 0 and el.empty then node[2] = widgets.note(tostring(el.empty), { 0, 0 }) end
+  return node
+end
+
 function kinds.spinner()
   return widgets.spinner(14)
 end

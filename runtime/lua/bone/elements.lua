@@ -1,11 +1,12 @@
 local numbers = require("bone.elements.numbers")
+local table_of = require("bone.elements.table")
 local M = {}
 
 M.kinds = {
   text = true, row = true, column = true, section = true, split = true, list = true,
   checklist = true, button = true, tabs = true, field = true, diff = true, code = true,
-  markdown = true, image = true, badge = true, meter = true, bars = true, spinner = true,
-  divider = true, hints = true,
+  markdown = true, image = true, badge = true, meter = true, bars = true, table = true,
+  spinner = true, divider = true, hints = true,
 }
 
 M.tones = {
@@ -54,7 +55,7 @@ bone.hl.set("ElementDone", { link = "Dim", strikethrough = true, default = true 
 local states = {}
 
 function M.focus(tree, st, focused)
-  local list, index, owned, opened = {}, {}, {}, {}
+  local list, index, owned, tables, opened = {}, {}, {}, {}, {}
   st.open = st.open or {}
   local F = { focused = focused, line = nil, hits = {}, scroll_id = st.key and ("elements:" .. st.key) }
   st.hits = F.hits
@@ -76,6 +77,13 @@ function M.focus(tree, st, focused)
         add(el, nil, el.on_press)
       elseif k == "field" and el.on_change then
         add(el, nil, function() F.type_in(el) end)
+      end
+    elseif k == "table" then
+      local t = table_of(el, st)
+      tables[el] = t
+      for c in ipairs(#t.rows > 1 and t.columns or {}) do add(el, "column" .. c, function() t.order(c) end) end
+      for _, r in ipairs(el.on_press and t.rows or {}) do
+        add(el, r.i, function() el.on_press(r.i, el.rows[r.i]) end)
       end
     elseif k == "list" or k == "checklist" or k == "bars" then
       local controlled, first = M.controlled(el), #list + 1
@@ -127,6 +135,7 @@ function M.focus(tree, st, focused)
     F.hits[line] = h
     if n == st.cursor and not F.line then F.line = line end
   end
+  function F.table(el) return tables[el] end
   function F.more(it) return opened[it] end
   function F.field(el)
     local typed = el.on_change and st.typing and st.typing.label == el.label and st.typing.text

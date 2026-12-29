@@ -161,7 +161,7 @@ eq(select(2, flat(E.lines(bars(40), 30, {}, false))[1]:gsub("█", "")), 4, "max
 if side == "gui" then eq(#E.node(bars(), { width = 300, height = 300 }, {}, false), 3, "a bar chart as nodes") end
 if side == "gui" then eq(type(E.node(picker(), { width = 400, height = 300 }, {}, true)), "table", "as nodes") end
 
-local price, query = 400000, ""
+local price, query, row = 400000, "", nil
 local function form()
   return { kind = "column",
     { kind = "field", label = "Price", value = price, on_change = function(n) price = n end },
@@ -185,6 +185,29 @@ E.key(fst, "enter")
 eq(E.key(fst, "q"), false, "after enter the letters are keys again")
 eq(draw_form():find("▏", 1, true), nil, "and the caret is gone")
 if side == "gui" then eq(type(E.node(form(), { width = 300, height = 300 }, {}, true)), "table", "a form as nodes") end
+
+local function sheet()
+  return { kind = "table", columns = { "Crate", "Lines" }, current = 2, on_press = function(i) row = i end,
+    rows = { { "core", 900 }, { "gui", 92496 }, { "ui", { value = 40, text = "forty", tone = "warning" } } } }
+end
+local tst = {}
+local grid = flat(E.lines(sheet(), 40, tst, false))
+eq(grid[1], "Crate    Lines", "the names of the columns")
+eq(grid[3], "gui     92,496", "numbers line up on the right")
+tst.targets[2].fn()
+grid = flat(E.lines(sheet(), 40, tst, false))
+eq(grid[1], "Crate   Lines▾", "a press on a column sorts by it")
+eq(grid[2]:match("%a+") .. grid[4]:match("%a+"), "guiui", "the largest number first")
+tst.targets[3].fn()
+eq(row, 2, "a row says which one it was before sorting")
+tst.targets[2].fn()
+eq(flat(E.lines(sheet(), 40, tst, false))[2]:match("%a+"), "ui", "a second press turns it around")
+tst.targets[2].fn()
+eq(flat(E.lines(sheet(), 40, tst, false))[2]:match("%a+"), "core", "a third goes back to the order given")
+local mixed = flat(E.lines({ kind = "table", columns = { "Lines" }, rows = { { 5354 }, { 92496 } } }, 40, {}, false))
+eq(mixed[2]:match("%S+"), "5,354", "numbers of one column look alike")
+eq(bone.text.width(flat(E.lines(sheet(), 12, {}, false))[3]) <= 12, true, "a table fits a narrow panel")
+if side == "gui" then eq(#E.node(sheet(), { width = 300, height = 300 }, {}, false), 4, "a table as nodes") end
 
 local p = bone.ui.panel.open({ id = "conf_view", dock = "right", size = 24, view = tree, focus = true })
 eq(p:info() ~= nil, true, "a panel opens from a view")

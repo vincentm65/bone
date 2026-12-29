@@ -278,6 +278,38 @@ function block.bars(el, width, F, out)
   end
 end
 
+function block.table(el, width, F, out)
+  local t = F.table(el)
+  local widths, used = {}, -2
+  for c, col in ipairs(t.columns) do
+    widths[c], used = col.width, used + col.width + 2
+  end
+  if used > width and widths[t.widest] then widths[t.widest] = math.max(6, widths[t.widest] - (used - width)) end
+  local function line(cells_of, hl_of, n_of)
+    local spans, col = {}, 0
+    for c, w in ipairs(widths) do
+      local text = bone.text.truncate(cells_of(c), w)
+      local pad = string.rep(" ", w - bone.text.width(text))
+      if c > 1 then spans[#spans + 1], col = { "  ", "Normal" }, col + 2 end
+      spans[#spans + 1] = { t.columns[c].number and pad .. text or text .. pad, hl_of(c) }
+      if n_of then F.hit(#out + 1, n_of(c), col + 1, col + w) end
+      col = col + w
+    end
+    out[#out + 1] = bone.text.clip(spans, math.max(width, 1))
+  end
+  line(function(c) return t.columns[c].text .. (t.columns[c].arrow or "") end,
+    function(c) return F.at(el, "column" .. c) and "Selection" or t.columns[c].arrow and "Accent" or "Dim" end,
+    function(c) return F.n(el, "column" .. c) end)
+  for _, r in ipairs(t.rows) do
+    local on = F.at(el, r.i)
+    line(function(c) return r[c].text end, function(c)
+      return on and "Selection" or r.i == el.current and "ElementStrong" or group(r[c].tone)
+    end)
+    F.hit(#out, F.n(el, r.i))
+  end
+  if #t.rows == 0 and el.empty then add(out, wrap({ { tostring(el.empty), "Dim" } }, width)) end
+end
+
 function block.tabs(el, width, F, out)
   local spans, col, line = {}, 0, #out + 1
   for i, name in ipairs(el.names or {}) do
