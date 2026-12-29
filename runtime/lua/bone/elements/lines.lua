@@ -1,5 +1,6 @@
 local E = require("bone.elements")
 local chart_of = require("bone.elements.chart")
+local drawing = require("bone.elements.drawing")
 local M = {}
 
 local group = E.group
@@ -361,6 +362,10 @@ function block.chart(el, width, _, out)
   local ticks = chart.ticks(w, bone.text.width, 2)
   for _, t in ipairs(ticks) do axis = axis .. string.rep(" ", t.x + gutter + 1 - bone.text.width(axis)) .. t.text end
   if #ticks > 0 then out[#out + 1] = bone.text.clip({ { axis, "Dim" } }, math.max(width, 1)) end
+end
+
+function block.draw(el, width, _, out)
+  for _, line in ipairs(drawing(el, width)) do out[#out + 1] = bone.text.clip(line, math.max(width, 1)) end
 end
 
 function block.tabs(el, width, F, out)

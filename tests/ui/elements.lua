@@ -228,6 +228,28 @@ if side == "gui" then
   eq(#node[2].canvas.draw({ width = 300, height = 150, time = 0 }) > 6, true, "a chart as a drawing")
 end
 
+local room
+local drawn = { kind = "draw", lines = function(width)
+  room = width
+  return { "plain", { "all dim", "dim" }, { "a ", { "b", "error" }, { "c", "ErrorMsg" }, "d" }, {}, ("x"):rep(50) }
+end }
+local art = E.lines(drawn, 20, {}, false)
+eq(room, 20, "a drawing knows its width")
+eq(#art, 5, "each line is one line")
+eq(art[2][1][2], "Dim", "a line with a tone")
+eq(flat(art)[3], "a bcd", "a line of parts")
+eq(art[3][2][2] .. art[3][3][2] .. art[3][4][2], "ErrorMsgErrorMsgNormal", "tones, groups and plain text")
+eq(bone.text.width(flat(art)[5]) <= 20, true, "a long line is cut")
+eq(#E.lines({ kind = "draw", lines = "one\ntwo\n" }, 20, {}, false), 2, "one text is split into lines")
+local nicer = { kind = "draw", node = function(ctx) return { text = "wide " .. ctx.width } end }
+eq(flat(E.lines(nicer, 40, {}, false))[1], "drawn in the desktop app only", "nodes only, in the terminal")
+if side == "gui" then
+  local node = E.node(drawn, { width = 300, height = 300 }, {}, false)
+  eq(#node, 5, "the desktop shows the same lines")
+  eq(node[3].spans[2].hl, "ErrorMsg", "in the same colors")
+  eq(E.node(nicer, { width = 300, height = 300 }, {}, false).text, "wide 300", "or the nodes made for it")
+end
+
 local p = bone.ui.panel.open({ id = "conf_view", dock = "right", size = 24, view = tree, focus = true })
 eq(p:info() ~= nil, true, "a panel opens from a view")
 if side == "gui" then

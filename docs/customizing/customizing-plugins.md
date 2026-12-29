@@ -62,7 +62,8 @@ end })
 The kinds are `text`, `row`, `column`, `section`, `split` (a narrow column
 beside the rest), `list`, `checklist`, `button`, `tabs`, `field`, `diff`,
 `code`, `markdown`, `image`, `badge`, `meter`, `bars` (a bar chart),
-`table` (a press on a column sorts it), `chart` (lines), `spinner`, `divider` and `hints`;
+`draw` (lines of your own), `table` (a press on a column sorts it), `chart` (lines),
+`spinner`, `divider` and `hints`;
 `runtime/lua/bone/elements.lua` lists their fields. What has an `on_press`
 (and each tab) is a target: a click presses it, in the terminal too, and in
 a focused window or panel up/down (or `k`/`j`) move a cursor through the

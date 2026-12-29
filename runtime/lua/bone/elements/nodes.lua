@@ -1,5 +1,6 @@
 local E = require("bone.elements")
 local chart_of = require("bone.elements.chart")
+local drawing = require("bone.elements.drawing")
 local style = require("bone.nodes.style")
 local widgets = require("bone.nodes.widgets")
 local M = {}
@@ -355,6 +356,21 @@ function kinds.chart(el)
     return out
   end } }
   return { direction = "column", gap = style.space.sm, #names > 0 and names or nil, plot }
+end
+
+function kinds.draw(el, ctx)
+  if el.node then return el.node(ctx) end
+  local cell = (bone.gui.window_info() or {}).cell or { w = 8, h = 18 }
+  local node = { direction = "column", overflow = "hidden" }
+  for i, line in ipairs(drawing(el, math.max(1, math.floor((ctx.width or 0) / cell.w)))) do
+    local spans = {}
+    for s, part in ipairs(line) do
+      spans[s] = { text = part[1], hl = part[2], bg = part[2] ~= "Normal" and part[2] or nil }
+    end
+    node[i] = { height = cell.h, line_height = cell.h, font = "mono", size = bone.o.font_size or 14, wrap = false,
+      spans = #spans > 0 and spans or { " " } }
+  end
+  return node
 end
 
 function kinds.spinner()
