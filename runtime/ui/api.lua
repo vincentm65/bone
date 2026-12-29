@@ -438,7 +438,7 @@ bone.processes = {
 
 --- Run fn after `ms` milliseconds.
 function bone.defer(ms, fn)
-  api("wait", { sleep = ms }, function()
+  api("wait", { sleep = math.ceil(ms or 0) }, function()
     fn()
   end)
 end

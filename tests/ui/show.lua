@@ -84,10 +84,12 @@ return {
   end,
   function()
     made.ran = runs("tmp-live")
+    made.started = bone.now()
     counter("tmp-clock", made.b)
     __wait = function() return runs("tmp-clock") >= 4 end
   end,
   function()
+    assert(bone.now() - made.started >= 3000, "four runs a second apart take three seconds")
     assert(runs("tmp-live") <= made.ran + 1, "a hidden panel stops running its command")
     made.ran = runs("tmp-live")
     bone.api.open_session(made.a)
