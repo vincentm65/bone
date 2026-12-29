@@ -37,6 +37,9 @@ function bone.tool.register(spec)
   assert(type(spec.name) == "string" and spec.name:match("^[%w_%-]+$"), "tool name must be [A-Za-z0-9_-]+")
   assert(type(spec.run) == "function", "tool " .. spec.name .. " needs a run function")
   assert(spec.display == nil or type(spec.display) == "table", "tool " .. spec.name .. ": display must be a table")
+  local limit = spec.parallel
+  assert(limit == nil or type(limit) == "boolean" or (type(limit) == "number" and limit >= 0 and limit % 1 == 0),
+    "tool " .. spec.name .. ": parallel must be true, false or a whole number (0 = no limit)")
   bone._tools[spec.name] = spec
 end
 

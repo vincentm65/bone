@@ -47,8 +47,8 @@ impl Tool for ReadFile {
         &self.0
     }
 
-    fn parallel(&self) -> bool {
-        true
+    fn parallel(&self) -> Option<usize> {
+        Some(super::MAX_PARALLEL)
     }
 
     fn call<'a>(&'a self, args: Value, ctx: &'a ToolContext) -> BoxFuture<'a, ToolResult> {
