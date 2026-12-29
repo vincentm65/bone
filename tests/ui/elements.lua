@@ -170,6 +170,19 @@ eq(query, "q j", "tab goes on to the next field")
 E.key(fst, "enter")
 eq(E.key(fst, "q"), false, "after enter the letters are keys again")
 eq(draw_form():find("▏", 1, true), nil, "and the caret is gone")
+if side ~= "gui" then
+  local form_panel = bone.ui.panel.open({ id = "pasted", dock = "top", size = 5, view = form })
+  form_panel:focus()
+  local pst = E.state("panel:pasted")
+  E.lines(form(), 30, pst, true)
+  pst.cursor = 2
+  E.key(pst, "enter")
+  E.paste({ context = "panel", text = " and\r\nmore\27" })
+  eq(query, "q j and more", "a paste goes into the field on one line")
+  E.paste({ context = "popup", text = "no" })
+  eq(query, "q j and more", "but not from under a popup")
+  form_panel:close()
+end
 if side == "gui" then eq(type(E.node(form(), { width = 300, height = 300 }, {}, true)), "table", "a form as nodes") end
 
 local function sheet()

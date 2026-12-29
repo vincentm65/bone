@@ -94,14 +94,6 @@ local function try(spec, output, past)
   return ("\n\n--- not checked: nothing was pressed. Add try = { %q } to see what a press does"):format(name)
 end
 
-local function refuse_fields(tree, size)
-  local st = {}
-  elements.lines(tree, size, st, false)
-  for _, t in ipairs(st.targets) do
-    if t.el.on_change then error("a field only works in a docked panel; leave out inline", 0) end
-  end
-end
-
 local function written(dir)
   for _, e in ipairs(bone.fs.list(dir) or {}) do
     if e.name == "view.lua" then return e.modified end
@@ -161,7 +153,6 @@ return function(chat)
         if panel then bone.ui.panel.update(me.name, { size = spec.size }) end
       end
       local now = as_text(tree, spec.size)
-      if spec.inline then refuse_fields(tree, spec.size) end
       if apps then elements.node(tree, { width = spec.size * 8, height = 400 }, {}, false) end
       tried = tried or { pcall(function()
         local copy = load_view(me.dir, chat)
@@ -185,10 +176,15 @@ return function(chat)
   end
   local function first() return draw({ columns = spec.size or NARROW, rows = 40, focused = false }) end
 
-  local function redraw()
+  local function answers()
+    local found = {}
     for _, item in ipairs(bone.chat.items({ kind = "assistant" })) do
-      if item.text:find(me.name, 1, true) then bone.chat.redraw(item.index) end
+      if item.text:find(me.name, 1, true) then found[#found + 1] = item.index end
     end
+    return found
+  end
+  local function redraw()
+    for _, index in ipairs(answers()) do bone.chat.redraw(index) end
   end
 
   local function run()
@@ -226,17 +222,29 @@ return function(chat)
   end
 
   if spec.inline then
-    local st = { redraw = redraw }
+    local keyboard
+    local st = { field_id = "inline:" .. me.name }
+    function st.redraw()
+      if keyboard and st.typing then keyboard:focus() end
+      redraw()
+    end
+    local function focused() return keyboard ~= nil and bone.ui.panel.focused() == me.name end
     local function content(size)
       if spec.run then keep_running() end
-      local tree = draw({ columns = size, rows = 40, focused = false })
+      local tree = draw({ columns = size, rows = 40, focused = focused() })
       return spec.title and { kind = "column", { kind = "text", text = spec.title, strong = true }, tree } or tree
     end
     inline.panels[me.name] = {
       st = st,
       lines = function(width)
         local size = math.min(width, spec.size)
-        return (elements.lines(content(size), size, st, false))
+        return (elements.lines(content(size), size, st, focused()))
+      end,
+      takes_keys = function()
+        for _, t in ipairs(st.targets or {}) do
+          if t.el.on_change then return #answers() > 0 end
+        end
+        return false
       end,
       node = function(width)
         local ctx = { width = math.min(width or math.huge, spec.size * 8), height = 400 }
@@ -244,6 +252,29 @@ return function(chat)
           elements.node(content(math.floor(ctx.width / 8)), ctx, st, false) }
       end,
     }
+    if not apps then
+      keyboard = bone.ui.panel.open({ id = me.name, dock = "bottom", size = "auto", lines = {},
+        on_key = function(key)
+          local typing = st.typing
+          if not elements.key(st, key) then return false end
+          if typing and not st.typing then bone.ui.panel.focus(nil) end
+          redraw()
+          return true
+        end })
+      elements.keep("panel:" .. me.name, st)
+      local had = false
+      bone.on("focus/changed", function(ev)
+        local has = ev.panel == me.name
+        if has == had then return end
+        had = has
+        redraw()
+        local found, view = answers(), bone.chat.view()
+        local index = found[#found]
+        if has and index and (index < view.first or index > view.last) then
+          bone.chat.scroll_to(index, "center")
+        end
+      end)
+    end
     bone.on("chat/shown", redraw)
     return redraw()
   end

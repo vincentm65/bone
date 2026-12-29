@@ -43,7 +43,9 @@ local states = {}
 function M.focus(tree, st, focused)
   local list, index, owned, tables, opened = {}, {}, {}, {}, {}
   st.open = st.open or {}
-  local F = { focused = focused, line = nil, hits = {}, scroll_id = st.key and ("elements:" .. st.key) }
+  local F = { focused = focused, line = nil, hits = {}, scroll_id = st.key and ("elements:" .. st.key),
+    redraw = st.redraw }
+  F.field_id = st.field_id or F.scroll_id
   st.hits = F.hits
   function F.type_in(el)
     st.typing, st.cache = { label = el.label, text = tostring(el.value or "") }, nil
@@ -134,6 +136,10 @@ function M.focus(tree, st, focused)
   function F.at(el, i)
     return focused and st.cursor ~= nil and F.n(el, i) == st.cursor
   end
+  function F.next_field(el)
+    local after = list[F.n(el) + 1]
+    return after and after.el.kind == "field" and after.el.on_change and after.el or nil
+  end
   function F.id(n)
     return n and F.scroll_id and (F.scroll_id .. ":" .. n) or nil
   end
@@ -158,16 +164,30 @@ function M.focus(tree, st, focused)
   return F
 end
 
+local function typed(st, text)
+  st.typing.text, st.cache = text, nil
+  M.change(st.targets[st.cursor].el, text)
+end
+
+function M.paste(ev)
+  local st = ev.context ~= "popup" and states["panel:" .. tostring(bone.ui.panel.focused())]
+  if not st or not st.typing then return end
+  typed(st, st.typing.text .. ev.text:gsub("%s+", " "):gsub("%c", ""))
+  if st.redraw then st.redraw() end
+end
+
 local function typing(st, key)
   local list, n = st.targets, st.cursor
   local text = bone.text.edit(st.typing.text, key)
   if text then
-    st.typing.text = text
-    M.change(list[n].el, text)
+    typed(st, text)
   elseif key == "enter" or key == "esc" or key == "tab" then
     st.typing = nil
     local after = key == "tab" and list[n + 1]
-    if after and after.el.kind == "field" and after.fn then after.fn() end
+    if after and after.el.kind == "field" and after.fn then
+      st.cursor = n + 1
+      after.fn()
+    end
   else
     return false
   end

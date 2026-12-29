@@ -854,6 +854,10 @@ bone.on("mouse", function(ev)
   end
 end)
 
+bone.on("paste", function(ev)
+  if package.loaded["bone.elements"] then elements().paste(ev) end
+end)
+
 local function spans(line)
   if type(line) == "string" then
     return { { line, "Normal" } }

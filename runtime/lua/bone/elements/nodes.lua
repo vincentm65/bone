@@ -142,30 +142,43 @@ function kinds.tabs(el, _, F)
 end
 
 local function input_id(el, F)
-  return F.scroll_id .. ":field:" .. tostring(el.label)
+  return F.field_id .. ":field:" .. tostring(el.label)
 end
 
 local function input(el, F)
-  if not (el.on_change and F.scroll_id) then return nil end
+  if not (el.on_change and F.field_id) then return nil end
   local id = input_id(el, F)
   local typing = bone.gui.focused() == id
   if typing and bone.ui.panel.focused() then
     bone.defer(0, function() bone.ui.panel.focus(nil) end)
   end
-  local function leave() bone.gui.focus(nil) end
+  local function redraw()
+    if F.redraw then F.redraw() end
+    bone.gui.invalidate()
+  end
+  local function leave()
+    bone.gui.focus(nil)
+    redraw()
+  end
   return {
     id = id,
     text_input = {
       value = typing and bone.gui.input_text(id) or F.field(el),
       on_change = function(text)
         E.change(el, text)
-        bone.gui.invalidate()
+        redraw()
       end,
       on_submit = leave,
     },
     on_key = function(key)
-      if key == "esc" then leave() end
-      return key == "esc"
+      local after = key == "tab" and F.next_field(el)
+      if after then
+        F.type_in(after)
+        redraw()
+      elseif key == "esc" then
+        leave()
+      end
+      return after and true or key == "esc"
     end,
   }
 end
@@ -366,7 +379,7 @@ function draw(el, ctx, F)
 end
 
 function M.render(tree, ctx, F)
-  if F.scroll_id then
+  if F.field_id then
     F.type_in = function(el) bone.gui.focus(input_id(el, F)) end
   end
   local node = draw(tree, ctx, F)

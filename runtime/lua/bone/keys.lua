@@ -84,12 +84,14 @@ if gui then
   end
 end
 
+local inline = require("bone.inline")
+
 local function cycle_area(step)
   return function()
     local ring = { false }
     local gui = bone.has_capability and bone.has_capability("gui.window_nodes")
     for _, p in ipairs(bone.ui.panel.list() or {}) do
-      if p.focusable and not p.hidden and (gui or p.visible ~= false) then ring[#ring + 1] = p.id end
+      if p.focusable and not p.hidden and (gui or p.visible ~= false or inline.takes_keys(p.id)) then ring[#ring + 1] = p.id end
     end
     local now = bone.ui.panel.focused() or false
     local at = 1

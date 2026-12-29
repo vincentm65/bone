@@ -182,3 +182,52 @@ async fn a_shown_panel_takes_what_is_typed_into_its_field() {
     assert_eq!(gui.state().draft, "", "the prompt was left alone");
     assert_eq!(gui.state().lua_errors().len(), 0);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_panel_in_the_answer_takes_what_is_typed_into_its_fields() {
+    let answer = "Before it.\n\n~/.bone/plugins/tmp-price\n\nAfter it.";
+    let bone = Bone::setup().reply(Reply::text(answer)).start().await;
+    let mut gui = bone.gui().await;
+    gui.send("hello");
+    gui.wait_text("After it.").await;
+    gui.wait_lua("bone.chat.session().session_id ~= nil").await;
+    let chat = gui.eval("bone.chat.session().session_id");
+    bone.write_config(
+        "plugins/tmp-price/view.lua",
+        "local name, price = '', 3 return { inline = true, view = function() return { kind = 'column', \
+         { kind = 'field', label = 'Name', value = name, on_change = function(s) name = s end }, \
+         { kind = 'field', label = 'Price', value = price, on_change = function(n) price = n end }, \
+         { kind = 'text', text = 'twice is ' .. price * 2 .. ' for ' .. (name == '' and 'nobody' or name) } } end }",
+    );
+    bone.write_config(
+        "plugins/tmp-price/ui.lua",
+        &format!("require('bone.show')('{chat}')"),
+    );
+    gui.lua("bone.plugin.load('tmp-price')");
+    gui.wait_text("twice is 6 for nobody").await;
+    gui.click_text("Name");
+    gui.wait_lua("bone.gui.focused() == 'inline:tmp-price:field:Name'")
+        .await;
+    gui.type_text("jq");
+    gui.wait_text("for jq").await;
+    gui.key(Key::Tab, Modifiers::NONE);
+    gui.wait_lua("bone.gui.focused() == 'inline:tmp-price:field:Price'")
+        .await;
+    gui.key(Key::Char('a'), Modifiers::CTRL);
+    gui.type_text("12000");
+    gui.wait_text("twice is 24000 for jq").await;
+    gui.key(Key::Enter, Modifiers::NONE);
+    gui.wait_lua("bone.gui.input_text('inline:tmp-price:field:Price') == '12,000'")
+        .await;
+    assert_eq!(gui.state().draft, "", "the prompt was left alone");
+    gui.click_text("Name");
+    gui.wait_lua("bone.gui.focused() == 'inline:tmp-price:field:Name'")
+        .await;
+    gui.key(Key::Escape, Modifiers::NONE);
+    gui.wait_lua("bone.gui.focused() == nil").await;
+    gui.wait_text("twice is 24000 for jq").await;
+    gui.type_text("back");
+    gui.wait_state("the prompt to take the typing", |g| g.draft == "back")
+        .await;
+    assert_eq!(gui.state().lua_errors().len(), 0);
+}

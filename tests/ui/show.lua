@@ -103,7 +103,8 @@ return {
       { kind = "text", text = "picked " .. picked } } end }]])
     local path = root .. "tmp-inline"
     assert(read("tmp-inline"):find("on a line of its own in your answer:\n" .. path, 1, true), "says how to show it")
-    eq(bone.ui.panel.get("tmp-inline"), nil, "an inline panel does not dock")
+    local docked = bone.ui.panel.get("tmp-inline")
+    eq(docked and docked:info().visible or false, false, "an inline panel does not dock")
     if not bone.has_capability("gui.window_nodes") then
       local function answer(text)
         local rows = bone.ui.views.assistant({ kind = "assistant", key = "e1", index = 1, text = text }, { width = 60 })
@@ -127,9 +128,11 @@ return {
       assert(answer("```\n" .. path .. "\n```"):find("tmp-inline", 1, true), "a path in a code block stays text")
       assert(answer("see " .. path):find("tmp-inline", 1, true), "and so does one inside a sentence")
     end
-    plugin("tmp-inline-field", made.a, [[return { inline = true, view = function()
-      return { kind = "field", label = "Find", value = "", on_change = function() end } end }]])
-    assert(read("tmp-inline-field"):find("^ERROR: a field only works in a docked panel"), "a field needs a docked panel")
+    plugin("tmp-inline-field", made.a, [[local find = ""
+    return { inline = true, try = { "Find = disk" }, view = function() return { kind = "column",
+      { kind = "field", label = "Find", value = find, on_change = function(s) find = s end },
+      { kind = "text", text = "looking for " .. find } } end }]])
+    assert(read("tmp-inline-field"):find("after Find = disk.*looking for disk"), "a field works inline too")
 
     plugin("tmp-fails", made.a, [[return { run = "echo no such disk >&2; exit 3", view = function() end }]])
     __wait = function() return bone.fs.list(root .. "tmp-fails") and io.open(root .. "tmp-fails/panel.txt") ~= nil end

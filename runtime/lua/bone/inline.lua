@@ -5,4 +5,8 @@ function M.at(line)
   return name and M.panels[name]
 end
 
+function M.takes_keys(name)
+  return M.panels[name] ~= nil and M.panels[name].takes_keys()
+end
+
 return M

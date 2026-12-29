@@ -4,8 +4,8 @@ Write one Lua file and bone shows it in your answer or as a panel beside this ch
 in the terminal and the desktop app. Prefer `inline = true` for a chart, table or
 diagram that belongs to the answer: put the folder's path on a line of its own in
 your answer, and it is drawn there. Leave `inline` out for a view the user keeps open
-and works in, or one with a `field`; that one docks beside the chat. Copy this, with the chat ID from your system prompt and a
-folder name of your own that starts with `tmp-`:
+and works in; that one docks beside the chat. Copy this, with the chat ID from your
+system prompt and a folder name of your own that starts with `tmp-`:
 
 ```bash
 p="${BONE_CONFIG_DIR:-$HOME/.bone}/plugins/tmp-memory"; mkdir -p "$p"; rm -f "$p/panel.txt"
