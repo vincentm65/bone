@@ -11,7 +11,7 @@ scrolling. Use regions for stateless bands (see the TUI guide).
 
 Reference: `docs/lua.md` "Panels: docked areas you own". Source:
 `crates/bone-tui/src/panel.rs` (sizing, focus, keys) and `lua.rs` (the API).
-The [Bone catalog](https://github.com/vincentm65/bone-catalog) includes `review` and `mcp` packages with panels.
+The [Bone catalog](https://github.com/vincentm65/bone-catalog) has packages with panels to read.
 
 ## Opening one
 
@@ -132,14 +132,14 @@ end)
 
 ## Terminals
 
-Install the optional **term** plugin from `/catalog` to use terminal panels.
+The desktop app has terminal panels; in the terminal app a plugin can add them.
 A terminal is a panel whose content is a program in a pseudo-terminal
-(the plugin's `lua/bone/ui/terminal.lua`, built on `bone.job.start` with `pty`).
+(`runtime/lua/bone/terminal.lua`, built on `bone.job.start` with `pty`).
 `/term [command]` and `ctrl+]` open one with `terminal.defaults` (a bottom
 drawer). Every other panel option passes through, so place it like any panel:
 
 ```lua
-local term = require("bone.ui.terminal")
+local term = require("bone.terminal")
 term.defaults = { dock = "right", size = 0.5 }          -- /term and ctrl+]
 bone.keymap.set("f6", function()
   term.open({ id = "logs", dock = "left", size = 60 }, { cmd = "tail -f app.log" })
@@ -157,7 +157,7 @@ again and clears it instead of interrupting. Pasted line breaks are typed as
 `enter`. Keys in `terminal.passthrough` go to the
 `panel` keymap context instead, so a window manager's prefix works inside a
 terminal. A window manager can also wrap `terminal.open` to place `/term` in
-a layout leaf of its own (the `windows` plugin does both). Closing the panel
+a layout leaf of its own. Closing the panel
 stops the program, and the shell ending closes the panel (a command's output
 stays until it is closed, and a failure is reported). A TUI reload
 stops terminals, like any job.

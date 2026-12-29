@@ -38,7 +38,7 @@ These come from `runtime/tui/defaults.lua`; change them in `~/.bone/tui.lua`.
 | `alt+m` | switch the session to its provider's next model (the list `/model` keeps) |
 | `ctrl+t` | how much of each tool call to show: a summary line per stretch of calls ("Read 3 files, ran 2 shell commands"; edits and failures in full) → a row per call → everything in full → back. It stays until you press it again |
 | `ctrl+n` | new session |
-| `ctrl+]` / `ctrl+5` | **term plugin:** open or focus a terminal panel (Unix); in the terminal, return to the prompt |
+| `ctrl+]` / `ctrl+5` | desktop app: open or focus a terminal panel; in the terminal, return to the prompt |
 | `shift+pageup` / `shift+pagedown` in a terminal | scroll terminal history |
 | `F6` / `shift+F6` | move the keys to the next / previous area: the prompt, then each panel (the sidebar, files …). Works from inside any panel except a terminal, which keeps every key (`ctrl+]` leaves it). The panel with the keys has its bar lit in the accent colour, and the prompt's `›` dims |
 | `ctrl+p` | move focus to the next panel (from the prompt) |
@@ -84,9 +84,8 @@ The model can also use `read_file` to view PNG, JPEG and WebP files on the core 
 |---|---|
 | `/help`, `/?` | searchable help popup with Commands, Keys and Docs tabs (also `f1`) |
 | `/help {topic}` | the matching section of these docs in a scrollable window (`/help hooks`, `/help windows`, `/help lua` for a whole file) |
-| `/md [relative path]` | **md plugin:** browse the working directory's Markdown files in a large popup, or open a listed document directly |
 | `/health`, `/checkhealth` | check the setup: provider address and key, sessions folder, terminal, mouse, clipboard route, Lua errors, plus plugins' own checks |
-| `/setup` | add a model provider, full screen: what is ready on this machine comes first (the Claude Code, Codex and Grok CLIs with their version and sign-in, servers on ports 8080, 11434, 1234 and 8000, API key variables), and for Claude Code or Codex ←→ picks who runs the agent loop (bone, or the CLI itself through native-agents); then kind, URL, model and key (kept in `~/.bone/secrets.json`), and catalog plugins (the catalog's recommended ones start checked); opens by itself on a first run with no provider |
+| `/setup` | add a model provider, full screen: what is ready on this machine comes first (the Claude Code, Codex and Grok CLIs with their version and sign-in, servers on ports 8080, 11434, 1234 and 8000, API key variables), and for Claude Code or Codex ←→ picks who runs the agent loop (bone, or the CLI itself); then kind, URL, model and key (kept in `~/.bone/secrets.json`), and catalog plugins (the catalog's recommended ones start checked); opens by itself on a first run with no provider |
 | `/catalog` | browse the plugin catalog: install, update and remove packages (each file checked against the catalog's hashes); packages you installed by hand that the catalog does not list show as Local, and `x` moves them aside |
 | `/update` | update bone and its catalog plugins, full screen: the new version and what changed, the plugins to update, each step as it runs, then Restart now |
 | `/config`, `/settings` | the settings page: TUI options, which provider and model to use, plugins on and off, tools on and off, every hook and where it was added, and plugins' own settings; everything is saved in `~/.bone/settings.json` |
@@ -98,7 +97,7 @@ The model can also use `read_file` to view PNG, JPEG and WebP files on the core 
 | `/tui`, `/tui use NAME`, `/tui create NAME [bare]`, `/tui delete NAME` | choose the built-in standard or bare library (read-only) or one of yours; create one that starts from standard (or bare) and holds only your changes, or move an inactive one aside; `del` in the picker (in the desktop app also a right-click on a row, then Delete) does the same |
 | `/new`, `/clear` | start a new session |
 | `/archive` | move this conversation to Archived (hidden from the active list, not deleted) and start a new session |
-| `/term [command]`, `/terminal [command]`, `/term close` | **term plugin:** open a terminal panel on the TUI's machine (Unix), or close it and stop its program |
+| `/term [command]`, `/terminal [command]`, `/term close` | desktop app: open a terminal panel on this machine, or close it and stop its program |
 | `/sessions`, `/resume` | pick a session to open |
 | `/where` | show the current session's title and directory |
 | `/cd [dir]` | move this session to another directory: `/cd ~/projects/x`, `/cd ..` (relative to where it is now), `/cd -` for the one it was in before, or alone to pick one used before or browse to another. The conversation stays; its tools run in the new directory from the next turn on, the model is told where the change was, and new sessions start there too. Not while a turn runs. Before a session has started, `/cd` only names where it starts. In the desktop app the folder in the header is a button for the same picker |
@@ -110,29 +109,15 @@ The model can also use `read_file` to view PNG, JPEG and WebP files on the core 
 
 `/rename`, `/compact` and `/plugins` are Lua commands from `runtime/lua/bone/commands.lua`: change or remove them like any other (`bone.cmd.del("rename")`).
 
-Conversation branching is available through the optional fork plugin in the catalog (install it from `/catalog`): `/fork` opens a user-message tree popup, `/fork N` branches before user message N and restores it as an editable draft, and `/fork copy` copies an idle session. The original stays unchanged.
-
 **Queue cancellation.** Cancelling a turn normally pauses older queued messages. Sending a new message resumes them; if the cancelled turn is still winding down, the new message goes ahead of the older queue and runs next. Queue save failures are reported without rejecting accepted messages, so those messages can still run but may be lost on restart.
 
 Enter on a partial name runs the highlighted suggestion (`/ses` + enter opens the picker). A message that really starts with `/` can be sent as `//like this`; paths such as `/etc/hosts …` are sent as messages anyway. Commands from Lua or plugins show up in the suggestions too.
 
 **Help popup.** Type to filter the current tab; `tab` / `shift+tab` or `left` / `right` switch between Commands, Keys and Docs. Search matches command aliases and descriptions too, and includes commands registered by plugins. Use `up` / `down`, the wheel, `pageup` / `pagedown` or `home` / `end` to navigate; `ctrl+u` clears the search. `enter` on a command puts it in the prompt ready to edit and submit; on a shortcut or doc topic, it opens the guide in a scrollable window. Close the guide with `esc` to return to the same search. `esc` closes help and returns to your draft. The Keys tab describes the default mappings; your `tui.lua` can override them. Described user and plugin mappings appear too. Docs includes usage, Lua, protocol, architecture and the customization guides (`/help customizing` or `/help customizing/customizing-tui`). Loaded plugins' READMEs are also available.
 
-## Terminal panels and chat windows
-
-Install the optional **term** plugin from `/catalog` for terminal panels. `/term` opens your shell in a bottom panel; `/term cargo test` runs a command instead. Focused terminals send keys and pasted text to the program, except `ctrl+]` / `ctrl+5`, which return focus to the prompt; `shift+pageup` / `shift+pagedown` scroll history. From the prompt, `ctrl+]` focuses the last terminal or opens one. Closing the panel stops its program; an interactive shell's exit closes it, while a command's output remains until closed. These terminals use local TUI jobs and currently require Unix; they are separate from core-side background shell jobs shown in the tray.
+## Chat windows
 
 Lua layouts can show several chats at once, each with its own prompt, statusline, draft and scroll position. Chat numbers start at 0 and exist even before a new chat has a session ID. See `/help chat windows` for the layout API, or `/help customizing/customizing-tui` for editable libraries and UI configuration.
-
-## Markdown popup
-
-Install the optional **md** plugin from `/catalog` for the Markdown browser. `/md` recursively lists `.md` files (case-insensitive) in the current session's working directory, including hidden files but excluding `.git` internals and symlinks. On a new chat it uses Bone's launch directory. The popup leaves your draft and chat untouched; files are read locally, not sent to the model. `/md docs/usage.md` selects that relative path after discovery.
-
-Type in the file pane to filter relative paths (all search words must match); `backspace` edits and `ctrl+u` clears the filter. `up` / `down`, the wheel, page keys and `home` / `end` select files and preview them. `enter` focuses the reader; `tab` / `shift+tab` switch panes. In the reader those navigation keys scroll, and `space` pages down. `ctrl+r` rescans and reloads the selected file; `esc` closes. Reading positions are remembered while the popup stays open. Narrow terminals show only the active pane.
-
-The preview uses Bone's themed Markdown renderer for headings, emphasis, links, lists, quotes, code blocks and wrapping tables. Links are displayed, not executed. Discovery and reads run as background jobs using `find` and `head` from your PATH; no new Rust APIs or model calls are involved. UTF-8 filenames are supported, including spaces and newlines. Scans stop after 30 seconds or 20,000 files and report incomplete results; each read has a 10-second timeout and a 1 MiB limit. Unreadable, empty and oversized documents have explicit messages. This is a browser for trusted local projects, not a filesystem sandbox against concurrent symlink replacement.
-
-Implementation: `require("md_browser").open(path)` in the catalog's `plugins/md/lua/md_browser.lua`. Run its regression tests from the catalog checkout: `luajit tests/md_test.lua`.
 
 ## Options
 

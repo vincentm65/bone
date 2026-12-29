@@ -156,7 +156,7 @@ function bone.ask(question)
 end
 
 --- The saved settings (settings.json in the config dir), read-only here:
---- bone.settings.get("web_search.num_results") or nil, bone.settings.all().
+--- bone.settings.get("myplugin.num_results") or nil, bone.settings.all().
 --- The TUI changes them (bone.settings.set there, or settings/set).
 bone.settings = {
   all = function()
@@ -401,7 +401,7 @@ end
 ---   bone.mcp.load(path)        add every server of an mcpServers JSON file
 ---   bone.mcp.remove(name)
 --- A url server answering 401 is in state "auth": sign in with mcp/auth
---- (/mcp, mcp plugin). client_id = "..." for servers that refuse registration.
+--- (a client opens the page). client_id = "..." for servers that refuse registration.
 --- Their tools reach the model as <server>_<tool>. In hooks and tools:
 ---   bone.mcp.call(server, tool, args) -> { text, is_error }
 ---   bone.mcp.start(server)     start one added with on_call = true: such a

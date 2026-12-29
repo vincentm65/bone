@@ -393,7 +393,7 @@ the chat with the composer, tray and status bar under it, or for a chat not
 on screen (`opts.chat`) its draft, which `opts.on_focus` answers a press on.
 `opts.width` is its width in pixels. What fills the room beside the sidebar
 is `window.area(ctx)` (ctx = `{ width, height, cell }`), one column by
-default; the catalog's `windows` plugin replaces it with tiled windows.
+default; a window manager plugin can replace it with tiled windows.
 
 ## Windows over the view
 
