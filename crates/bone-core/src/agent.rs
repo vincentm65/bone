@@ -28,7 +28,6 @@ const TURN_END_CANCEL_GRACE: Duration = Duration::from_secs(1);
 const CANCELLED: &str = "Cancelled by the user before this tool call ran.";
 
 const MCP_WAIT: Duration = Duration::from_secs(10);
-const MAX_PARALLEL: usize = 8;
 pub(crate) const MAX_RETRIES: u32 = 5;
 const STREAM_BATCH: Duration = Duration::from_millis(50);
 pub(crate) const MAX_SETTLE: u32 = 100;
@@ -680,12 +679,12 @@ impl Turn<'_> {
                     return Err(Stop::Cancelled);
                 }
                 let mut end = i + 1;
-                if self.rt.config.parallel_tools && self.parallel(&calls[i]) {
-                    let subagents = calls[i].name == "subagent";
+                if self.rt.config.parallel_tools
+                    && let Some(limit) = self.parallel(&calls[i])
+                {
                     while end < calls.len()
-                        && self.parallel(&calls[end])
-                        && (calls[end].name == "subagent") == subagents
-                        && (subagents || end - i < MAX_PARALLEL)
+                        && self.parallel(&calls[end]) == Some(limit)
+                        && (limit == 0 || end - i < limit)
                     {
                         end += 1;
                     }
@@ -879,14 +878,10 @@ impl Turn<'_> {
             .map_err(|e| Stop::Failed(format!("cannot save session: {e}")))
     }
 
-    fn parallel(&self, call: &ToolCall) -> bool {
+    fn parallel(&self, call: &ToolCall) -> Option<usize> {
         match self.rt.tools.get(&call.name) {
             Some(t) => t.parallel(),
-            None => self
-                .inner
-                .mcp
-                .tool(&call.name)
-                .is_some_and(|t| t.parallel()),
+            None => self.inner.mcp.tool(&call.name).and_then(|t| t.parallel()),
         }
     }
 

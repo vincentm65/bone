@@ -1203,6 +1203,31 @@ async fn cancelling_a_turn_stops_its_model_calls() {
     assert_eq!(finished.outcome, TurnOutcome::Cancelled);
 }
 
+#[tokio::test]
+async fn a_tool_sets_how_many_of_its_calls_run_at_once() {
+    let lua = r#"
+      for name, limit in pairs({ plain = true, pair = 2, wide = 0 }) do
+        local running, most = 0, 0
+        bone.tool.register { name = name, parallel = limit, run = function()
+          running = running + 1
+          most = math.max(most, running)
+          bone.sleep(50)
+          running = running - 1
+          return tostring(most)
+        end }
+      end"#;
+    let ids: Vec<String> = (0..30).map(|n| format!("c{n}")).collect();
+    let asked: Vec<_> = (ids.iter().enumerate())
+        .map(|(n, id)| (id.as_str(), ["plain", "pair", "wide"][n / 10], json!({})))
+        .collect();
+    let mut h = Harness::with_lua(lua, vec![calls(&asked), text("done")]).await;
+    h.start("go").await;
+    h.until::<TurnFinished>().await;
+    let t = h.transcript().await;
+    let last = |n: usize| tool_result(&t[2 + n]).0.to_string();
+    assert_eq!([last(9), last(19), last(29)], ["8", "2", "10"]);
+}
+
 const CHILD_TOOL: &str = r#"
 bone.tool.register { name = "child", parallel = true, run = function(args, ctx)
   local info = assert(bone.session.create({

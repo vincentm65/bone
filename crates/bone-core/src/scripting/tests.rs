@@ -211,7 +211,7 @@ async fn hooks_tools_and_system_prompt() {
                 .unwrap()
                 .clone(),
             s.clone(),
-            false,
+            None,
         )
     };
     let ctx = ToolContext {
@@ -294,7 +294,7 @@ fn lua_tool(loaded: &Loaded, name: &str) -> std::sync::Arc<LuaTool> {
         .find(|t| t.name == name)
         .unwrap()
         .clone();
-    std::sync::Arc::new(LuaTool::new(spec, loaded.scripting.clone(), false))
+    std::sync::Arc::new(LuaTool::new(spec, loaded.scripting.clone(), None))
 }
 
 fn ctx(session: &str) -> ToolContext {

@@ -19,7 +19,7 @@ pub struct Loaded {
     pub config: CoreConfig,
     pub scripting: Arc<Scripting>,
     pub tools: Vec<ToolSpec>,
-    pub parallel_tools: HashSet<String>,
+    pub parallel_tools: HashMap<String, usize>,
     pub events: tokio_mpsc::UnboundedReceiver<AskEvent>,
     pub config_dir: PathBuf,
     pub options: LoadOptions,
@@ -127,7 +127,7 @@ struct Extracted {
     system_prompt_fn: bool,
     data_dir: Option<String>,
     tools: Vec<ToolSpec>,
-    parallel_tools: HashSet<String>,
+    parallel_tools: HashMap<String, usize>,
     hooks: HashSet<String>,
     lua_providers: HashSet<String>,
     hook_set: Arc<Mutex<HashSet<String>>>,
@@ -551,11 +551,11 @@ impl Scripting {
 pub struct LuaTool {
     spec: ToolSpec,
     scripting: Arc<Scripting>,
-    parallel: bool,
+    parallel: Option<usize>,
 }
 
 impl LuaTool {
-    pub fn new(spec: ToolSpec, scripting: Arc<Scripting>, parallel: bool) -> Self {
+    pub fn new(spec: ToolSpec, scripting: Arc<Scripting>, parallel: Option<usize>) -> Self {
         LuaTool {
             spec,
             scripting,
@@ -569,7 +569,7 @@ impl Tool for LuaTool {
         &self.spec
     }
 
-    fn parallel(&self) -> bool {
+    fn parallel(&self) -> Option<usize> {
         self.parallel
     }
 
@@ -1561,15 +1561,20 @@ fn extract(lua: &Lua) -> mlua::Result<Extracted> {
     };
 
     let mut tools = Vec::new();
-    let mut parallel_tools = HashSet::new();
+    let mut parallel_tools = HashMap::new();
     for pair in bone.get::<Table>("_tools")?.pairs::<String, Table>() {
         let (name, t) = pair?;
         let parameters = match t.get::<Value>("parameters")? {
             Value::Nil => json!({ "type": "object", "properties": {} }),
             v => from_lua(&v)?,
         };
-        if t.get::<Option<bool>>("parallel")? == Some(true) {
-            parallel_tools.insert(name.clone());
+        let limit = match t.get::<Value>("parallel")? {
+            Value::Nil | Value::Boolean(false) => None,
+            Value::Boolean(true) => Some(crate::tools::MAX_PARALLEL),
+            v => Some(lua.unpack(v)?),
+        };
+        if let Some(limit) = limit {
+            parallel_tools.insert(name.clone(), limit);
         }
         tools.push(ToolSpec {
             description: t.get::<Option<String>>("description")?.unwrap_or_default(),

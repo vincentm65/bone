@@ -25,7 +25,7 @@ so your config can change anything a plugin set up. Rename a folder to start
 with `_` or `.` to disable it. `bone.plugins` lists the loaded names. Installing is just copying or
 `git clone`-ing into `~/.bone/plugins/`.
 
-The [Bone catalog](https://github.com/vincentm65/bone-catalog) is the source of installable packages. Use `/catalog` to install and update them, or read packages such as `mcp`, `skill`, `usage`, `themes` and `review` for API usage. None is installed by default.
+The [Bone catalog](https://github.com/vincentm65/bone-catalog) is the source of installable packages. Use `/catalog` to install and update them, or read them for API usage. None is installed by default.
 
 ## The TUI and the GUI
 

@@ -1114,8 +1114,8 @@ impl Tool for McpTool {
         &self.spec
     }
 
-    fn parallel(&self) -> bool {
-        self.read_only
+    fn parallel(&self) -> Option<usize> {
+        self.read_only.then_some(crate::tools::MAX_PARALLEL)
     }
 
     fn call<'a>(&'a self, args: Value, ctx: &'a ToolContext) -> BoxFuture<'a, ToolResult> {

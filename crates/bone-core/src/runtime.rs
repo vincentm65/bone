@@ -207,7 +207,7 @@ impl Runtime {
         });
         let mut tools = Registry::builtin();
         for spec in loaded.tools {
-            let parallel = loaded.parallel_tools.contains(&spec.name);
+            let parallel = loaded.parallel_tools.get(&spec.name).copied();
             tools.register(Arc::new(LuaTool::new(
                 spec,
                 loaded.scripting.clone(),

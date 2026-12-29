@@ -133,6 +133,8 @@ impl From<String> for ToolResponse {
     }
 }
 
+pub const MAX_PARALLEL: usize = 8;
+
 pub trait Tool: Send + Sync {
     fn spec(&self) -> &ToolSpec;
     fn call<'a>(&'a self, args: Value, ctx: &'a ToolContext) -> BoxFuture<'a, ToolResult>;
@@ -143,8 +145,8 @@ pub trait Tool: Send + Sync {
     ) -> BoxFuture<'a, Result<ToolResponse, String>> {
         Box::pin(async move { self.call(args, ctx).await.map(Into::into) })
     }
-    fn parallel(&self) -> bool {
-        false
+    fn parallel(&self) -> Option<usize> {
+        None
     }
 }
 

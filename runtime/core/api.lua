@@ -37,6 +37,9 @@ function bone.tool.register(spec)
   assert(type(spec.name) == "string" and spec.name:match("^[%w_%-]+$"), "tool name must be [A-Za-z0-9_-]+")
   assert(type(spec.run) == "function", "tool " .. spec.name .. " needs a run function")
   assert(spec.display == nil or type(spec.display) == "table", "tool " .. spec.name .. ": display must be a table")
+  local limit = spec.parallel
+  assert(limit == nil or type(limit) == "boolean" or (type(limit) == "number" and limit >= 0 and limit % 1 == 0),
+    "tool " .. spec.name .. ": parallel must be true, false or a whole number (0 = no limit)")
   bone._tools[spec.name] = spec
 end
 
@@ -153,7 +156,7 @@ function bone.ask(question)
 end
 
 --- The saved settings (settings.json in the config dir), read-only here:
---- bone.settings.get("web_search.num_results") or nil, bone.settings.all().
+--- bone.settings.get("myplugin.num_results") or nil, bone.settings.all().
 --- The TUI changes them (bone.settings.set there, or settings/set).
 bone.settings = {
   all = function()
@@ -398,7 +401,7 @@ end
 ---   bone.mcp.load(path)        add every server of an mcpServers JSON file
 ---   bone.mcp.remove(name)
 --- A url server answering 401 is in state "auth": sign in with mcp/auth
---- (/mcp, mcp plugin). client_id = "..." for servers that refuse registration.
+--- (a client opens the page). client_id = "..." for servers that refuse registration.
 --- Their tools reach the model as <server>_<tool>. In hooks and tools:
 ---   bone.mcp.call(server, tool, args) -> { text, is_error }
 ---   bone.mcp.start(server)     start one added with on_call = true: such a
