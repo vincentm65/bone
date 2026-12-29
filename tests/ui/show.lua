@@ -127,8 +127,8 @@ return {
         end
       end
       assert(answer(path):find("picked two", 1, true), "and takes a click")
-      assert(answer("```\n" .. path .. "\n```"):find("tmp-inline", 1, true), "a path in a code block stays text")
-      assert(answer("see " .. path):find("tmp-inline", 1, true), "and so does one inside a sentence")
+      assert(answer("```\n~/.bone/plugins/tmp-inline\n```"):find("tmp-inline", 1, true), "a path in a code block stays text")
+      assert(answer("see ~/.bone/plugins/tmp-inline"):find("tmp-inline", 1, true), "and so does one inside a sentence")
     end
     plugin("tmp-inline-field", made.a, [[local find = ""
     return { inline = true, try = { "Find = disk" }, view = function() return { kind = "column",
