@@ -587,6 +587,129 @@ async fn the_catalog_installs_updates_and_removes_packages() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn local_packages_are_checked_and_removed_together() {
+    let src = tempfile::tempdir().unwrap();
+    let bone = Bone::setup()
+        .config_file(
+            "settings.json",
+            &json!({ "catalog": { "url": src.path() } }).to_string(),
+        )
+        .config_file("plugins/old_a/tui.lua", "old_a_loaded = true")
+        .config_file("plugins/old_a/manifest.json", r#"{ "version": "1.0.0" }"#)
+        .config_file("plugins/old_b/tui.lua", "old_b_loaded = true")
+        .config_file("plugins/old_b/manifest.json", r#"{ "version": "1.0.0" }"#)
+        .start()
+        .await;
+    let mut tui = bone.tui_sized(100, 30).await;
+    tui.wait_text("New session.").await;
+    write_package(src.path(), "demo", "demo_loaded = true");
+    publish(&mut tui, src.path(), &["demo"]);
+    tui.send("/catalog");
+    tui.wait_text("old_b").await;
+    tui.press("space down space");
+    tui.wait_text("Selected: 2").await;
+    tui.press("x");
+    tui.wait_text("remove 2 packages?").await;
+    tui.press("y");
+    until(&mut tui, "both local plugins to be removed", || {
+        !bone.config_path("plugins/old_a").exists() && !bone.config_path("plugins/old_b").exists()
+    })
+    .await;
+    tui.wait_text("removed 2 packages").await;
+    let screen = tui.wait_text("Selected: 0").await;
+    assert!(!screen.contains("[x]"), "{screen}");
+    let backed_up = std::fs::read_dir(bone.config_path("plugins-backup"))
+        .unwrap()
+        .flatten()
+        .filter(|e| e.path().join("old_a").is_dir() || e.path().join("old_b").is_dir())
+        .count();
+    assert_eq!(backed_up, 2);
+    tui.press("escape");
+    tui.wait_text("New session.").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn enter_on_a_local_library_uses_it() {
+    let src = tempfile::tempdir().unwrap();
+    std::fs::write(src.path().join("catalog.json"), "[]").unwrap();
+    let bone = Bone::setup()
+        .config_file(
+            "settings.json",
+            &json!({ "catalog": { "url": src.path() } }).to_string(),
+        )
+        .config_file(
+            "libraries/mine/tui/defaults.lua",
+            r#"bone.builtin("tui/defaults.lua")"#,
+        )
+        .start()
+        .await;
+    let mut tui = bone.tui_sized(100, 30).await;
+    tui.wait_text("New session.").await;
+    tui.send("/catalog");
+    tui.wait_text("Plugins").await;
+    tui.press("tab");
+    tui.wait_text("mine").await;
+    tui.press("enter");
+    until(&mut tui, "mine to be in use", || {
+        std::fs::read_to_string(bone.config_path("library")).is_ok_and(|s| s.trim() == "mine")
+    })
+    .await;
+    tui.wait_text("Using TUI library: mine").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn enter_turns_on_a_local_plugin_that_is_off() {
+    let src = tempfile::tempdir().unwrap();
+    std::fs::write(src.path().join("catalog.json"), "[]").unwrap();
+    let bone = Bone::setup()
+        .config_file(
+            "settings.json",
+            &json!({ "catalog": { "url": src.path() }, "plugins": { "disabled": ["old_a"] } })
+                .to_string(),
+        )
+        .config_file("plugins/old_a/tui.lua", "old_a_loaded = true")
+        .config_file("plugins/old_a/manifest.json", r#"{ "version": "1.0.0" }"#)
+        .start()
+        .await;
+    let mut tui = bone.tui_sized(100, 30).await;
+    tui.wait_text("New session.").await;
+    tui.send("/catalog");
+    tui.wait_text("old_a").await;
+    tui.press("enter");
+    tui.wait_text("old_a turned on").await;
+    assert!(saved(&bone)["plugins"]["disabled"].is_null());
+    assert_eq!(tui.eval("old_a_loaded"), "true");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn enter_with_a_local_and_an_available_package_installs_only_the_available_one() {
+    let src = tempfile::tempdir().unwrap();
+    let bone = Bone::setup()
+        .config_file(
+            "settings.json",
+            &json!({ "catalog": { "url": src.path() } }).to_string(),
+        )
+        .config_file("plugins/old_a/tui.lua", "old_a_loaded = true")
+        .config_file("plugins/old_a/manifest.json", r#"{ "version": "1.0.0" }"#)
+        .start()
+        .await;
+    let mut tui = bone.tui_sized(100, 30).await;
+    tui.wait_text("New session.").await;
+    write_package(src.path(), "demo", "demo_loaded = true");
+    publish(&mut tui, src.path(), &["demo"]);
+    tui.send("/catalog");
+    tui.wait_text("demo").await;
+    tui.press("space down space");
+    tui.wait_text("Selected: 2").await;
+    tui.press("enter");
+    tui.wait_text("install 1 selected package?").await;
+    tui.press("y");
+    tui.wait_text("installed 1 package").await;
+    assert!(bone.config_path("plugins/demo/tui.lua").is_file());
+    assert!(bone.config_path("plugins/old_a/tui.lua").is_file());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn setup_finds_what_is_ready_and_fails_fast() {
     let src = tempfile::tempdir().unwrap();
     let bin = tempfile::tempdir().unwrap();

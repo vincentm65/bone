@@ -393,6 +393,7 @@ function M.page(hooks)
     gen = 0,
   }
   local redraw = hooks.changed
+  local page
 
   local function rows()
     local list = {}
@@ -502,14 +503,23 @@ function M.page(hooks)
 
   local function hint()
     local e = rows()[st.sel]
+    local chosen = selected_rows(rows())
+    local ready = false
+    for _, c in ipairs(chosen) do
+      ready = ready or c.state ~= "local"
+    end
     if st.ask then
       return "y yes · n no"
     elseif st.busy then
       return "working…" .. NAV
-    elseif e and e.blocked then
-      return e.blocked .. (e.state == "local" and " · x remove" or "") .. " · ↑↓ move" .. NAV
-    elseif e and #selected_rows(rows()) > 0 then
+    elseif ready then
       return "space toggle · enter install selected · a all · n clear · u scan · x remove" .. NAV
+    elseif #chosen > 0 then
+      return "space toggle · enter use · n clear · x remove" .. NAV
+    elseif e and e.state == "local" then
+      return "space select · enter " .. (e.kind == "tui" and "use" or "turn on") .. " · x remove" .. NAV
+    elseif e and e.blocked then
+      return e.blocked .. " · ↑↓ move" .. NAV
     elseif e and e.state == "available" then
       return "↑↓ move · space select · enter install · a all · u scan" .. NAV
     elseif e then
@@ -597,6 +607,84 @@ function M.page(hooks)
     end
   end
 
+  local function turn_on(e)
+    local off, list = false, {}
+    for _, n in ipairs(bone.settings.get("plugins.disabled") or {}) do
+      if n == e.name then
+        off = true
+      else
+        list[#list + 1] = n
+      end
+    end
+    local loaded = false
+    for _, p in ipairs(bone.plugin.list()) do
+      loaded = loaded or (p.name == e.name and p.loaded)
+    end
+    if not off and loaded then
+      st.note = { M.label(e) .. " is already on" }
+      return
+    end
+    local files = {}
+    for _, f in ipairs(bone.fs.list(plugins_dir() .. "/" .. e.name) or {}) do
+      files[#files + 1] = { path = f.name }
+    end
+    local finish = done(e, M.label(e) .. " turned on", "local")
+    local function load_it(_, err)
+      if err then
+        return finish(false, err)
+      end
+      switch(e.name, files, true, finish)
+    end
+    if not off then
+      switch(e.name, files, true, finish)
+    elseif #list > 0 then
+      bone.settings.set("plugins.disabled", list, load_it)
+    else
+      bone.settings.reset("plugins.disabled", load_it)
+    end
+  end
+
+  local function remove_selected(entries)
+    st.busy = true
+    local left, removed, failures = #entries, 0, {}
+    local function finished()
+      st.busy, st.selected = false, {}
+      local said = removed > 0 and (#entries == 1 and M.label(entries[1]) .. " removed"
+        or ("removed %d package%s"):format(removed, removed == 1 and "" or "s")) or nil
+      if #failures == 0 then
+        st.note = { said or "nothing removed" }
+      else
+        st.note = { (said and (said .. "; ") or "") .. "failed: " .. table.concat(failures, ", "), true }
+      end
+      load()
+    end
+    for _, e in ipairs(entries) do
+      M.remove(e.name, function(ok, err)
+        if ok then
+          removed = removed + 1
+          if e.state == "local" then
+            for i, item in ipairs(st.entries) do
+              if item == e then
+                table.remove(st.entries, i)
+                break
+              end
+            end
+          else
+            mark(e, M.blocked(e) and "unavailable" or "available")
+          end
+        else
+          failures[#failures + 1] = M.label(e) .. " (" .. tostring(err or "unknown error") .. ")"
+        end
+        left = left - 1
+        if left == 0 then
+          finished()
+        else
+          redraw()
+        end
+      end, e.kind)
+    end
+  end
+
   local function on_key(k)
     local list = rows()
     local e = list[st.sel]
@@ -621,8 +709,8 @@ function M.page(hooks)
       st.page, st.sel, st.selected = st.page == "tui" and "plugin" or "tui", 1, {}
     elseif (k == "r" or k == "u") and not st.busy and not st.loading then
       load(k == "u")
-    elseif (k == "space" or k == "enter") and e and e.blocked then
-      st.note = e.state ~= "local" and { M.label(e) .. " " .. e.blocked, true } or nil
+    elseif k == "space" and e and e.blocked and e.state ~= "local" then
+      st.note = { M.label(e) .. " " .. e.blocked, true }
     elseif k == "space" and e and not st.busy then
       st.selected[e.name] = not st.selected[e.name] or nil
     elseif k == "a" and not st.busy then
@@ -637,36 +725,70 @@ function M.page(hooks)
       st.note = { "selection cleared" }
     elseif k == "enter" and e and not st.busy then
       local chosen = selected_rows(list)
-      if #chosen > 0 then
+      local ready = {}
+      for _, c in ipairs(chosen) do
+        if c.state ~= "local" then
+          ready[#ready + 1] = c
+        end
+      end
+      local target = chosen[1] or e
+      if #ready > 0 then
         st.ask = {
-          text = ("install %d selected package%s? Its Lua runs with your permissions."):format(#chosen, #chosen == 1 and "" or "s"),
+          text = ("install %d selected package%s? Its Lua runs with your permissions."):format(#ready, #ready == 1 and "" or "s"),
           action = function()
-            install_selected(chosen)
+            install_selected(ready)
           end,
         }
-        return true
+      elseif #chosen > 1 then
+        st.note = { "pick one local package to use or turn on", true }
+      elseif target.state == "local" and target.kind == "tui" then
+        page.on_key("esc")
+        bone.cmd((M.desktop() and "/gui use " or "/tui use ") .. target.name)
+      elseif target.state == "local" then
+        turn_on(target)
+      elseif target.blocked then
+        st.note = { M.label(target) .. " " .. target.blocked, true }
+      else
+        local verb = e.state == "available" and "install" or (e.state == "update" and "update" or "reinstall")
+        st.ask = {
+          text = verb .. " " .. M.label(e) .. "? Its Lua runs with your permissions.",
+          action = function()
+            M.install(e, done(e, M.label(e) .. " " .. PAST[verb] .. (e.kind == "tui" and ("; /" .. (M.desktop() and "gui" or "tui") .. " use " .. e.name .. " to switch") or ""), "installed"))
+          end,
+        }
       end
-      local verb = e.state == "available" and "install" or (e.state == "update" and "update" or "reinstall")
-      st.ask = {
-        text = verb .. " " .. M.label(e) .. "? Its Lua runs with your permissions.",
-        action = function()
-          M.install(e, done(e, M.label(e) .. " " .. PAST[verb] .. (e.kind == "tui" and ("; /" .. (M.desktop() and "gui" or "tui") .. " use " .. e.name .. " to switch") or ""), "installed"))
-        end,
-      }
-    elseif k == "x" and e and e.state ~= "available" and e.state ~= "unavailable" and not st.busy then
-      st.ask = {
-        text = "remove " .. M.label(e) .. "? It is moved to "
-          .. (e.kind == "tui" and plugins_dir("tui") .. "/.deleted-…" or plugins_dir() .. "-backup") .. ".",
-        action = function()
-          M.remove(e.name, done(e, M.label(e) .. " removed", M.blocked(e) and "unavailable" or "available"), e.kind)
-        end,
-      }
+    elseif k == "x" and not st.busy then
+      local chosen = selected_rows(list)
+      local targets, places = {}, {}
+      for _, c in ipairs(#chosen > 0 and chosen or { e }) do
+        if c.state == "local" or c.state == "installed" or c.state == "update" then
+          targets[#targets + 1] = c
+          places[c.kind == "tui" and plugins_dir("tui") .. "/.deleted-…" or plugins_dir() .. "-backup"] = true
+        end
+      end
+      if #targets == 0 then
+        st.note = { #chosen > 0 and "none of the checked packages is installed" or "nothing to remove here", true }
+      else
+        local dirs = {}
+        for dir in pairs(places) do
+          dirs[#dirs + 1] = dir
+        end
+        table.sort(dirs)
+        st.ask = {
+          text = "remove " .. (#targets == 1 and M.label(targets[1]) or (#targets .. " packages"))
+            .. "? It is moved to " .. table.concat(dirs, " and ") .. ".",
+          action = function()
+            remove_selected(targets)
+          end,
+        }
+      end
     end
     return true
   end
 
   load()
-  return { st = st, rows = rows, selected_rows = selected_rows, note = note, hint = hint, on_key = on_key }
+  page = { st = st, rows = rows, selected_rows = selected_rows, note = note, hint = hint, on_key = on_key }
+  return page
 end
 
 local DROP = { "^↑↓", "^a all", "^u scan", "^n clear", "^x remove", "^space", "^tab", "^enter" }
