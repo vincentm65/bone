@@ -297,6 +297,11 @@ async fn a_provider_compaction_limit_saves_numbers_and_resets_when_emptied() {
 async fn the_general_page_pages_edits_validates_and_saves_options() {
     let bone = Bone::setup()
         .tui_lua("for i = 1, 12 do bone.o.define('test_' .. i, i) end")
+        .config_file(
+            "plugins/guard/core.lua",
+            "bone.hook('tool_call', function() end)",
+        )
+        .core_lua("bone.hook('system', function() end, { priority = 5 })")
         .start()
         .await;
     let mut tui = bone.tui_sized(100, 34).await;
@@ -343,6 +348,18 @@ async fn the_general_page_pages_edits_validates_and_saves_options() {
     })
     .await;
     assert_eq!(tui.eval("bone.o.prompt_max_height"), "7");
+
+    tui.press("shift+tab");
+    tui.wait_text("MESSAGE").await;
+    for _ in 0..14 {
+        tui.press("down");
+    }
+    let screen = tui.wait_text("TOOL_CALL").await;
+    assert!(screen.find("SYSTEM") < screen.find("TOOL_CALL"), "{screen}");
+    assert!(screen.contains("priority 5"), "{screen}");
+    if cfg!(target_os = "linux") {
+        assert!(screen.contains("plugins/guard/core.lua:1"), "{screen}");
+    }
 }
 
 async fn plugin_loaded(client: &Client, name: &str) -> Option<bool> {

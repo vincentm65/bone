@@ -717,7 +717,7 @@ async fn clicking_a_link_opens_all_of_it() {
         "https://example.com/a/very/long/path/that/keeps/going/until/it/wraps/at/the/edge.html";
     let bone = Bone::setup()
         .reply(Reply::text(&format!(
-            "See {long}. Or [the guide](https://example.com/guide) now."
+            "See {long}. Or [the guide](https://example.com/guide) now. Or https://b.io/xy or https://b.io/x."
         )))
         .start()
         .await;
@@ -732,6 +732,7 @@ async fn clicking_a_link_opens_all_of_it() {
         ("example.com/a/very", long),
         ("edge.html", long),
         ("the guide", "https://example.com/guide"),
+        ("io/x.", "https://b.io/x"),
         ("See", "nil"),
     ] {
         tui.lua("opened = nil");

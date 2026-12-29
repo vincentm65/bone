@@ -188,6 +188,29 @@ pub fn capabilities(side: Side) -> &'static [&'static str] {
     }
 }
 
+pub fn write_atomic(path: &Path, bytes: &[u8], private: bool) -> std::io::Result<()> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SAVES: AtomicU64 = AtomicU64::new(0);
+    std::fs::create_dir_all(path.parent().unwrap_or(Path::new("")))?;
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let id = SAVES.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_file_name(format!(".{name}.{}.{id}.tmp", std::process::id()));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, if private { 0o600 } else { 0o666 });
+    #[cfg(not(unix))]
+    let _ = private;
+    let saved = options
+        .open(&tmp)
+        .and_then(|mut f| std::io::Write::write_all(&mut f, bytes))
+        .and_then(|()| std::fs::rename(&tmp, path));
+    if saved.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    saved
+}
+
 fn capability_table(lua: &Lua, side: Side) -> mlua::Result<Table> {
     let table = lua.create_table_with_capacity(0, capabilities(side).len())?;
     for name in capabilities(side) {
@@ -346,13 +369,8 @@ fn install_state(
                 return memory.set(name, text);
             };
             let path = state_path(d, side, &name);
-            let write = || -> std::io::Result<()> {
-                std::fs::create_dir_all(path.parent().expect("state dir"))?;
-                let tmp = path.with_extension("json.tmp");
-                std::fs::write(&tmp, text)?;
-                std::fs::rename(&tmp, &path)
-            };
-            write().map_err(|e| mlua::Error::runtime(format!("state {name}: {e}")))
+            write_atomic(&path, text.as_bytes(), false)
+                .map_err(|e| mlua::Error::runtime(format!("state {name}: {e}")))
         })?,
     )?;
     bone.set("state", state)
@@ -474,16 +492,7 @@ pub fn new_state(side: Side, config_dir: Option<&Path>) -> mlua::Result<Lua> {
     fs.set(
         "write",
         lua.create_function(|lua, (path, text): (String, mlua::String)| {
-            let target = expand_home(&path);
-            let r = (|| {
-                if let Some(parent) = target.parent() {
-                    std::fs::create_dir_all(parent)?;
-                }
-                let name = target.file_name().unwrap_or_default().to_string_lossy();
-                let tmp = target.with_file_name(format!(".{name}.tmp"));
-                std::fs::write(&tmp, text.as_bytes())?;
-                std::fs::rename(&tmp, &target)
-            })();
+            let r = write_atomic(&expand_home(&path), &text.as_bytes(), false);
             fs_result(lua, r.map_err(|e| format!("{path}: {e}")))
         })?,
     )?;

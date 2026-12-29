@@ -2720,13 +2720,12 @@ async fn a_compact_hook_refuses_or_writes_the_summary() {
 async fn tool_end_and_tool_output_hooks_watch_every_call() {
     let mut h = Harness::with_lua(
         r#"
-        local ends, out = {}, ""
-        bone.hook("tool_output", function(ev)
-          if ev.id == "c1" then out = out .. ev.text end
-        end)
+        local ends, out = {}, { c1 = "", c2 = "", c3 = "" }
+        bone.hook("tool_output", function(ev) out[ev.id] = out[ev.id] .. ev.text end)
         bone.hook("tool_end", function(ev)
-          ends[#ends + 1] = ev.name .. ":" .. tostring(ev.is_error) .. ":" .. (ev.id == "c1" and out or "")
+          ends[#ends + 1] = ev.name .. ":" .. tostring(ev.is_error) .. ":" .. out[ev.id]
           if #ends == 2 then bone.state.save("tools", { ends = ends }) end
+          if #ends == 3 then bone.state.save("cancelled", { end_ = ends[3] .. ev.output }) end
         end)
         "#,
         vec![
@@ -2735,6 +2734,7 @@ async fn tool_end_and_tool_output_hooks_watch_every_call() {
                 ("c2", "nope", json!({})),
             ]),
             text("done"),
+            calls(&[("c3", "shell", json!({"command": "echo begun; sleep 60"}))]),
         ],
     )
     .await;
@@ -2750,6 +2750,18 @@ async fn tool_end_and_tool_output_hooks_watch_every_call() {
         "{tools}"
     );
     assert_eq!(ends[1], "nope:true:", "{tools}");
+
+    h.start("again").await;
+    while !h.until::<ToolOutput>().await.text.contains("begun") {}
+    h.cancel().await;
+    let finished = h.until::<TurnFinished>().await;
+    assert_eq!(finished.outcome, TurnOutcome::Cancelled);
+    let saved = file_text(&h._data.path().join("state/core/cancelled.json")).await;
+    assert!(saved.contains("shell:true:begun"), "{saved}");
+    assert!(
+        saved.contains("Cancelled by the user while running."),
+        "{saved}"
+    );
 }
 
 #[tokio::test]

@@ -22,11 +22,8 @@ pub fn load(config_dir: &Path) -> Result<Value, String> {
 
 pub fn save(config_dir: &Path, settings: &Value) -> Result<(), String> {
     let path = path(config_dir);
-    let tmp = config_dir.join(".settings.json.tmp");
     let text = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())? + "\n";
-    std::fs::create_dir_all(config_dir)
-        .and_then(|_| std::fs::write(&tmp, text))
-        .and_then(|_| std::fs::rename(&tmp, &path))
+    bone_lua::write_atomic(&path, text.as_bytes(), false)
         .map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
@@ -261,21 +258,9 @@ pub fn set_secret(
         }
     }
     let path = secrets_path(config_dir);
-    let tmp = config_dir.join(".secrets.json.tmp");
     let text = serde_json::to_string_pretty(&secrets).map_err(|e| e.to_string())? + "\n";
-    let write = || -> std::io::Result<()> {
-        use std::io::Write;
-        #[cfg(unix)]
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut opts = std::fs::OpenOptions::new();
-        opts.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        opts.mode(0o600);
-        let mut f = opts.open(&tmp)?;
-        f.write_all(text.as_bytes())?;
-        std::fs::rename(&tmp, &path)
-    };
-    write().map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    bone_lua::write_atomic(&path, text.as_bytes(), true)
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     Ok(secret_names(&secrets))
 }
 
@@ -382,6 +367,9 @@ mod tests {
         let secrets = "keys go in secrets.json (secrets/set), not settings";
         let limit = "compact_limit must be a nonnegative integer";
         let wrong = |f: &str| err(&format!("providers.x.{f} has the wrong type"));
+        let whole =
+            |field: &str, value: Value, want| ("providers.x".to_owned(), with(field, value), want);
+        let field = |field: &str, value: Value, want| (format!("providers.x.{field}"), value, want);
         let mut cases: Vec<(String, Value, Result<(), String>)> = vec![
             ("provider".into(), json!("x"), Ok(())),
             ("provider".into(), Value::Null, Ok(())),
@@ -401,7 +389,7 @@ mod tests {
                 err("set one provider: providers.<name>"),
             ),
             ("tui.tool_detail".into(), json!("rows"), Ok(())),
-            ("providers.x.y.z".into(), json!(1), Ok(())),
+            field("y.z", json!(1), Ok(())),
             ("providers.x".into(), base(), Ok(())),
             ("providers.x".into(), Value::Null, Ok(())),
             (
@@ -419,182 +407,122 @@ mod tests {
                 json!({ "model": "m" }),
                 err("providers.x: a provider needs a base_url (or a Lua provider type)"),
             ),
-            (
-                "providers.x".into(),
-                with("compact_limit", json!(5)),
-                Ok(()),
-            ),
-            (
-                "providers.x".into(),
-                with("compact_limit", Value::Null),
-                Ok(()),
-            ),
-            (
-                "providers.x".into(),
-                with("replay_reasoning", json!(true)),
-                Ok(()),
-            ),
-            ("providers.x".into(), with("models", json!(["a"])), Ok(())),
-            ("providers.x".into(), with("models", Value::Null), Ok(())),
-            (
-                "providers.x".into(),
-                with("api", json!("responses")),
-                Ok(()),
-            ),
-            ("providers.x".into(), with("api", Value::Null), Ok(())),
-            ("providers.x".into(), with("cache", json!(true)), Ok(())),
-            (
-                "providers.x".into(),
-                with("headers", json!({"a": "b"})),
-                Ok(()),
-            ),
-            ("providers.x".into(), with("body", json!({"a": 1})), Ok(())),
-            (
-                "providers.x".into(),
-                with("supports_images", json!(false)),
-                Ok(()),
-            ),
-            (
-                "providers.x".into(),
-                with("supports_images", Value::Null),
-                Ok(()),
-            ),
-            (
-                "providers.x".into(),
-                with("compact_limit", json!(-1)),
+            whole("compact_limit", json!(5), Ok(())),
+            whole("compact_limit", Value::Null, Ok(())),
+            whole("replay_reasoning", json!(true), Ok(())),
+            whole("models", json!(["a"]), Ok(())),
+            whole("models", Value::Null, Ok(())),
+            whole("api", json!("responses"), Ok(())),
+            whole("api", Value::Null, Ok(())),
+            whole("cache", json!(true), Ok(())),
+            whole("headers", json!({"a": "b"}), Ok(())),
+            whole("body", json!({"a": 1}), Ok(())),
+            whole("supports_images", json!(false), Ok(())),
+            whole("supports_images", Value::Null, Ok(())),
+            whole(
+                "compact_limit",
+                json!(-1),
                 err(&format!("providers.x: {limit}")),
             ),
-            (
-                "providers.x".into(),
-                with("compact_limit", json!(1.5)),
+            whole(
+                "compact_limit",
+                json!(1.5),
                 err(&format!("providers.x: {limit}")),
             ),
-            (
-                "providers.x".into(),
-                with("compact_limit", json!("5")),
+            whole(
+                "compact_limit",
+                json!("5"),
                 err(&format!("providers.x: {limit}")),
             ),
-            (
-                "providers.x".into(),
-                with("replay_reasoning", json!("true")),
+            whole(
+                "replay_reasoning",
+                json!("true"),
                 err("providers.x: replay_reasoning must be a boolean"),
             ),
-            (
-                "providers.x".into(),
-                with("models", json!("a")),
-                err(&format!("providers.x: {MODELS}")),
-            ),
-            (
-                "providers.x".into(),
-                with("api", json!("bogus")),
-                err(&format!("providers.x: {API}")),
-            ),
-            (
-                "providers.x".into(),
-                with("cache", json!(1)),
+            whole("models", json!("a"), err(&format!("providers.x: {MODELS}"))),
+            whole("api", json!("bogus"), err(&format!("providers.x: {API}"))),
+            whole(
+                "cache",
+                json!(1),
                 err("providers.x.cache must be a boolean"),
             ),
-            (
-                "providers.x".into(),
-                with("headers", json!({"a": 1})),
+            whole(
+                "headers",
+                json!({"a": 1}),
                 err("providers.x.headers maps names to strings"),
             ),
-            (
-                "providers.x".into(),
-                with("body", json!([])),
+            whole(
+                "body",
+                json!([]),
                 err("providers.x.body is an object merged into each request"),
             ),
-            (
-                "providers.x".into(),
-                with("api_key", json!("k")),
+            whole(
+                "api_key",
+                json!("k"),
                 err(&format!("providers.x: {secrets}")),
             ),
-            (
-                "providers.x".into(),
-                with("supports_images", json!(1)),
+            whole(
+                "supports_images",
+                json!(1),
                 err("providers.x: supports_images must be a boolean"),
             ),
-            ("providers.x.base_url".into(), json!("u"), Ok(())),
-            ("providers.x.reasoning_effort".into(), json!("high"), Ok(())),
-            ("providers.x.stream_usage".into(), json!(true), Ok(())),
-            ("providers.x.compact_limit".into(), json!(0), Ok(())),
-            ("providers.x.headers".into(), json!({"a": "b"}), Ok(())),
-            ("providers.x.body".into(), json!({}), Ok(())),
-            ("providers.x.body".into(), json!({"a": [1]}), Ok(())),
-            ("providers.x.api".into(), json!("anthropic"), Ok(())),
-            ("providers.x.models".into(), json!(["a"]), Ok(())),
-            ("providers.x.cache".into(), json!(false), Ok(())),
-            ("providers.x.model".into(), Value::Null, Ok(())),
-            ("providers.x.api_key".into(), Value::Null, Ok(())),
-            ("providers.x.frobnicate".into(), Value::Null, Ok(())),
-            (
-                "providers.x.compact_limit".into(),
+            field("base_url", json!("u"), Ok(())),
+            field("reasoning_effort", json!("high"), Ok(())),
+            field("stream_usage", json!(true), Ok(())),
+            field("compact_limit", json!(0), Ok(())),
+            field("headers", json!({"a": "b"}), Ok(())),
+            field("body", json!({}), Ok(())),
+            field("body", json!({"a": [1]}), Ok(())),
+            field("api", json!("anthropic"), Ok(())),
+            field("models", json!(["a"]), Ok(())),
+            field("cache", json!(false), Ok(())),
+            field("model", Value::Null, Ok(())),
+            field("api_key", Value::Null, Ok(())),
+            field("frobnicate", Value::Null, Ok(())),
+            field(
+                "compact_limit",
                 json!("x"),
                 err(&format!("providers.x.{limit}")),
             ),
-            (
-                "providers.x.compact_limit".into(),
+            field(
+                "compact_limit",
                 json!(-3),
                 err(&format!("providers.x.{limit}")),
             ),
-            (
-                "providers.x.headers".into(),
+            field(
+                "headers",
                 json!({"a": 1}),
                 err("providers.x.headers: headers maps names to strings"),
             ),
-            (
-                "providers.x.headers".into(),
+            field(
+                "headers",
                 json!("s"),
                 err("providers.x.headers: headers maps names to strings"),
             ),
-            (
-                "providers.x.body".into(),
+            field(
+                "body",
                 json!("s"),
                 err("providers.x.body: body is an object merged into each request"),
             ),
-            (
-                "providers.x.body".into(),
+            field(
+                "body",
                 json!([1]),
                 err("providers.x.body: body is an object merged into each request"),
             ),
-            (
-                "providers.x.api".into(),
+            field(
+                "api",
                 json!("bogus"),
                 err(&format!("providers.x.api: {API}")),
             ),
-            (
-                "providers.x.api".into(),
-                json!(3),
-                err(&format!("providers.x.api: {API}")),
-            ),
-            (
-                "providers.x.models".into(),
+            field("api", json!(3), err(&format!("providers.x.api: {API}"))),
+            field(
+                "models",
                 json!("a"),
                 err(&format!("providers.x.models: {MODELS}")),
             ),
-            ("providers.x.api_key".into(), json!("k"), err(secrets)),
+            field("api_key", json!("k"), err(secrets)),
             ("compact.limit".into(), json!(1000), Ok(())),
             ("compact.limit".into(), Value::Null, Ok(())),
-            (
-                "compact.limit".into(),
-                json!(0),
-                err("compact.limit must be a positive integer"),
-            ),
-            (
-                "compact.limit".into(),
-                json!(-1),
-                err("compact.limit must be a positive integer"),
-            ),
-            (
-                "compact.limit".into(),
-                json!(1.5),
-                err("compact.limit must be a positive integer"),
-            ),
-            (
-                "compact.limit".into(),
-                json!("100"),
-                err("compact.limit must be a positive integer"),
-            ),
         ];
         for (field, value) in [
             ("base_url", json!(1)),
@@ -608,6 +536,10 @@ mod tests {
             ("cache", json!("yes")),
         ] {
             cases.push((format!("providers.x.{field}"), value, wrong(field)));
+        }
+        for value in [json!(0), json!(-1), json!(1.5), json!("100")] {
+            let want = err("compact.limit must be a positive integer");
+            cases.push(("compact.limit".into(), value, want));
         }
         for field in ["base_url", "model", "type", "api_key_env"] {
             cases.push(("providers.x".into(), with(field, json!(1)), err(strings)));
@@ -644,6 +576,19 @@ mod tests {
         std::fs::create_dir(path(dir.path())).unwrap();
         let e = load(dir.path()).unwrap_err();
         assert!(e.starts_with("cannot read "), "{e}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saved_secrets_are_private_whatever_files_were_there() {
+        let dir = tempfile::tempdir().unwrap();
+        for old in ["secrets.json", ".secrets.json.tmp"] {
+            std::fs::write(dir.path().join(old), "{}").unwrap();
+        }
+        set_secret(dir.path(), "x", Some("k")).unwrap();
+        let saved = std::fs::metadata(secrets_path(dir.path())).unwrap();
+        let mode = std::os::unix::fs::PermissionsExt::mode(&saved.permissions());
+        assert_eq!(mode & 0o777, 0o600);
     }
 
     #[test]

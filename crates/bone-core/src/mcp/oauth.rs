@@ -60,24 +60,8 @@ fn http() -> reqwest::Client {
 
 fn save(all: &BTreeMap<String, Entry>) -> Result<(), String> {
     let path = path().ok_or("no config directory to save sign-in in")?;
-    let tmp = path.with_extension("json.tmp");
     let text = serde_json::to_string_pretty(all).map_err(|e| e.to_string())? + "\n";
-    #[cfg(unix)]
-    {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&tmp)
-            .map_err(|e| e.to_string())?;
-        f.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
-    }
-    #[cfg(not(unix))]
-    std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
+    bone_lua::write_atomic(&path, text.as_bytes(), true).map_err(|e| e.to_string())
 }
 
 pub fn entry(name: &str, url: &str) -> Option<Entry> {

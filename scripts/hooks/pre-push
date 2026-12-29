@@ -9,6 +9,9 @@ if command -v node >/dev/null 2>&1; then
   for f in npm/*.js npm/bone-agent/bin/*.js; do node --check "$f"; done
   node npm/make-readme.js >/dev/null
 fi
+if command -v luajit >/dev/null 2>&1; then
+  git ls-files -z '*.lua' | xargs -0 -I{} luajit -b {} /dev/null
+fi
 cargo clippy -q --workspace --all-targets --locked -- -D warnings
 if command -v setsid >/dev/null 2>&1; then
   setsid -w cargo test -q --workspace --locked < /dev/null

@@ -1280,8 +1280,12 @@ local function link_at(rows, item, line, col)
     local url = clean_url(text:sub(from, to))
     if at >= from and at < from + #url then
       local _, last = item.text:find(url, 1, true)
-      local after = last and item.text:sub(last + 1):gsub("^[%.,;:!%?%)%]%*_]+", "")
-      return after and (after == "" or after:find("^[%s<>\"'`|%(]")) and url or nil
+      while last do
+        local after = item.text:sub(last + 1):gsub("^[%.,;:!%?%)%]%*_]+", "")
+        if after == "" or after:find("^[%s<>\"'`|%(]") then return url end
+        _, last = item.text:find(url, last + 1, true)
+      end
+      return nil
     end
     from, to = text:find(URL, to + 1)
   end
