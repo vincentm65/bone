@@ -525,6 +525,14 @@ impl Turn<'_> {
                         overflowed = true;
                         continue 'call;
                     }
+                    Some(Err(e)) if e.2.is_some() => {
+                        let partial = Completion {
+                            content: text,
+                            reasoning,
+                            ..Default::default()
+                        };
+                        break (partial, e.2.map(|kind| (kind, e.0)));
+                    }
                     Some(Err(e))
                         if text.is_empty() && reasoning.is_empty() && attempt <= MAX_RETRIES =>
                     {
@@ -557,14 +565,6 @@ impl Turn<'_> {
                         }
                         self.or_cancel(tokio::time::sleep(Duration::from_millis(ms)))
                             .await?;
-                    }
-                    Some(Err(e)) if e.2.is_some() => {
-                        let partial = Completion {
-                            content: text,
-                            reasoning,
-                            ..Default::default()
-                        };
-                        break (partial, e.2.map(|kind| (kind, e.0)));
                     }
                     interrupted => {
                         if !text.is_empty() || !reasoning.is_empty() {

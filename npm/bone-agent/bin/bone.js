@@ -74,7 +74,10 @@ function shadow(from, version) {
     return from;
   }
   for (const old of fs.readdirSync(base)) {
-    if (old !== version) fs.rm(path.join(base, old), { recursive: true, force: true }, () => {});
+    if (old === version) continue;
+    try {
+      fs.rmSync(path.join(base, old), { recursive: true, force: true });
+    } catch {}
   }
   return dir;
 }
@@ -94,7 +97,7 @@ if (gui && !fs.existsSync(guiBin)) {
 if (args[0] === 'desktop') {
   const desktop = require('./desktop');
   const remove = args.includes('--remove');
-  if (args.includes('--refresh') && !desktop.installed()) process.exit(0);
+  if (args.includes('--refresh') && process.platform !== 'win32' && !desktop.installed()) process.exit(0);
   try {
     console.log(desktop.run(guiBin, path.join(nativeDir, 'share'), require('../package.json').version, remove, args.includes('--refresh')));
   } catch (e) {

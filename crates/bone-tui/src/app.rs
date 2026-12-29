@@ -1060,7 +1060,15 @@ impl App {
         out.push(item(
             "terminal",
             "ok",
-            format!("TERM={term}{}", if tmux { ", inside tmux" } else { "" }),
+            format!(
+                "TERM={term}{}{}",
+                if tmux { ", inside tmux" } else { "" },
+                if crate::terminal::truecolor() {
+                    ""
+                } else {
+                    ", 256 colors (set COLORTERM=truecolor if it shows 24-bit color)"
+                }
+            ),
         ));
         out.push(item(
             "mouse",

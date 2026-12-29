@@ -232,8 +232,8 @@ bone.hook("stream", function(ev)
     return
   end
   local t = loops[ev.session_id]
-  if not t or t.reply ~= ev.reply then
-    t = { reply = ev.reply, rest = "", mid = false, fenced = false, window = {}, counts = {} }
+  if not t or t.reply ~= ev.reply or t.turn ~= ev.turn_id then
+    t = { turn = ev.turn_id, reply = ev.reply, rest = "", mid = false, fenced = false, window = {}, counts = {} }
     loops[ev.session_id] = t
   end
   local looped = false

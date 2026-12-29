@@ -217,9 +217,6 @@ end
 ---                                      outcome = { status, message? } }, text
 ---                                      being the final answer. Cancelling the
 ---                                      calling turn cancels this one.
----   bone.session.cancel(id)            cancel the turn running on it, as
----                                      turn/cancel: true, or false if none was
----                                      running or it was already ending.
 --- During a turn append and compact only work between model calls (system,
 --- context, request and request_error hooks, and turn_start) or after it
 --- (turn_end); clients get a session/updated event.

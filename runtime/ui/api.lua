@@ -1174,8 +1174,6 @@ end
 ---   opts.create: function(query) -> label, section: a row that takes what
 ---     was typed (none while nothing is, or when it returns nil), last in
 ---     its section; choosing it calls opts.on_create(query), not on_choice
----   opts.on_delete: function(item, index): the delete key on an item; the
----     picker stays open (refill it with handle:set_items)
 ---   opts.loading: show "loading…" until :set_items is called
 ---   opts.empty: what to show for an empty list
 ---   opts.footer: the hint line (false for none)

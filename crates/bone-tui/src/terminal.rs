@@ -215,15 +215,18 @@ pub fn enter() -> io::Result<Guard> {
     let mut terminal = Terminal::new(Anchored::new(CrosstermBackend::new(out), sync))?;
     terminal.clear()?;
     terminal.backend_mut().end()?;
-    let truecolor = matches!(
-        std::env::var("COLORTERM").as_deref(),
-        Ok("truecolor" | "24bit")
-    ) || std::env::var("TERM_PROGRAM").as_deref() != Ok("Apple_Terminal");
     Ok(Guard {
         terminal,
         enhanced,
-        truecolor,
+        truecolor: truecolor(),
     })
+}
+
+pub fn truecolor() -> bool {
+    matches!(
+        std::env::var("COLORTERM").as_deref(),
+        Ok("truecolor" | "24bit")
+    ) || std::env::var("TERM_PROGRAM").as_deref() != Ok("Apple_Terminal")
 }
 
 impl Guard {

@@ -33,7 +33,7 @@ Events are only sent to connections that have completed the handshake.
 
 ## Methods
 
-After `initialize`, the server runs each request on its own task: replies carry their request's `id` and can arrive in any order, and a request's events (for example `model/delta`) can arrive before its reply.
+After `initialize`, the server runs each request on its own task: replies carry their request's `id` and can arrive in any order, and a request's events (for example `model/delta`) can arrive before its reply. The exception is `turn/start`, `turn/steer` and `queue/add`: each connection runs these one at a time, in the order it sent them, so messages sent in quick succession keep their order.
 
 | Method | Params | Result |
 |---|---|---|

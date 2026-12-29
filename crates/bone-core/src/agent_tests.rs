@@ -923,9 +923,13 @@ async fn stream_and_session_start_hooks_watch_without_blocking() {
     assert!(streamed.contains("Hello there"), "{streamed}");
 }
 
+fn length() -> ProviderError {
+    ProviderError::new("response incomplete: the output token limit was reached".into())
+        .ended("length")
+}
+
 fn cut(reasoning: &str) -> Step {
-    let e = ProviderError::new("response incomplete: the output token limit was reached".into());
-    Step::Partial(reasoning.into(), e.ended("length"))
+    Step::Partial(reasoning.into(), length())
 }
 
 fn user_texts(m: &[ChatMessage]) -> Vec<String> {
@@ -992,6 +996,10 @@ async fn cut_retries_caps_how_often_a_turn_goes_on_after_a_cut() {
             TurnOutcome::Completed,
         ),
         (vec![cut("a"), cut("b"), read(), cut("c")], limit),
+        (
+            vec![Step::Error(length()), text("done")],
+            TurnOutcome::Completed,
+        ),
         (
             vec![filtered()],
             TurnOutcome::Failed {
