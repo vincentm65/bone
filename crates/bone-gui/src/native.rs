@@ -128,7 +128,7 @@ struct Root {
     _messages: Task<()>,
 }
 
-const BACKGROUND_BEAT: Duration = Duration::from_millis(250);
+const BACKGROUND_BEAT: Duration = Duration::from_millis(50);
 
 impl Root {
     fn new(mut gui: Gui, window: &mut Window, cx: &mut Context<Self>) -> Self {
