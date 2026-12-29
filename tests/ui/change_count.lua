@@ -12,8 +12,10 @@ bone.on = function(name, fn) if name == "mouse" then press = fn end end
 count.setup()
 bone.on = on
 bone.system = function(_, _, done) done({ code = 0, stdout = "2\t1\ta.lua\n" }) end
+local config = package.config
+package.config = "/"
 count.top({ session = { cwd = "/a-repository" }, width = 40 })
-bone.system = system
+bone.system, package.config = system, config
 local click = { region = "prompt", row = 1, col = 40, button = "left", action = "down" }
 local show, shown = bone.ui.show_changes, 0
 bone.ui.show_changes = nil
