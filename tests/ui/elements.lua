@@ -209,6 +209,25 @@ eq(mixed[2]:match("%S+"), "5,354", "numbers of one column look alike")
 eq(bone.text.width(flat(E.lines(sheet(), 12, {}, false))[3]) <= 12, true, "a table fits a narrow panel")
 if side == "gui" then eq(#E.node(sheet(), { width = 300, height = 300 }, {}, false), 4, "a table as nodes") end
 
+local lines_of = { kind = "chart", height = 4, labels = { "May", "Jun", "Jul" },
+  series = { { name = "Rust", values = { 0, 50, 100 } }, { name = "Lua", values = { 100, 100, 100 } } } }
+local plot = flat(E.lines(lines_of, 24, {}, false))
+eq(plot[1], "● Rust 100  ● Lua 100", "the lines have names and their last value")
+eq(plot[2]:find("^100 ") ~= nil and plot[5]:find("^  0 ") ~= nil, true, "the scale")
+eq(plot[2]:find(" ", 5, true), nil, "a flat line at the top fills the top row")
+eq(plot[6], "    May     Jun      Jul", "names under the line")
+local years = { kind = "chart", values = {}, labels = {} }
+for i = 1, 31 do years.values[i], years.labels[i] = i, i - 1 end
+local named = {}
+for year in flat(E.lines(years, 50, {}, false))[9]:gmatch("%d+") do named[#named + 1] = tonumber(year) end
+eq(named[#named], 30, "the last name is always there")
+eq(named[2] - named[1], named[#named] - named[#named - 1], "and the names are evenly apart")
+eq(#flat(E.lines({ kind = "chart", values = {} }, 20, {}, false)), 8, "a chart of nothing")
+if side == "gui" then
+  local node = E.node(lines_of, { width = 300, height = 300 }, {}, false)
+  eq(#node[2].canvas.draw({ width = 300, height = 150, time = 0 }) > 6, true, "a chart as a drawing")
+end
+
 local p = bone.ui.panel.open({ id = "conf_view", dock = "right", size = 24, view = tree, focus = true })
 eq(p:info() ~= nil, true, "a panel opens from a view")
 if side == "gui" then

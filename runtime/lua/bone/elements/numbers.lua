@@ -7,4 +7,11 @@ function M.number(n, most)
   return sign .. whole:reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", "") .. rest
 end
 
+function M.short(n)
+  for _, unit in ipairs({ { 1e9, "B" }, { 1e6, "M" }, { 1e4, "k", 1e3 } }) do
+    if math.abs(n) >= unit[1] then return ("%.3g"):format(n / (unit[3] or unit[1])) .. unit[2] end
+  end
+  return ("%.4g"):format(n)
+end
+
 return M

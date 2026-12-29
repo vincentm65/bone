@@ -1,4 +1,5 @@
 local E = require("bone.elements")
+local chart_of = require("bone.elements.chart")
 local M = {}
 
 local group = E.group
@@ -308,6 +309,58 @@ function block.table(el, width, F, out)
     F.hit(#out, F.n(el, r.i))
   end
   if #t.rows == 0 and el.empty then add(out, wrap({ { tostring(el.empty), "Dim" } }, width)) end
+end
+
+local DOTS = { { 1, 2, 4, 64 }, { 8, 16, 32, 128 } }
+
+local function legend(chart)
+  local spans = {}
+  for _, s in ipairs(chart.series) do
+    if s.title then
+      spans[#spans + 1] = { (#spans > 0 and "  " or "") .. "● ", group(s.tone) }
+      spans[#spans + 1] = { s.title, "Dim" }
+    end
+  end
+  return spans
+end
+
+function block.chart(el, width, _, out)
+  local chart = chart_of(el)
+  local names = legend(chart)
+  if #names > 0 then add(out, wrap(names, width)) end
+  local top, bottom = chart.top, chart.bottom
+  local gutter = math.max(#top, #bottom)
+  local w, h = math.max(4, width - gutter - 1), math.max(2, math.floor(tonumber(el.height) or 8))
+  local grid = {}
+  for row = 1, h do grid[row] = {} end
+  for _, s in ipairs(chart.series) do
+    local last
+    for x = 0, chart.count > 0 and w * 2 - 1 or -1 do
+      local part = chart.at(s, x / (w * 2 - 1))
+      local y = part and math.floor((1 - part) * (h * 4 - 1) + 0.5)
+      local from = y and last and (last < y and last + 1 or last > y and last - 1) or y
+      for at = y and math.min(from, y) or 1, y and math.max(from, y) or 0 do
+        local row, col = grid[math.floor(at / 4) + 1], math.floor(x / 2) + 1
+        row[col] = row[col] or {}
+        row[col][DOTS[x % 2 + 1][at % 4 + 1]], row[col].hl = true, group(s.tone)
+      end
+      last = y
+    end
+  end
+  for row = 1, h do
+    local name = row == 1 and top or row == h and bottom or ""
+    local spans = { { string.rep(" ", gutter - #name) .. name .. " ", "Dim" } }
+    for col = 1, w do
+      local c, dots = grid[row][col], 0
+      for dot in pairs(c or {}) do dots = dots + (tonumber(dot) or 0) end
+      spans[#spans + 1] = c and { "\226" .. string.char(160 + math.floor(dots / 64), 128 + dots % 64), c.hl } or { " ", "Normal" }
+    end
+    out[#out + 1] = spans
+  end
+  local axis = string.rep(" ", gutter + 1)
+  local ticks = chart.ticks(w, bone.text.width, 2)
+  for _, t in ipairs(ticks) do axis = axis .. string.rep(" ", t.x + gutter + 1 - bone.text.width(axis)) .. t.text end
+  if #ticks > 0 then out[#out + 1] = bone.text.clip({ { axis, "Dim" } }, math.max(width, 1)) end
 end
 
 function block.tabs(el, width, F, out)

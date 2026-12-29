@@ -1,4 +1,5 @@
 local E = require("bone.elements")
+local chart_of = require("bone.elements.chart")
 local style = require("bone.nodes.style")
 local widgets = require("bone.nodes.widgets")
 local M = {}
@@ -309,6 +310,51 @@ function kinds.table(el, _, F)
   end
   if #t.rows == 0 and el.empty then node[2] = widgets.note(tostring(el.empty), { 0, 0 }) end
   return node
+end
+
+function kinds.chart(el)
+  local chart = chart_of(el)
+  local names = { direction = "row", gap = style.space.lg, flex_wrap = true }
+  for _, s in ipairs(chart.series) do
+    if s.title then
+      names[#names + 1] = { direction = "row", gap = style.space.sm, align = "center",
+        { text = "●", hl = group(s.tone), size = style.size.small },
+        { text = s.title, hl = "Dim", size = style.size.small, wrap = false } }
+    end
+  end
+  local size = style.size.micro
+  local function measure(text) return bone.text.width(text) * size * 0.62 end
+  local top, bottom = chart.top, chart.bottom
+  local left = math.ceil(math.max(measure(top), measure(bottom))) + 8
+  local foot = #chart.labels > 0 and size + 10 or 4
+  local plot = { width = "100%", height = math.max(2, tonumber(el.height) or 8) * 16 + foot, canvas = { draw = function(box)
+    local draw, out = bone.gui.draw, {}
+    local w, h = math.max(1, box.width - left - 4), math.max(1, box.height - foot - 8)
+    local dim = style.alpha("Dim", "ff", "fg", "Dim")
+    local function text(x, y, s) out[#out + 1] = draw.text({ x = x, y = y, text = s, size = size, color = dim, baseline = "top" }) end
+    for _, y in ipairs({ 4, 4 + h }) do
+      out[#out + 1] = draw.line({ x1 = left, y1 = y, x2 = left + w, y2 = y, color = style.alpha("Dim", "40", "fg", "Dim"), width = 1 })
+    end
+    text(0, 0, top)
+    text(0, h - size + 4, bottom)
+    for _, s in ipairs(chart.series) do
+      local points, color = {}, style.alpha(group(s.tone), "ff", "fg", "Accent")
+      local function flush()
+        if #points > 1 then out[#out + 1] = draw.polyline({ points = points, color = color, width = 2 }) end
+        if #points == 1 then out[#out + 1] = draw.circle({ x = points[1][1], y = points[1][2], r = 2, fill = color }) end
+        points = {}
+      end
+      for i = 1, chart.count do
+        local x = chart.count > 1 and (i - 1) / (chart.count - 1) or 0
+        local part = chart.part(s.values[i])
+        if part then points[#points + 1] = { left + x * w, 4 + (1 - part) * h } else flush() end
+      end
+      flush()
+    end
+    for _, t in ipairs(chart.ticks(w, measure, 10)) do text(left + t.x, h + 10, t.text) end
+    return out
+  end } }
+  return { direction = "column", gap = style.space.sm, #names > 0 and names or nil, plot }
 end
 
 function kinds.spinner()

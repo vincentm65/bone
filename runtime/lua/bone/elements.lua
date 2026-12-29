@@ -6,7 +6,7 @@ M.kinds = {
   text = true, row = true, column = true, section = true, split = true, list = true,
   checklist = true, button = true, tabs = true, field = true, diff = true, code = true,
   markdown = true, image = true, badge = true, meter = true, bars = true, table = true,
-  spinner = true, divider = true, hints = true,
+  chart = true, spinner = true, divider = true, hints = true,
 }
 
 M.tones = {
