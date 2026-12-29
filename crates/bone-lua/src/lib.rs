@@ -23,6 +23,7 @@ pub const DOCS: &[(&str, &str)] = docs_files![
     "customizing/customizing-chat.md",
     "customizing/customizing-core.md",
     "customizing/customizing-plugins.md",
+    "show.md",
     "lua.md",
     "architecture.md",
 ];

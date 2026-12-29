@@ -120,6 +120,8 @@ need to open `lua.md` for a call a guide does not show.
   sub-agent sessions (core side).
 - **`customizing/customizing-plugins.md`** — packaging any of the above as a plugin in
   `~/.bone/plugins/`, with state, settings and lifecycle.
+- **`show.md`** — show the user a live panel in one chat: a chart, a breakdown, a
+  list to click through.
 
 ## Rules of thumb
 

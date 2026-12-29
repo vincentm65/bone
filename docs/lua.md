@@ -1211,6 +1211,8 @@ bone.keymap.set("f3", function() p:focus() end)
 
 `bone.ui.panel.get(id)` returns a handle or nil, `bone.ui.panel.list()` every panel's info in placement order, `bone.ui.panel.focused()` the focused panel's id, and `bone.ui.panel.update(id, spec)`, `close(id)` and `focus(id)` (nil for the prompt) work by id.
 
+`require("bone.show")(session_id)`, in a plugin's `ui.lua`, shows that plugin's `view.lua` as a panel in one chat, with buttons to hide and delete it; see `show.md`.
+
 #### Statusline and divider
 
 ```lua

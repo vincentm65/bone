@@ -65,6 +65,8 @@ fn one_prompt_for_every_client() {
     assert!(full.contains("\nIf asked to change bone itself"));
     assert!(full.contains("docs/customizing.md"));
     assert!(full.contains("\nTo show an image, save a PNG"));
+    assert!(full.contains("first read docs/show.md"));
+    assert!(full.ends_with("This chat's ID is s.\n"));
     for client in ["'bone-tui'", "'bone-headless'", "nil"] {
         assert_eq!(prompt(&lua, client), full, "client {client}");
     }

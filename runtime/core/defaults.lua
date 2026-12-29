@@ -102,12 +102,18 @@ libraries.
 To show an image, save a PNG, JPEG or WebP and put its absolute path on a line of its own.
 ]]
 
+local SHOW = [[
+To show a chart, breakdown, comparison, progress or a list to click through, put a live panel
+beside this chat: first read docs/show.md in bone's config folder. Do it when the user asks to see
+something, or when a picture explains it better than text. This chat's ID is ]]
+
 bone.config.system_prompt = function(ctx)
   local prompt = BASE .. "\n\nOS: " .. bone.api_info().os
   if not bone.config_dir then
     return prompt
   end
-  return prompt .. "\n\n" .. REST
+  local chat = ctx and ctx.session_id
+  return prompt .. "\n\n" .. REST .. (chat and SHOW .. chat .. ".\n" or "")
 end
 
 bone.config.request_retries = 5
