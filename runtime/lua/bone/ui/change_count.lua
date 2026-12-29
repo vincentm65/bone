@@ -26,15 +26,11 @@ function M.setup()
   end
   bone.on("mouse", function(ev)
     if ev.region ~= "prompt" or ev.row ~= 1 or ev.button ~= "left" or ev.action ~= "down"
-        or bone.keymap.current() == "popup" or not zone
+        or bone.keymap.current() == "popup" or not zone or not bone.ui.show_changes
         or (ev.col or 0) < zone[1] or ev.col > zone[2] then
       return
     end
-    if bone.cmd.find("diff") then
-      bone.cmd("diff")
-    else
-      bone.notify("no diff view · /catalog has the git-diff plugin")
-    end
+    bone.ui.show_changes()
     return true
   end)
 end
