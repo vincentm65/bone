@@ -849,7 +849,8 @@ function bone.ui.tool_content(item, ctx)
     and gutter(out, width, "ToolOutput", outcome(item) == "stopped" and "ToolGutter" or "ToolError", ctx) or nil
 
   local function shown(group)
-    return done and output_rows(item, td.text(item), width, ctx, group) or {}
+    if not done then return gutter(item.live or "", width, "ToolOutput", "ToolGutter", ctx) end
+    return output_rows(item, td.text(item), width, ctx, group)
   end
   local failed_group = outcome(item) == "stopped" and "ToolGutter" or "ToolError"
 

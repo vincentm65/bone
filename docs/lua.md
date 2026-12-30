@@ -55,7 +55,7 @@ another.
 
 The current capability names include `core.config`, `core.tools`,
 `core.hooks`, `core.providers`, `core.jobs`, `core.http_stream`, `core.ask`,
-`core.health`, `core.ready`, `core.reload`, `core.hooks.system`, `core.hooks.context`, `core.hooks.errors`, `core.hooks.stream`, `core.hooks.session`, `core.hooks.settle`, `core.hooks.compact`, `core.hooks.tools` (`tool_output`, `tool_end`), `core.hooks.response`, `core.session_write`, `core.session_cancel`, `core.queue`, `core.model`, `core.mcp`, `core.rpc`, `plugins.state` (core and frontends), and, in the TUI, `plugins.lifecycle`, `tui.model`, `tui.rpc`, `tui.keymaps`, `tui.input`, `tui.events`,
+`core.health`, `core.ready`, `core.reload`, `core.hooks.system`, `core.hooks.context`, `core.hooks.errors`, `core.hooks.stream`, `core.hooks.session`, `core.hooks.settle`, `core.hooks.compact`, `core.hooks.tools` (`tool_output`, `tool_end`), `core.hooks.response`, `core.session_write`, `core.session_cancel`, `core.queue`, `core.model`, `core.mcp`, `core.rpc`, `core.emit`, `plugins.state` (core and frontends), and, in the TUI, `plugins.lifecycle`, `tui.model`, `tui.rpc`, `tui.keymaps`, `tui.input`, `tui.events`,
 `tui.local_events`, `tui.commands`, `tui.command_specs`, `tui.options`,
 `tui.dynamic_options`, `tui.request`, `tui.prompt`, `tui.prompt_edit`, `tui.chat`, `tui.chat_data`, `tui.windows`,
 `tui.panels`, `tui.regions`, `tui.views`, `tui.pickers`, `tui.themes`, `tui.jobs`, `jobs.streaming` and
@@ -296,7 +296,7 @@ bone.tool.register {
   parameters = { type = "object", properties = { n = { type = "integer" } } },  -- JSON Schema
   needs_approval = false,   -- metadata for custom approval hooks; does not enforce approval
   parallel = true,          -- only reads: may run alongside other such calls (default false)
-  run = function(args, ctx)  -- ctx = { cwd, session_id, call_id }
+  run = function(args, ctx)  -- ctx = { cwd, session_id, call_id, emit }
     local r = bone.system("git log --oneline -n " .. (args.n or 10), { cwd = ctx.cwd })
     if r.code ~= 0 then return nil, r.stderr end   -- an error result
     return r.stdout                                -- or a table (sent as JSON)
@@ -307,6 +307,16 @@ bone.tool.register {
 To send images with the result (a vision model sees them as pixels, like `read_file` images), return image file paths as a third value: `return "Took a screenshot", nil, { "/tmp/shot.png" }`. PNG, JPEG and WebP work, up to 8 per call; the files are read once `run` returns, so delete them afterwards only if they were copied elsewhere first, or leave them in a temporary directory.
 
 A Lua tool with the same name as a built-in (`read_file`, `write_file`, `edit_file`, `shell`) replaces it. `error()` inside `run` becomes an error result for the model.
+
+`ctx.emit(text)` shows progress while the tool runs, as `shell` does:
+
+```lua
+ctx.emit("building\n")
+bone.system("make", { cwd = ctx.cwd })
+ctx.emit("testing\n")
+```
+
+It is only for display (`tool/output`): the model gets what `run` returns. The text must be UTF-8, and a burst keeps only about its last 64 KB. After the call it does nothing. `bone.system` returns when its command ends, so emit between commands.
 
 `bone.tool.get(name)` returns the table that `bone.tool.register` stored for a Lua tool of that name, or `nil`. It is the same table, so `bone.tool.get(name) == spec` tells whether the tool is still yours. `bone.tool.list()` returns `{ { name, description, parameters } }` for every tool the model is offered (built-in, Lua and MCP), as the `request` hook first sees them.
 
@@ -531,6 +541,25 @@ bone.rpc.call("notes.add", { text = "remember this" }, function(result, err) end
 The function runs as a job, so it may wait (`bone.system`, `bone.model`, `bone.session`), and its return value goes back to the caller as JSON; an error becomes the call's error. Prefix names with the plugin's name. `bone.rpc.unregister(name)`. Skill and prompt-template loading can be implemented as customizations.
 
 `tool/display` is built in: it returns the tools' display hints as `{ [tool] = { display, parameters, description } }` (`description` is the first line), so a client can show them with `lua/call { name = "tool/display" }`. `tool/list` returns `[{ name, description }]` for every tool, built-in, Lua and MCP, including those switched off (`description` is the first line). The setting `tools.disabled` lists the ones that are off; a change applies at the next `core/reload`. `hook/list` returns `[{ point, where, priority }]` for every hook, sorted by point and then in the order they run; `where` is the file and line that called `bone.hook`, such as `plugins/guard/core.lua:1`.
+
+#### Telling the UI that something changed
+
+`bone.emit(name, data)` sends an event to every connected app:
+
+```lua
+bone.rpc.register("notes.edit", function(args)   -- core.lua
+  save_note(args)
+  bone.emit("notes/changed", { id = args.id })
+end)
+
+bone.on("lua/event", function(ev)                -- ui.lua
+  if ev.name == "notes/changed" then show_note(ev.data.id) end
+end)
+```
+
+Start the name with the plugin's name. Name and data are at most 4 KB as JSON; more is an error. Call it from a function that runs later (a tool, hook, timer or `bone.rpc`): while `core.lua` loads, or after a reload has replaced it, it sends nothing and returns `false`.
+
+Events are not kept, so an app that was away misses them. Send what changed, and have the UI fetch the state with `bone.rpc.call` on `ready` and `server/reconnected` too.
 
 ### Calling a model
 
@@ -761,7 +790,7 @@ local id = bone.on("turn/finished", function(ev) ... end)
 bone.off(id)
 ```
 
-- Every server notification, by method, with its params: `turn/started`, `turn/steered`, `message/delta`, `message/completed`, `tool/started`, `tool/output`, `tool/finished`, `ask/requested`, `ask/resolved`, `turn/finished`.
+- Every server notification, by method, with its params: `turn/started`, `turn/steered`, `message/delta`, `message/completed`, `tool/started`, `tool/output`, `tool/finished`, `ask/requested`, `ask/resolved`, `turn/finished`, and `lua/event` (`{ name, data }`, sent by core Lua with `bone.emit`).
 - `ready`: after config and saved options have loaded. At startup it has no data. After a file reload its data is `{ reload = true, panels }` (see [Reloading](#reloading-1)).
 - `submit`: `{ text }` before a message is sent. Return `false` to cancel, or a string to send instead.
 

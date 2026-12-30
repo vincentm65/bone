@@ -179,6 +179,9 @@ talk through the protocol.
 
 - The core exposes a function with `bone.rpc.register(name, fn)`; a frontend
   calls it with `bone.rpc.call(name, args, cb)` (for the session on screen).
+- The core tells every frontend that something changed with
+  `bone.emit(name, data)`; a frontend hears it with `bone.on("lua/event", fn)`,
+  as `{ name, data }`.
 - The core emits questions and events; the frontend reacts with `bone.on` and
   answers with `bone.request(method, params, cb)`.
 

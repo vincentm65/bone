@@ -15,7 +15,10 @@ async fn tui() -> (Headless, tempfile::TempDir, tempfile::TempDir) {
     let config = tempfile::tempdir().unwrap();
     std::fs::write(
         config.path().join("core.lua"),
-        r#"bone.config.providers.fake = { base_url = "http://127.0.0.1:9", model = "fake" }"#,
+        r#"
+        bone.config.providers.fake = { base_url = "http://127.0.0.1:9", model = "fake" }
+        bone.rpc.register("conformance.emit", function(args) bone.emit("conformance", args) end)
+        "#,
     )
     .unwrap();
     let work = tempfile::tempdir().unwrap();

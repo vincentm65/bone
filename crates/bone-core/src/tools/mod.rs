@@ -4,7 +4,7 @@ mod shell;
 mod write_file;
 
 pub use shell::kill_all_jobs;
-pub(crate) use shell::{ProcessRegistry, ProcessState, ProcessView};
+pub(crate) use shell::{ProcessRegistry, ProcessState, ProcessView, trim_front};
 
 use std::path::{Component, PathBuf};
 use std::sync::Arc;

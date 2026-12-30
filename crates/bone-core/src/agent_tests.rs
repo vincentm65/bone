@@ -2872,3 +2872,67 @@ async fn a_refused_limit_compaction_waits_for_the_next_turn() {
     let summary = (session.lock().unwrap().summary.as_ref()).map(|s| s.text.clone());
     assert_eq!(summary.as_deref(), Some("SUM"));
 }
+
+#[tokio::test]
+async fn a_lua_tool_shows_output_only_while_it_runs() {
+    let mut h = Harness::with_lua(
+        r#"
+        local saved
+        bone.tool.register { name = "build", run = function(_, ctx)
+          saved = ctx.emit
+          ctx.emit(("x"):rep(1024 * 1024))
+          ctx.emit(2)
+          return ctx
+        end }
+        bone.tool.register { name = "late", run = function()
+          return tostring(pcall(saved, "\255"))
+        end }
+        "#,
+        vec![
+            calls(&[("c1", "build", json!({})), ("c2", "late", json!({}))]),
+            text("done"),
+        ],
+    )
+    .await;
+    h.start("go").await;
+    let mut shown = String::new();
+    let built = loop {
+        let e = h.next().await;
+        if let Some(Ok(p)) = e.parse_as::<ToolOutput>() {
+            assert!(p.text.len() < 100_000, "{}", p.text.len());
+            shown += &p.text;
+        } else if let Some(Ok(p)) = e.parse_as::<ToolFinished>() {
+            break p.output;
+        }
+    };
+    assert!(shown.ends_with("x2"));
+    assert!(built.contains("call_id"), "{built}");
+    assert_eq!(h.until::<ToolFinished>().await.output, "true");
+}
+
+#[tokio::test]
+async fn lua_events_come_only_from_the_configuration_in_use() {
+    let lua = r#"
+        bone.emit("early")
+        bone.on_shutdown(function() bone.emit("bye") end)
+        bone.rpc.register("send", function(a) return bone.emit(a.name, a.data) end)
+    "#;
+    let mut h = Harness::with_lua(lua, vec![]).await;
+    async fn send(h: &Harness, args: Value) -> Result<Value, RpcError> {
+        let params = json!({ "name": "send", "args": args });
+        h.core.handle(LuaCall::METHOD, Some(params)).await
+    }
+    let sent = send(&h, json!({ "name": "changed", "data": { "id": 7 } })).await;
+    assert_eq!(sent.unwrap(), true);
+    let ev = h.until::<LuaEvent>().await;
+    assert_eq!((ev.name.as_str(), &ev.data["id"]), ("changed", &json!(7)));
+    let big = send(&h, json!({ "name": "big", "data": "a".repeat(4096) })).await;
+    assert!(big.unwrap_err().message.contains("4 KB"));
+
+    h.write_core_lua(&format!("{lua}\nerror('refused')"));
+    h.core.reload().await.unwrap_err();
+    h.write_core_lua(lua);
+    h.core.reload().await.unwrap();
+    send(&h, json!({ "name": "again" })).await.unwrap();
+    assert_eq!(h.until::<LuaEvent>().await.name, "again");
+}

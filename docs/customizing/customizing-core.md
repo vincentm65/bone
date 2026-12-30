@@ -146,7 +146,7 @@ bone.tool.register {
   parameters = { type = "object", properties = { n = { type = "integer" } } },  -- JSON Schema
   needs_approval = false,   -- metadata for custom approval hooks; not enforced
   parallel = true,          -- only reads: may run alongside other such calls (default false)
-  run = function(args, ctx)  -- ctx = { cwd, session_id, call_id }
+  run = function(args, ctx)  -- ctx = { cwd, session_id, call_id, emit }
     local r = bone.system("git log --oneline -n " .. (args.n or 10), { cwd = ctx.cwd })
     if r.code ~= 0 then return nil, r.stderr end   -- an error result
     return r.stdout                                -- or a table (sent as JSON)
@@ -160,6 +160,9 @@ result for the model. Consecutive read-only calls (`parallel = true`, or
 `readOnlyHint` MCP tools) run at the same time, up to 8. A number sets the
 tool's own limit: `parallel = 3` runs up to 3 at once, `parallel = 0` has no
 limit. Only calls with the same limit run together. Anything else runs in order.
+
+`ctx.emit(text)` shows progress while the tool runs. It is only for display; the
+model gets what `run` returns.
 
 Inside `run` (and hooks) you can wait without blocking anything else:
 `bone.system(cmd, { cwd, stdin, timeout })` → `{ code, stdout, stderr }`,

@@ -484,7 +484,11 @@ local function card(item, expanded, width)
       if not expanded then rest = cut_text(rest, math.max(math.floor(width / 3), 24)) end
       extra(rest)
     end
-    if ok then body, paras = result_nodes(item, shown, expanded) end
+    if ok then
+      body, paras = result_nodes(item, shown, expanded)
+    elseif running then
+      body = head_tail(text_rows(item.live or "", "ToolOutput"), expanded)
+    end
   end
 
   if item.done then started[tool_key(item)] = nil end

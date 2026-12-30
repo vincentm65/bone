@@ -1,0 +1,12 @@
+[
+  {
+    "jsonrpc": "2.0",
+    "method": "lua/event",
+    "params": {
+      "data": {
+        "id": 7
+      },
+      "name": "notes/changed"
+    }
+  }
+]

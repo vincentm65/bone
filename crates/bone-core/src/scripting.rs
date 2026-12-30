@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
 use bone_lua::{Side, from_lua, short_error, to_lua};
-use bone_proto::methods::{AskRequestedParams, AskResolvedParams};
+use bone_proto::methods::{AskRequestedParams, AskResolvedParams, LuaEvent, LuaEventParams};
 use bone_proto::types::AskId;
 use futures_util::future::BoxFuture;
 use mlua::{FromLuaMulti, IntoLuaMulti, Lua, MultiValue, Table, Thread, ThreadStatus, Value};
@@ -36,6 +36,9 @@ pub struct LoadOptions {
     pub ask_ids: Arc<AtomicU64>,
     pub(crate) host: Arc<crate::runtime::Host>,
 }
+
+const MAX_EVENT: usize = 4 * 1024;
+const MAX_LIVE: usize = 64 * 1024;
 
 pub enum AskEvent {
     Requested(AskRequestedParams),
@@ -105,7 +108,10 @@ enum Job {
 }
 
 enum Done {
-    Tool(oneshot::Sender<Result<ToolResponse, String>>),
+    Tool {
+        reply: oneshot::Sender<Result<ToolResponse, String>>,
+        deltas: tokio_mpsc::UnboundedSender<Json>,
+    },
     Hooks {
         reply: oneshot::Sender<HookOutcome>,
         name: String,
@@ -583,16 +589,37 @@ impl Tool for LuaTool {
         ctx: &'a ToolContext,
     ) -> BoxFuture<'a, Result<ToolResponse, String>> {
         Box::pin(async move {
-            let (reply, rx) = oneshot::channel();
+            let (reply, mut rx) = oneshot::channel();
+            let (deltas, mut drx) = tokio_mpsc::unbounded_channel();
             let lua_ctx = json!({
                 "cwd": ctx.cwd.to_string_lossy(),
                 "session_id": ctx.session_id,
                 "call_id": ctx.call_id,
             });
             let args = vec![json!(self.spec.name), args, lua_ctx];
+            let done = Done::Tool { reply, deltas };
             self.scripting
-                .run("_run_tool", args, Some(&ctx.session_id), Done::Tool(reply))?;
-            rx.await.map_err(|_| "the Lua thread stopped".to_string())?
+                .run("_run_tool", args, Some(&ctx.session_id), done)?;
+            let mut show = || {
+                let mut text = String::new();
+                for _ in 0..drx.len() {
+                    let d = drx.try_recv().unwrap_or_default();
+                    text.push_str(d.as_str().unwrap_or_default());
+                    crate::tools::trim_front(&mut text, MAX_LIVE);
+                }
+                if let Some(output) = ctx.output.as_ref().filter(|_| !text.is_empty()) {
+                    output(&text);
+                }
+            };
+            let result = loop {
+                tokio::select! {
+                    biased;
+                    r = &mut rx => break r,
+                    _ = tokio::time::sleep(crate::agent::STREAM_BATCH) => show(),
+                }
+            };
+            show();
+            result.map_err(|_| "the Lua thread stopped".to_string())?
         })
     }
 }
@@ -981,10 +1008,12 @@ fn lua_thread(
                     Ok((thread, MultiValue::from_iter(args)))
                 })();
                 let started = started.and_then(|(thread, mut args)| {
-                    if let Done::Provider { deltas, .. } = &done {
-                        let deltas = deltas.clone();
+                    if let Done::Provider { deltas, .. } | Done::Tool { deltas, .. } = &done {
+                        let deltas = deltas.downgrade();
                         let emit = st.lua.create_function(move |_, d: Value| {
-                            let _ = deltas.send(from_lua(&d)?);
+                            if let Some(deltas) = deltas.upgrade() {
+                                let _ = deltas.send(from_lua(&d)?);
+                            }
                             Ok(())
                         })?;
                         args.push_back(Value::Function(emit));
@@ -1200,7 +1229,7 @@ impl State {
     fn finish(&self, done: Done, r: mlua::Result<MultiValue>) {
         let lua = &self.lua;
         match done {
-            Done::Tool(reply) => {
+            Done::Tool { reply, .. } => {
                 let out = r.and_then(|v| {
                     <(Value, Option<String>, Option<Vec<String>>)>::from_lua_multi(v, lua)
                 });
@@ -1286,7 +1315,7 @@ fn setup(
     run("core/api.lua")?;
     install_helpers(&lua, dir, streams).map_err(|e| e.to_string())?;
     if let Some(t) = timers {
-        install_timers(&lua, t).map_err(|e| e.to_string())?;
+        install_timers(&lua, t, opts.host.clone()).map_err(|e| e.to_string())?;
     }
     let host = opts.host.clone();
     let servers = lua
@@ -1361,9 +1390,24 @@ struct TimerHost {
     timers: Arc<Mutex<Timers>>,
 }
 
-fn install_timers(lua: &Lua, host: TimerHost) -> mlua::Result<()> {
+fn install_timers(lua: &Lua, host: TimerHost, core: Arc<crate::runtime::Host>) -> mlua::Result<()> {
     let bone: Table = lua.globals().get("bone")?;
     let TimerHost { rt, jobs, timers } = host;
+    let shared = timers.clone();
+    bone.set(
+        "emit",
+        lua.create_function(move |_, (name, data): (String, Value)| {
+            let data = from_lua(&data)?;
+            let event = LuaEventParams { name, data };
+            if json!(event).to_string().len() > MAX_EVENT {
+                return Err(mlua::Error::runtime("bone.emit sends at most 4 KB"));
+            }
+            let core = core.inner();
+            let t = shared.lock().unwrap();
+            let in_use = !t.closed && *t.live.borrow();
+            Ok(in_use && core.as_ref().map(|c| c.emit::<LuaEvent>(event)).is_ok())
+        })?,
+    )?;
     let shared = timers.clone();
     bone.set(
         "_timer_start",

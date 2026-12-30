@@ -43,7 +43,10 @@ async fn gui(library: &str) -> Fixture {
     let config = tempfile::tempdir().unwrap();
     std::fs::write(
         config.path().join("core.lua"),
-        r#"bone.config.providers.fake = { base_url = "http://127.0.0.1:9", model = "fake" }"#,
+        r#"
+        bone.config.providers.fake = { base_url = "http://127.0.0.1:9", model = "fake" }
+        bone.rpc.register("conformance.emit", function(args) bone.emit("conformance", args) end)
+        "#,
     )
     .unwrap();
     std::fs::write(config.path().join("gui-library"), format!("{library}\n")).unwrap();

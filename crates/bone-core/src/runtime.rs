@@ -374,7 +374,7 @@ impl Host {
         let _ = self.inner.set(Arc::downgrade(inner));
     }
 
-    fn inner(&self) -> Result<Arc<Inner>, String> {
+    pub(crate) fn inner(&self) -> Result<Arc<Inner>, String> {
         self.inner
             .get()
             .and_then(Weak::upgrade)

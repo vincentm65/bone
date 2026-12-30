@@ -115,7 +115,7 @@ User and tool messages may include `images: [ImageAttachment, ...]`. `read_file`
 
 ## Events
 
-Every event carries `session_id` (except `echoed`, `ask/resolved`, `settings/changed`, `core/reloaded` and the `model/*` events) and, for turns, `turn_id`.
+Every event carries `session_id` (except `echoed`, `ask/resolved`, `settings/changed`, `core/reloaded`, `lua/event` and the `model/*` events) and, for turns, `turn_id`.
 
 | Event | Params | Meaning |
 |---|---|---|
@@ -133,6 +133,7 @@ Every event carries `session_id` (except `echoed`, `ask/resolved`, `settings/cha
 | `turn/finished` | `{ outcome: { status: "completed" \| "cancelled" \| "failed", message? }, timing? }` | the turn is over; `timing: { started_at, duration_ms }` (Unix ms, ms) is when it ran, from saving its user message (none for a turn refused before that) |
 | `settings/changed` | `{ path, value, settings }` | a setting was saved (`value` null: removed) by some client; `settings` is all of them (no `session_id`) |
 | `core/reloaded` | `ReloadResult` | the core switched to a newly loaded Lua configuration (no `session_id`) |
+| `lua/event` | `{ name, data? }` | core Lua called `bone.emit(name, data)`; at most 4 KB (no `session_id`) |
 | `model/delta` | `{ request_id, kind, text }` | streamed output of a `model/complete` call (no `session_id`) |
 | `model/completed` | `{ request_id, message?, usage?, error? }` | a `model/complete` call ended: the assistant `message`, or an `error` (no `session_id`) |
 | `session/created` | `SessionInfo` | a session was created by a client or core Lua (a sub-agent's, with `owner`, or a seeded ordinary session) |

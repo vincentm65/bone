@@ -204,6 +204,7 @@ pub const NOTIFICATIONS: &[&str] = &[
     ModelCompleted::METHOD,
     SettingsChanged::METHOD,
     ProcessChanged::METHOD,
+    LuaEvent::METHOD,
 ];
 
 method!(
@@ -773,6 +774,15 @@ pub struct LuaCallParams {
     pub session_id: Option<SessionId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
+}
+
+notification!(LuaEvent, "lua/event", LuaEventParams);
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LuaEventParams {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
+    pub data: serde_json::Value,
 }
 
 notification!(TurnStarted, "turn/started", TurnStartedParams);

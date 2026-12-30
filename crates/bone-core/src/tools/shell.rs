@@ -865,7 +865,7 @@ impl Cleaner {
     }
 }
 
-pub(super) fn trim_front(target: &mut String, max: usize) -> usize {
+pub(crate) fn trim_front(target: &mut String, max: usize) -> usize {
     if target.len() <= max + max / 4 {
         return 0;
     }

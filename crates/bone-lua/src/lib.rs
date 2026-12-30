@@ -80,6 +80,7 @@ static CORE_CAPABILITIES: &[&str] = &[
     "core.model",
     "core.mcp",
     "core.rpc",
+    "core.emit",
     "plugins.state",
     "docs",
 ];

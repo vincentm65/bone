@@ -8,6 +8,12 @@ end)
 bone.off(gone)
 bone.settings.set("conformance.flag", true)
 
+local told
+local lua_id = bone.on("lua/event", function(ev)
+  told = ev
+end)
+bone.rpc.call("conformance.emit", { id = 7 }, function() end)
+
 local ran = {}
 bone.cmd.create("conf-echo", function(ctx)
   ran[#ran + 1] = ctx.arguments.word .. "/" .. tostring(ctx.arguments.n)
@@ -37,12 +43,15 @@ eq(ran[1], "hi/2", "typed arguments with a default")
 
 return {
   function()
-    __wait = function() return heard[1] ~= nil end
+    __wait = function() return heard[1] ~= nil and told ~= nil end
   end,
   function()
     eq(heard[1], "conformance.flag", "settings/changed reached the handler")
     eq(#heard, 1, "once, and not the removed one")
+    eq(told.name, "conformance", "core Lua's event reached the handler")
+    eq(told.data.id, 7, "with its data")
     bone.off(id)
+    bone.off(lua_id)
     bone.cmd.del("cecho")
     eq(bone.cmd.find("conf-echo"), nil, "deleted by alias")
   end,

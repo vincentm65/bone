@@ -763,12 +763,13 @@ function bone._run_health()
   return out
 end
 
-function bone._run_tool(name, args, ctx)
+function bone._run_tool(name, args, ctx, emit)
   local spec = bone._tools[name]
   if not spec then
     return nil, "no Lua tool named " .. name
   end
-  return spec.run(args, ctx)
+  local live = { emit = function(text) emit(tostring(text)) end }
+  return spec.run(args, setmetatable(ctx, { __index = live }))
 end
 
 function bone._hooks_entry(name, ev)

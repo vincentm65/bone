@@ -190,6 +190,31 @@ async fn a_summary_counts_calls_whose_view_gives_a_many_phrase() {
     }
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_running_lua_tool_shows_what_it_emits() {
+    let bone = Bone::setup()
+        .core_lua(
+            r#"
+            bone.tool.register { name = "build", run = function(_, ctx)
+              ctx.emit("compiling")
+              bone.system("sh build.sh", { cwd = ctx.cwd })
+              return "all built"
+            end }
+            "#,
+        )
+        .work_file("build.sh", &hold("built"))
+        .reply(Reply::call("build", json!({})))
+        .reply(Reply::text("Finished."))
+        .start()
+        .await;
+    let mut tui = bone.tui_sized(50, 20).await;
+    tui.press("ctrl+t");
+    tui.send("go");
+    tui.wait_text("╰ compiling").await;
+    release(&bone, "built");
+    tui.wait_text("╰ all built").await;
+}
+
 const REPORT: &str = "Implemented `session/active` in **bone-proto** and **bone-core**.\n\nChanges:\n- Registered `SessionActive`.\n- Added request dispatch.\n- Added coverage.\n\nValidation: all checks passed.";
 
 const SUBAGENT_TOOL: &str = r#"

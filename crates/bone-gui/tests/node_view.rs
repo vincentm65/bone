@@ -1515,6 +1515,30 @@ async fn endless_delays_and_tiny_frame_rates_do_not_panic() {
     assert!(shows(&g, "still here"), "{:?}", g.painted);
 }
 
+fn start_tool(g: &mut Headless, name: &str) {
+    g.gui.chats[0].turn_started(1, "go");
+    g.gui.chats[0].tool_started(&ToolStartedParams {
+        session_id: "s".into(),
+        turn_id: 1,
+        call: ToolCall {
+            id: "c1".into(),
+            name: name.into(),
+            arguments: "{}".into(),
+        },
+        started_at: None,
+        generation_ms: None,
+    });
+}
+
+fn tool_output(g: &mut Headless, text: &str) {
+    g.gui.chats[0].tool_output(&ToolOutputParams {
+        session_id: "s".into(),
+        turn_id: 1,
+        call_id: "c1".into(),
+        text: text.into(),
+    });
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_running_calls_icon_stays_while_its_output_streams() {
     let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -1532,33 +1556,32 @@ async fn a_running_calls_icon_stays_while_its_output_streams() {
     "##,
         )
         .unwrap();
-    g.gui.chats[0].turn_started(1, "go");
-    g.gui.chats[0].tool_started(&ToolStartedParams {
-        session_id: "s".into(),
-        turn_id: 1,
-        call: ToolCall {
-            id: "c1".into(),
-            name: "shell".into(),
-            arguments: "{}".into(),
-        },
-        started_at: None,
-        generation_ms: None,
-    });
+    start_tool(&mut g, "shell");
     g.gui.view.invalidate();
     g.frame();
     let shown = |g: &Headless| g.painted.iter().any(|(t, _)| t == "running-mark");
     assert!(shown(&g), "{:?}", g.painted);
     for i in 0..3 {
-        g.gui.chats[0].tool_output(&ToolOutputParams {
-            session_id: "s".into(),
-            turn_id: 1,
-            call_id: "c1".into(),
-            text: format!("line {i}\n"),
-        });
+        tool_output(&mut g, &format!("line {i}\n"));
         g.gui.view.invalidate();
         g.frame();
         assert!(shown(&g), "output {i}: {:?}", g.painted);
     }
+    assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_running_lua_tool_shows_what_it_emits() {
+    let (config, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut g = gui(config.path(), work.path()).await;
+    g.gui
+        .run_lua("t", r#"bone.o.tool_detail = "rows""#)
+        .unwrap();
+    start_tool(&mut g, "build");
+    tool_output(&mut g, "compiling b\n");
+    g.gui.view.invalidate();
+    g.frame();
+    assert!(shows(&g, "compiling b"), "{:?}", g.painted);
     assert!(g.gui.lua_errors().is_empty(), "{:?}", g.gui.lua_errors());
 }
 

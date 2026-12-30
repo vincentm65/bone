@@ -724,6 +724,10 @@ fn events() {
         call_id: "call_1".into(),
         text: "hello\n".into(),
     });
+    event::<LuaEvent>(LuaEventParams {
+        name: "notes/changed".into(),
+        data: json!({ "id": 7 }),
+    });
     event::<AskRequested>(AskRequestedParams {
         ask_id: 1,
         session_id: Some(SID.into()),
