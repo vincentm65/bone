@@ -102,7 +102,9 @@ bone's own docs are in its config folder (~/.bone, or $BONE_CONFIG_DIR). First r
   the built-in standard or bare libraries.
 ]]
 
-local SHOW = "- To show a chart, table or live view in this chat: docs/show.md. This chat's ID is "
+local SHOW = [[
+- When the user wants to see, watch or use something, put it in this chat as a chart, diagram, live view
+  or form, instead of printing numbers once or giving them a command to run: docs/show.md. This chat's ID is ]]
 
 bone.config.system_prompt = function(ctx)
   local prompt = BASE .. "\n\nOS: " .. bone.api_info().os
