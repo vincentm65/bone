@@ -1,5 +1,8 @@
 # Customizing bone
 
+This is for lasting changes to bone. To show a chart, table or live view in one
+chat, read [show.md](show.md).
+
 bone is built to be customized from Lua without touching its source. This guide
 is the entry point; each linked guide is short and self-contained — read only
 the one that fits the task, then make the change.
@@ -120,8 +123,6 @@ need to open `lua.md` for a call a guide does not show.
   sub-agent sessions (core side).
 - **`customizing/customizing-plugins.md`** — packaging any of the above as a plugin in
   `~/.bone/plugins/`, with state, settings and lifecycle.
-- **`show.md`** — show the user a live panel in one chat: a chart, a breakdown, a
-  list to click through.
 
 ## Rules of thumb
 

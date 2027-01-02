@@ -38,7 +38,7 @@ pub fn new_state(side: Side, config_dir: Option<&Path>) -> mlua::Result<Lua> {
     for (name, text) in DOCS.iter().chain(
         bone_lua::DOCS
             .iter()
-            .filter(|(name, _)| name.starts_with("customizing")),
+            .filter(|(name, _)| name.starts_with("customizing") || *name == "show.md"),
     ) {
         let d = lua.create_table()?;
         d.set("name", name.trim_end_matches(".md"))?;

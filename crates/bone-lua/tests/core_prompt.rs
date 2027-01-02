@@ -62,10 +62,10 @@ fn one_prompt_for_every_client() {
     let full = prompt(&lua, "'bone-gui'");
     assert!(full.starts_with(BASE));
     assert!(full.contains("Stop as soon as the change is verified"));
-    assert!(full.contains("\nIf asked to change bone itself"));
+    assert!(full.contains("\n- To make a lasting change to bone"));
     assert!(full.contains("docs/customizing.md"));
     assert!(full.contains("\nTo show an image, save a PNG"));
-    assert!(full.contains("first read docs/show.md"));
+    assert!(full.contains("\n- To show a chart, table or live view in this chat: docs/show.md"));
     assert!(full.ends_with("This chat's ID is s.\n"));
     for client in ["'bone-tui'", "'bone-headless'", "nil"] {
         assert_eq!(prompt(&lua, client), full, "client {client}");

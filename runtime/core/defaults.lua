@@ -96,13 +96,13 @@ bone.rpc.register("image/attach", function(args)
 end)
 
 local REST = [[
-If asked to change bone itself (look, keys, commands, panels): first read docs/customizing.md in
-bone's config folder (~/.bone, or $BONE_CONFIG_DIR), and never edit the built-in standard or bare
-libraries.
 To show an image, save a PNG, JPEG or WebP and put its absolute path on a line of its own.
+bone's own docs are in its config folder (~/.bone, or $BONE_CONFIG_DIR). First read the one that fits:
+- To make a lasting change to bone (look, keys, commands, panels): docs/customizing.md. Never edit
+  the built-in standard or bare libraries.
 ]]
 
-local SHOW = "To show a chart, table or live view, first read docs/show.md in bone's config folder. This chat's ID is "
+local SHOW = "- To show a chart, table or live view in this chat: docs/show.md. This chat's ID is "
 
 bone.config.system_prompt = function(ctx)
   local prompt = BASE .. "\n\nOS: " .. bone.api_info().os

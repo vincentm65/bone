@@ -1,5 +1,8 @@
 # Show the user a live panel
 
+This is for showing something in one chat. For a lasting change to bone, read
+[customizing.md](customizing.md).
+
 Write one Lua file and bone shows it in your answer or as a panel beside this chat,
 in the terminal and the desktop app. Prefer `inline = true` for a chart, table or
 diagram that belongs to the answer: put the folder's path on a line of its own in
@@ -32,6 +35,21 @@ timeout 30 bash -c 'until [ -s "$0" ]; do sleep 0.2; done' "$p/panel.txt"; cat "
 `panel.txt` is the panel as text, or `ERROR:` and why. Fix what is wrong or cut off
 and write `view.lua` again; tell the user it is up only once it reads right. No
 file means no bone window is open.
+
+Before you write your own, see if one of these is close. Each is a whole `view.lua` in
+`show/`, beside this guide. Copy it, put your data in the capital-letter names at its top,
+and change `try` to match:
+
+- `system-monitor.lua`: live CPU chart, memory, disk, network and a searchable list of programs (Linux)
+- `inbox.lua`: messages to search and filter by unread, each opens to its text
+- `log.lua`: a live log with a search and an errors tab; set `COMMAND`, such as `tail -n 400 app.log`
+- `calculator.lua`: fields that change results and a chart as the user types (a loan)
+- `quiz.lua`: one question at a time, with the reason and a score
+- `progress.lua`: steps of a long job, ticked off as the job writes their names to `FILE`
+- `bars.lua`: sizes to compare as bars, whole or stacked from parts, with a legend
+- `calendar.lua`: a month with marked days, buttons to other months and the events under it
+- `heatmap.lua`: a number per day as shaded squares, one column a week
+- `flowchart.lua`: boxes in layers with arrows between them
 
 What `view.lua` returns:
 

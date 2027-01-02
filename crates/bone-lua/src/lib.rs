@@ -24,6 +24,16 @@ pub const DOCS: &[(&str, &str)] = docs_files![
     "customizing/customizing-core.md",
     "customizing/customizing-plugins.md",
     "show.md",
+    "show/system-monitor.lua",
+    "show/inbox.lua",
+    "show/log.lua",
+    "show/calculator.lua",
+    "show/quiz.lua",
+    "show/progress.lua",
+    "show/bars.lua",
+    "show/calendar.lua",
+    "show/heatmap.lua",
+    "show/flowchart.lua",
     "lua.md",
     "architecture.md",
 ];
@@ -539,7 +549,7 @@ pub fn new_state(side: Side, config_dir: Option<&Path>) -> mlua::Result<Lua> {
         "list",
         lua.create_function(|lua, ()| {
             let out = lua.create_table()?;
-            for (name, src) in DOCS {
+            for (name, src) in DOCS.iter().filter(|(name, _)| name.ends_with(".md")) {
                 let entry = lua.create_table()?;
                 entry.set("name", *name)?;
                 entry.set(
