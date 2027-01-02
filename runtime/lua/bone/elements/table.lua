@@ -14,7 +14,7 @@ local function before(a, b)
   return tostring(a or ""):lower() < tostring(b or ""):lower()
 end
 
-return function(el, st)
+return function(el, st, same)
   local columns, rows = {}, {}
   for c, name in ipairs(el.columns or {}) do
     local text = tostring(name)
@@ -43,7 +43,9 @@ return function(el, st)
   for c, col in ipairs(columns) do
     if not col.number and (columns[widest].number or col.width > columns[widest].width) then widest = c end
   end
-  local key = table.concat(el.columns or {}, "\0")
+  local names = table.concat(el.columns or {}, "\0")
+  same[names] = (same[names] or 0) + 1
+  local key = names .. "\0" .. same[names]
   st.sorts = st.sorts or {}
   local sort = st.sorts[key]
   if sort == nil and columns[el.sort] then sort = { column = el.sort, down = columns[el.sort].number } end

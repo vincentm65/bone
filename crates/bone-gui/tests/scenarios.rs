@@ -273,3 +273,51 @@ async fn a_reload_leaves_the_open_sidebar_and_shown_panels_on_screen() {
     );
     assert_eq!(gui.state().lua_errors().len(), 0);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_panel_in_the_answer_runs_its_command_only_while_the_answer_is_on_screen() {
+    let long = format!("{}Second end.", "line\n\n".repeat(200));
+    let bone = Bone::setup()
+        .reply(Reply::text("~/.bone/plugins/tmp-poll\n\nThe end."))
+        .reply(Reply::text(&long))
+        .start()
+        .await;
+    let mut gui = bone.gui().await;
+    gui.send("hello");
+    gui.wait_text("The end.").await;
+    gui.wait_lua("bone.chat.session().session_id ~= nil").await;
+    let chat = gui.eval("bone.chat.session().session_id");
+    for (name, place) in [("tmp-poll", "inline = true"), ("tmp-clock", "dock = 'top'")] {
+        bone.write_config(
+            &format!("plugins/{name}/view.lua"),
+            &format!(
+                "return {{ {place}, every = 1, run = 'echo x', view = function(ctx) \
+                 return {{ kind = 'text', text = #ctx.past .. ' runs' }} end }}"
+            ),
+        );
+        bone.write_config(
+            &format!("plugins/{name}/ui.lua"),
+            &format!("require('bone.show')('{chat}')"),
+        );
+        gui.lua(&format!("bone.plugin.load('{name}')"));
+    }
+    let runs = |name: &str| {
+        std::fs::read_to_string(bone.config_path(&format!("plugins/{name}/panel.txt")))
+            .ok()
+            .and_then(|text| text.split(' ').next()?.parse::<usize>().ok())
+            .unwrap_or(0)
+    };
+    gui.wait_until("two runs", |_| runs("tmp-poll") >= 2).await;
+
+    gui.send("more");
+    gui.wait_text("Second end.").await;
+    let (away, clock) = (runs("tmp-poll"), runs("tmp-clock"));
+    gui.wait_until("four more ticks", |_| runs("tmp-clock") >= clock + 4)
+        .await;
+    assert!(runs("tmp-poll") <= away + 1, "it stops while off screen");
+
+    let away = runs("tmp-poll");
+    gui.lua("bone.chat.scroll('top')");
+    gui.wait_until("two runs once back", |_| runs("tmp-poll") >= away + 2)
+        .await;
+}

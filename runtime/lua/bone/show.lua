@@ -7,6 +7,9 @@ local PHONE = bone.api_info().os == "android"
 local FASTEST = PHONE and 10 or 1
 local NARROW, WIDE = 48, 72
 local PAST = 120
+local LOOK_AGAIN = 1000
+
+local function across(spec) return spec.dock == "top" or spec.dock == "bottom" end
 
 local function load_view(dir, chat)
   assert(type(chat) == "string" and chat ~= "", "ui.lua must pass this chat's ID to bone.show")
@@ -21,13 +24,31 @@ local function load_view(dir, chat)
   assert(spec.run or not spec.every, "every needs run, the shell command to repeat; leave it out if nothing changes")
   if spec.inline then
     spec.size = spec.size or WIDE
-  elseif spec.dock == "top" or spec.dock == "bottom" then
+  elseif across(spec) then
     spec.size = spec.size or 16
   end
+  spec.columns = across(spec) and WIDE or spec.size
   return spec
 end
 
+local function refuse_plain(el)
+  if type(el) ~= "table" then return end
+  local function refuse(value, where, instead)
+    if type(value) == "string" or type(value) == "number" then
+      error(("%s has %q on its own; write %s"):format(where, tostring(value), instead), 0)
+    end
+  end
+  local kind = tostring(el.kind or "column")
+  for _, child in ipairs(elements.children(el)) do
+    refuse(child, "a " .. kind, '{ kind = "text", text = ... }')
+    refuse_plain(child)
+  end
+  for _, item in ipairs(el.items or {}) do refuse(item, "items of a " .. kind, "{ text = ... }") end
+  for _, row in ipairs(kind == "table" and el.rows or {}) do refuse(row, "rows of a table", "a list of cells") end
+end
+
 local function as_text(tree, size, st)
+  refuse_plain(tree)
   local rows = {}
   for i, line in ipairs((elements.lines(tree, size, st or {}, false))) do
     local spans = {}
@@ -66,12 +87,12 @@ end
 
 local function try(spec, output, past)
   local shown, st = {}, {}
-  local ctx = { columns = spec.size, rows = 40, focused = false, past = past }
+  local ctx = { columns = spec.columns, rows = 40, focused = false, past = past }
   for _, name in ipairs(spec.try or {}) do
     name = tostring(name)
     local field, text = name:match("^(.-)%s*=%s*(.*)$")
     local found, starts, names = nil, nil, {}
-    elements.lines(spec.view(ctx, output), spec.size, st, false)
+    elements.lines(spec.view(ctx, output), spec.columns, st, false)
     for _, t in ipairs(st.targets) do
       local called = name_of(t)
       names[#names + 1] = called
@@ -84,21 +105,24 @@ local function try(spec, output, past)
       error("try: nothing to press is called " .. name .. "; there is " .. table.concat(names, ", "), 0)
     end
     found()
-    shown[#shown + 1] = "\n\n--- after " .. name .. "\n" .. as_text(spec.view(ctx, output), spec.size, st)
+    shown[#shown + 1] = "\n\n--- after " .. name .. "\n" .. as_text(spec.view(ctx, output), spec.columns, st)
   end
   if #shown > 0 then return table.concat(shown) end
-  elements.lines(spec.view(ctx, output), spec.size, st, false)
+  elements.lines(spec.view(ctx, output), spec.columns, st, false)
   local first = st.targets[1]
   if not first then return "" end
   local name = name_of(first) .. (first.el.on_change and " = " .. tostring(first.el.value or "") or "")
   return ("\n\n--- not checked: nothing was pressed. Add try = { %q } to see what a press does"):format(name)
 end
 
-local function written(dir)
+local function file(dir, name)
   for _, e in ipairs(bone.fs.list(dir) or {}) do
-    if e.name == "view.lua" then return e.modified end
+    if e.name == name then return e end
   end
+  return {}
 end
+
+local function written(dir) return file(dir, "view.lua").modified end
 
 local function failure(r, err)
   if err then return tostring(err) end
@@ -109,16 +133,17 @@ end
 return function(chat)
   local me = bone.plugin.current()
   local dir = PHONE and "~/.bone/plugins/" .. me.name or me.dir
+  local temporary = me.name:find("^tmp%-") ~= nil
   local stamp = written(me.dir)
   inline.panels[me.name] = nil
   local ok, spec = pcall(load_view, me.dir, chat)
   local lasting = ok and spec.inline and not spec.run
-  if not PHONE and not lasting and stamp and os.time() - stamp > KEEP_SECONDS then
+  if temporary and not PHONE and not lasting and stamp and os.time() - stamp > KEEP_SECONDS then
     bone.fs.remove_tree(dir)
     return
   end
   bone.on("session/deleted", function(ev)
-    if ev.session_id == chat then bone.fs.remove_tree(dir) end
+    if temporary and ev.session_id == chat then bone.fs.remove_tree(dir) end
   end)
 
   local reported
@@ -153,13 +178,14 @@ return function(chat)
     local drawn, text = pcall(function()
       if not spec.size then
         spec.size = width_for(tree)
+        spec.columns = spec.size
         if panel then bone.ui.panel.update(me.name, { size = spec.size }) end
       end
-      local now = as_text(tree, spec.size)
-      if apps then elements.node(tree, { width = spec.size * 8, height = 400 }, {}, false) end
+      local now = as_text(tree, spec.columns)
+      if apps then elements.node(tree, { width = spec.columns * 8, height = 400 }, {}, false) end
       tried = tried or { pcall(function()
         local copy = load_view(me.dir, chat)
-        copy.size = spec.size
+        copy.columns = spec.columns
         return try(copy, output, past)
       end) }
       if not tried[1] then error(tried[2], 0) end
@@ -170,6 +196,9 @@ return function(chat)
     return drawn
   end
   local function draw(ctx)
+    if across(spec) and ctx.columns > 0 and ctx.columns ~= spec.columns then
+      spec.columns, seen, tried = ctx.columns, nil, nil
+    end
     local drawn, tree = pcall(look, ctx)
     if not drawn then
       if not PHONE then report("ERROR: " .. tostring(tree)) end
@@ -177,7 +206,7 @@ return function(chat)
     end
     return tree, tree == seen or check(tree)
   end
-  local function first() return draw({ columns = spec.size or NARROW, rows = 40, focused = false }) end
+  local function first() return draw({ columns = spec.columns or NARROW, rows = 40, focused = false }) end
 
   local function answers()
     local found = {}
@@ -188,6 +217,10 @@ return function(chat)
   end
   local function redraw()
     for _, index in ipairs(answers()) do bone.chat.redraw(index) end
+  end
+  local function in_view(index)
+    local view = bone.chat.view()
+    return view.first ~= nil and index >= view.first and index <= view.last
   end
 
   local function run()
@@ -206,15 +239,23 @@ return function(chat)
       if bone.gui then bone.gui.invalidate() end
     end)
   end
+  local function run_in(ms)
+    waiting = true
+    bone.defer(ms, function()
+      waiting = false
+      if not spec.inline then return run() end
+      local found = answers()
+      for _, index in ipairs(found) do
+        if in_view(index) then return run() end
+      end
+      if #found > 0 then run_in(LOOK_AGAIN) end
+    end)
+  end
   local function keep_running()
     if not ran_at then return run() end
     if not spec.every or running or waiting then return end
     if PHONE and bone.gui.window_info().focused == false then return end
-    waiting = true
-    bone.defer(math.max(0, ran_at + math.max(FASTEST, spec.every) * 1000 - bone.now()), function()
-      waiting = false
-      run()
-    end)
+    run_in(math.max(0, ran_at + math.max(FASTEST, spec.every) * 1000 - bone.now()))
   end
 
   if output then
@@ -273,9 +314,9 @@ return function(chat)
         if has == had then return end
         had = has
         redraw()
-        local found, view = answers(), bone.chat.view()
+        local found = answers()
         local index = found[#found]
-        if has and index and (index < view.first or index > view.last) then
+        if has and index and not in_view(index) then
           bone.chat.scroll_to(index, "center")
         end
       end)
@@ -285,7 +326,8 @@ return function(chat)
   end
 
   local name = spec.title or me.name
-  local hidden = bone.plugin.carried("hidden") or false
+  local hidden = bone.plugin.carried("hidden")
+  if hidden == nil then hidden = (file(me.dir, "hidden.txt").size or 0) > 0 end
   bone.plugin.carry("hidden", function() return hidden end)
   local chip, body, tree
 
@@ -297,19 +339,23 @@ return function(chat)
       if here() and hidden then chip:show() else chip:hide() end
     end
   end
+  local function set_hidden(now)
+    hidden = now
+    bone.fs.write(dir .. "/hidden.txt", now and "hidden\n" or "")
+  end
   local function hide()
-    hidden = true
+    set_hidden(true)
     bone.defer(0, follow)
   end
   local function reopen()
-    hidden = false
+    set_hidden(false)
     bone.defer(0, function()
       follow()
       panel:focus()
     end)
   end
   local function remove()
-    assert(bone.fs.remove_tree(dir))
+    if temporary then assert(bone.fs.remove_tree(dir)) end
     bone.defer(0, function() panel:close() end)
   end
 

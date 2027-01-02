@@ -36,10 +36,13 @@ file means no bone window is open.
 What `view.lua` returns:
 
 - `inline`: `true` to draw it in your answer, as above, 72 columns wide or less.
+- `dock`: where a panel that is not inline goes: `"right"` (the default), `"left"`, `"top"` or
+  `"bottom"`. `size` sets its columns, or its lines at the top or bottom (16 if left out).
 - `view(ctx, out)`: builds the elements. It runs on every draw, so it only builds.
   Keep what the user picked or typed in locals above `return`.
 - `run`: a shell command for numbers that change, and `every`, the seconds between
-  runs. `out` is what it printed. bone runs it only while the panel is on screen. For
+  runs. `out` is what it printed. bone runs it only while the panel, or the answer it is
+  in, is on screen. For
   a long job, start it with `setsid -f`, let it write a file, and have `run` read that.
   Numbers that do not change go in the file as Lua tables. `ctx.past` is a list of
   the last 120 outputs, oldest first, to chart something live. Leave `run` out if nothing
@@ -67,5 +70,6 @@ Texts, items, series and cells written as `{ text, value, tone }` take a `tone`:
 `dim`, `accent`, `success`, `warning` or `error`. Aim for one screen, about 35 lines.
 
 A docked panel gets its title, a hide button and a delete button, and its width fits
-what you show. A panel deletes itself 7 days after it was last written, or with its
+what you show. A panel you hide stays hidden until its button is pressed. One whose folder
+starts with `tmp-` deletes itself 7 days after it was last written, or with its
 chat; an inline one without `run` stays as long as the chat.

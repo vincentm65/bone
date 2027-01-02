@@ -41,7 +41,7 @@ bone.hl.set("ElementDone", { link = "Dim", strikethrough = true, default = true 
 local states = {}
 
 function M.focus(tree, st, focused)
-  local list, index, owned, tables, opened = {}, {}, {}, {}, {}
+  local list, index, owned, tables, same, opened = {}, {}, {}, {}, {}, {}
   st.open = st.open or {}
   local F = { focused = focused, line = nil, hits = {}, scroll_id = st.key and ("elements:" .. st.key),
     redraw = st.redraw }
@@ -67,7 +67,7 @@ function M.focus(tree, st, focused)
         add(el, nil, function() F.type_in(el) end)
       end
     elseif k == "table" then
-      local t = table_of(el, st)
+      local t = table_of(el, st, same)
       tables[el] = t
       for c in ipairs(#t.rows > 1 and t.columns or {}) do add(el, "column" .. c, function() t.order(c) end) end
       for _, r in ipairs(el.on_press and t.rows or {}) do

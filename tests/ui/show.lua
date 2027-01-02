@@ -92,6 +92,25 @@ return {
     eq(bone.ui.panel.get("tmp-long"):info().size, 72, "on the screen too")
     eq(bone.ui.panel.get("tmp-short"):info().size, 48, "and no wider")
     counter("tmp-past", made.a)
+    plugin("tmp-across", made.a, [[return { dock = "bottom", view = function() return { kind = "table",
+      columns = { "Program", "Memory" }, rows = { { "a-long-program-name", 123456 } } } end }]])
+    assert(read("tmp-across"):find("a-long-program-name  123,456", 1, true), "a panel below the chat is not cut to its height")
+
+    plugin("tmp-twins", made.a, [[local function sizes(a, b)
+      return { kind = "table", columns = { "Name", "MB" }, rows = { { a, 1 }, { b, 2 } } } end
+    return { try = { "MB" }, view = function() return { kind = "column", sizes("a1", "a2"), sizes("b1", "b2") } end }]])
+    assert(read("tmp-twins"):find("after MB.*a2.*a1.*b1.*b2"), "tables with the same columns sort on their own")
+
+    local plain = "return { view = function() return { kind = %q, %s } end }"
+    plugin("tmp-plain-item", made.a, plain:format("list", 'items = { "one" }'))
+    eq(read("tmp-plain-item"), 'ERROR: items of a list has "one" on its own; write { text = ... }\n', "a list item that is only text")
+    plugin("tmp-plain-child", made.a, plain:format("column", '"one"'))
+    eq(read("tmp-plain-child"), 'ERROR: a column has "one" on its own; write { kind = "text", text = ... }\n', "and a child that is")
+    plugin("tmp-plain-row", made.a, plain:format("table", 'columns = { "Name" }, rows = { "one" }'))
+    eq(read("tmp-plain-row"), 'ERROR: rows of a table has "one" on its own; write a list of cells\n', "and a row that is")
+
+    plugin("my-board", made.a, [[return { view = function() return { kind = "text", text = "mine" } end }]])
+    eq(read("my-board"), "mine\n", "a plugin of the user's own can show a panel")
 
     plugin("tmp-inline", made.a, [[local picked = "none"
     return { inline = true, title = "Sizes", try = { "two" }, view = function() return { kind = "column",
@@ -165,6 +184,9 @@ return {
   end,
   function()
     bone.request("session/delete", { session_id = made.a }, function() end)
-    __wait = function() return bone.fs.list(root .. "tmp-good") == nil end
+    __wait = function() return bone.fs.list(root .. "tmp-good") == nil and bone.fs.list(root .. "tmp-twins") == nil end
+  end,
+  function()
+    eq(read("my-board"), "mine\n", "only a temporary panel is deleted with its chat")
   end,
 }
