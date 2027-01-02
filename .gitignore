@@ -3,6 +3,8 @@
 /npm/dist
 /npm/bone-agent/README.md
 /crates/bone-fake-provider/
-/docs/testing-providers.md
+/docs/testing*.md
+/docs/*-ui-bugs.md
+/docs/plans/
 
 .claude/

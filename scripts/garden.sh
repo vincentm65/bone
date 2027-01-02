@@ -91,6 +91,7 @@ done | cap
 
 section "Plans (last change, open and closed items)"
 for f in docs/plans/*.md; do
+  [ -e "$f" ] || continue
   echo "$(git log -1 --format=%cs -- "$f") $f open=$(grep -cE '^\s*- \[ \]' "$f") closed=$(grep -cE '^\s*- \[[x-]\]' "$f")"
 done | sort | cap
 

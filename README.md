@@ -123,7 +123,6 @@ To build from source, see [docs/usage.md](docs/usage.md#building-from-source).
 - [Live panels](docs/show.md): charts, tables and live views the agent shows in a chat, with examples.
 - [Protocol](docs/protocol.md): the JSON-RPC API, for writing your own client.
 - [Architecture](docs/architecture.md): how the pieces fit, and how to run the tests.
-- [Testing](docs/testing.md): the test gate, and writing scenario tests with `bone-testkit`.
 
 ## License
 
